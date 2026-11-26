@@ -2,7 +2,7 @@ import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CachedMergedMeshLoader, MergedMaterial } from "@drawcall/mesh";
-import { BatchedMesh, Mesh, MeshStandardNodeMaterial, SkinnedMesh, BoxGeometry, Group, MeshBasicMaterial, type BufferGeometry } from "three/webgpu";
+import { BatchedMesh, Line, Mesh, MeshStandardNodeMaterial, SkinnedMesh, BoxGeometry, Group, MeshBasicMaterial, type BufferGeometry } from "three/webgpu";
 import { color } from "three/tsl";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { checker, inline, scene } from "../scene.js";
@@ -69,4 +69,5 @@ test("refuses what it cannot merge, naming it", async () => {
   );
   await expect(load(() => new Group().add(new SkinnedMesh(new BoxGeometry(), basic)), "skinned")).rejects.toThrow(/skinned or morphed/);
   await expect(load(() => new Group().add(new BatchedMesh(1, 24, 36, basic)), "batched")).rejects.toThrow(/BatchedMesh/);
+  await expect(load(() => new Group().add(new Line(new BoxGeometry(), basic)), "line")).rejects.toThrow(/is a Line; only meshes merge/);
 });

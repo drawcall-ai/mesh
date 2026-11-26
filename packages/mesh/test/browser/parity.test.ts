@@ -9,7 +9,7 @@ import { inline, scene } from "../scene.js";
 
 const adapter = await navigator.gpu.requestAdapter();
 // Resource tables on SwiftShader lose the device at the first draw in Chrome 159.
-const swiftShader = /swiftshader/i.test(adapter?.info.description ?? "");
+const swiftShader = adapter?.info.architecture === "swiftshader";
 
 /** `object` lit, with shadows, and drawn from a fixed camera, as RGBA8 bytes. */
 async function draw(renderer: WebGPURenderer, object: Object3D): Promise<Uint8Array> {

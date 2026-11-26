@@ -1,8 +1,12 @@
 import { bindless, bindlessDevice, type BindlessOptions } from "@drawcall/bindless";
-import { screenCoordinate, uniform, uniformArray, vec4 } from "three/tsl";
+import { Fn, screenCoordinate, uint, uniform, uniformArray, vec2, vec4 } from "three/tsl";
 import {
   CompressedTexture,
   DataTexture,
+  Mesh,
+  OrthographicCamera,
+  PlaneGeometry,
+  Scene,
   NearestFilter,
   NoColorSpace,
   QuadMesh,
@@ -98,7 +102,7 @@ const near = (actual: RGBA[], expected: RGBA[]) => {
 
 // Resource tables on SwiftShader lose the device at the first draw in Chrome 159, even without three.
 const adapter = await navigator.gpu.requestAdapter();
-const swiftShader = /swiftshader/i.test(adapter?.info.description ?? "");
+const swiftShader = adapter?.info.architecture === "swiftshader";
 
 for (const tables of [false, true]) {
   describe.skipIf(tables && swiftShader)(tables ? "resource tables" : "texture arrays", () => {
@@ -177,6 +181,40 @@ for (const tables of [false, true]) {
       near(await drawn(made, options, [...first, ...rest], new Vector2(0.5, 0.5)), colors);
       textures.release(rest[0]);
       expect(() => textures.release(rest[0])).toThrow(/not registered/);
+      end(made);
+    });
+
+    test("draws on after letting go of every texture", async () => {
+      const made = await renderer();
+      const textures = bindless(made, options);
+      near(await drawn(made, options, [textures.register(image(4, 4, [255, 0, 0, 255]))], new Vector2(0.5, 0.5)), [[255, 0, 0, 255]]);
+      textures.dispose();
+      near(await drawn(made, options, [textures.register(image(4, 4, [0, 255, 0, 255]))], new Vector2(0.5, 0.5)), [[0, 255, 0, 255]]);
+      end(made);
+    });
+
+    test("draws a frame whose later material registers textures as it compiles, after an earlier one drew", async () => {
+      const made = await renderer();
+      const textures = bindless(made, options);
+      const errors: string[] = [];
+      devices.get(made)?.addEventListener("uncapturederror", (event) => errors.push(event.error.message));
+      const first = textures.register(image(8, 8, [255, 0, 0, 255]));
+      // As a merged mesh's material does: it registers its textures when the frame first compiles it.
+      const late = new NodeMaterial();
+      late.fragmentNode = Fn(() => vec4(textures.sample(uint(textures.register(image(8, 8, [0, 0, 255, 255]))), vec2(0.5))))();
+      const early = new NodeMaterial();
+      early.fragmentNode = vec4(textures.sample(uint(first), vec2(0.5)));
+      const half = (material: NodeMaterial, x: number) => new Mesh(new PlaneGeometry(1, 2), material).translateX(x);
+      const target = new RenderTarget(2, 1);
+      made.setRenderTarget(target);
+      made.render(new Scene().add(half(early, -0.5), half(late, 0.5)), new OrthographicCamera(-1, 1, 1, -1, -1, 1));
+      made.setRenderTarget(null);
+      const pixels = await made.readRenderTargetPixelsAsync(target, 0, 0, 2, 1);
+      near([Array.from(pixels.slice(0, 4)), Array.from(pixels.slice(4, 8))] as RGBA[], [
+        [255, 0, 0, 255],
+        [0, 0, 255, 255],
+      ]);
+      expect(errors).toEqual([]);
       end(made);
     });
   });

@@ -40,10 +40,12 @@ const STATE = [
 /** Maps a table material cannot hold. */
 const UNSUPPORTED = ["envMap", "lightMap", "bumpMap", "displacementMap", "alphaMap"] as const;
 
-/** Whether `material` goes into the table: a standard material, plain or as nodes without nodes of its own. */
-export function isTable(material: Material): material is MeshStandardMaterial {
-  const standard = "isMeshStandardMaterial" in material || "isMeshStandardNodeMaterial" in material;
-  return standard && !("isMeshPhysicalMaterial" in material) && !("isMeshPhysicalNodeMaterial" in material);
+/**
+ * Whether `material` goes into the table: a standard material, plain or as nodes, which carry the plain one's flags.
+ * Physical ones, which are standard ones too, do not.
+ */
+export function inTable(material: Material): material is MeshStandardMaterial {
+  return "isMeshStandardMaterial" in material && !("isMeshPhysicalMaterial" in material);
 }
 
 /** The pipeline state of a table material, which keys its batch. */
@@ -57,7 +59,7 @@ export function stateOf(material: MeshStandardMaterial): Record<string, number |
 }
 
 /** Collects table entries and the recipes of their textures, each recipe once. */
-export class Table {
+export class TableBuilder {
   readonly materials: MaterialData[] = [];
   readonly recipes: Recipe[] = [];
   private readonly entries = new Map<string, number>();
@@ -69,6 +71,8 @@ export class Table {
     let id = this.entries.get(key);
     if (id === undefined) {
       id = this.materials.length;
+      if (id > 0xffff)
+        throw new Error("@drawcall/mesh: a scene has more than 65536 materials and shadow flags, which material IDs of 16 bits cannot tell apart");
       this.materials.push(this.entry(material, castShadow, receiveShadow));
       this.entries.set(key, id);
     }
@@ -92,7 +96,7 @@ export class Table {
 
   private entry(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean): MaterialData {
     const name = material.name || material.type;
-    const fail = (reason: string) => new Error(`CachedMergedMeshLoader: material "${name}" ${reason}`);
+    const fail = (reason: string) => new Error(`@drawcall/mesh: material "${name}" ${reason}`);
     const nodes = Object.entries(material).flatMap(([key, value]) => (key.endsWith("Node") && value != null ? [key] : []));
     if (nodes.length) throw fail(`sets ${nodes.join(", ")}, which a table cannot hold; give it as userData and add the nodes to the merged material`);
     const unsupported = UNSUPPORTED.filter((key) => material[key]);
@@ -179,7 +183,7 @@ function sizeOf(texture: Texture): number {
   const width = typeof image === "object" && image !== null ? Reflect.get(image, "width") : undefined;
   const height = typeof image === "object" && image !== null ? Reflect.get(image, "height") : undefined;
   if (!(typeof width === "number" && typeof height === "number" && width > 0 && height > 0))
-    throw new Error(`CachedMergedMeshLoader: texture "${texture.name}" has no image; the source must resolve once its textures have loaded`);
+    throw new Error(`@drawcall/mesh: texture "${texture.name}" has no image; the source must resolve once its textures have loaded`);
   return Math.max(width, height);
 }
 

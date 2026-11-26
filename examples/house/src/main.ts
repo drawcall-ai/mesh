@@ -35,13 +35,6 @@ if (!(canvas instanceof HTMLCanvasElement)) throw new Error("#stage is not a can
 
 // ?tables=0 samples through texture arrays even where the browser has WebGPU resource tables.
 const tables = new URLSearchParams(location.search).get("tables") !== "0";
-const renderer = new WebGPURenderer({ canvas, antialias: true, device: await bindlessDevice() });
-await renderer.init();
-const textures = bindless(renderer, { tables });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.toneMapping = ACESFilmicToneMapping;
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = PCFShadowMap;
 
 const scene = new Scene();
 scene.background = new Color("#c9d6e3");
@@ -63,6 +56,15 @@ const fmt = (n: number) => n.toLocaleString("en-US");
 const mb = (bytes: number) => `${(bytes / 2 ** 20).toFixed(1)} MB`;
 
 try {
+  const renderer = new WebGPURenderer({ canvas, antialias: true, device: await bindlessDevice() });
+  await renderer.init();
+  // Before the first render, which resource tables need.
+  const textures = bindless(renderer, { tables });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.toneMapping = ACESFilmicToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = PCFShadowMap;
+
   let started = performance.now();
   const merged = await new CachedMergedMeshLoader().loadAsync({
     source: async () => {

@@ -12,7 +12,7 @@ export class BlockEncoder {
 
   constructor(renderer: WebGPURenderer) {
     const device: unknown = Reflect.get(renderer.backend, "device");
-    if (!isDevice(device)) throw new Error("CachedMergedMeshLoader: textures encode on a WebGPURenderer's device; initialise one with WebGPU");
+    if (!isDevice(device)) throw new Error("@drawcall/mesh: textures encode on a WebGPURenderer's device; initialise one with WebGPU");
     this.device = device;
   }
 

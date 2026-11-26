@@ -3,7 +3,7 @@ import type { BlockFormat, Merged, TextureData } from "../merged.js";
 import { bake } from "./bake.js";
 import { BlockEncoder } from "./blocks.js";
 import { BatchBuilder } from "./geometry.js";
-import { Table, isTable, stateOf } from "./materials.js";
+import { TableBuilder, inTable, stateOf } from "./materials.js";
 import { partsOf } from "./parts.js";
 
 /**
@@ -13,8 +13,8 @@ import { partsOf } from "./parts.js";
  */
 export async function build(object: Object3D, renderer: WebGPURenderer, formats: readonly BlockFormat[]): Promise<Merged[]> {
   const parts = partsOf(object);
-  if (!parts.length) throw new Error("CachedMergedMeshLoader: the source has no visible meshes");
-  const table = new Table();
+  if (!parts.length) throw new Error("@drawcall/mesh: the source has no visible meshes");
+  const table = new TableBuilder();
   const batches = new Map<string, BatchBuilder>();
   const batch = (key: string, make: () => BatchBuilder) => {
     let found = batches.get(key);
@@ -24,16 +24,13 @@ export async function build(object: Object3D, renderer: WebGPURenderer, formats:
   for (const part of parts) {
     const { material, castShadow, receiveShadow } = part;
     const options = { side: material.side, colors: material.vertexColors };
-    if (isTable(material)) {
+    if (inTable(material)) {
       const state = stateOf(material);
       const id = table.idOf(material, castShadow, receiveShadow);
-      batch(`table ${JSON.stringify(state)}`, () => new BatchBuilder({ state }, false, false, true)).add(part, { ...options, id });
+      batch(`table ${JSON.stringify(state)}`, () => new BatchBuilder({ state })).add(part, { ...options, id });
     } else {
-      const json = () => keptJSON(material, part.name);
-      batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder({ json: json() }, castShadow, receiveShadow, false)).add(part, {
-        ...options,
-        id: 0,
-      });
+      const kept = () => ({ json: keptJSON(material, part.name), castShadow, receiveShadow });
+      batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept())).add(part, { ...options, id: 0 });
     }
   }
   table.fillDefaults();
@@ -56,11 +53,11 @@ export async function build(object: Object3D, renderer: WebGPURenderer, formats:
 /** A material the table cannot hold, kept as its JSON: one without textures or nodes, which JSON holds whole. */
 function keptJSON(material: Material, mesh: string): MaterialJSON {
   const name = material.name || material.type;
-  if ("isNodeMaterial" in material) throw new Error(`CachedMergedMeshLoader: "${mesh}" draws with node material "${name}", which is neither standard nor JSON`);
+  if ("isNodeMaterial" in material) throw new Error(`@drawcall/mesh: "${mesh}" draws with node material "${name}", which is neither standard nor JSON`);
   const textures = Object.entries(material).flatMap(([key, value]) => (value instanceof Texture ? [key] : []));
   if (textures.length)
     throw new Error(
-      `CachedMergedMeshLoader: material "${name}" of "${mesh}" is not a standard material but has ${textures.join(", ")}; only standard materials keep textures`,
+      `@drawcall/mesh: material "${name}" of "${mesh}" is not a standard material but has ${textures.join(", ")}; only standard materials keep textures`,
     );
   return material.toJSON();
 }

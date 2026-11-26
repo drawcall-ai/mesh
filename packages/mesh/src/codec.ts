@@ -6,14 +6,16 @@ import type { BatchData, Merged } from "./merged.js";
 
 const ARRAYS = ["position", "normal", "uv", "color", "materialId", "index"] as const;
 type ArrayName = (typeof ARRAYS)[number];
+/** The arrays a batch may lack. */
+type Optional = "uv" | "color" | "materialId";
 
 interface Header {
   format: Merged["format"];
   materials: Merged["materials"];
   /** Each texture without its levels, which are its `size` log 2 + 1 files. */
   textures: Omit<Merged["textures"][number], "levels">[];
-  /** Each batch without its arrays, and which of them it has, in `ARRAYS` order. */
-  batches: (Omit<BatchData, ArrayName> & { arrays: ArrayName[] })[];
+  /** Each batch without its arrays, and which of the optional ones it has. */
+  batches: (Omit<BatchData, ArrayName> & { arrays: Optional[] })[];
   /** Every file's byte length. */
   files: number[];
 }
@@ -21,14 +23,14 @@ interface Header {
 export async function encode(merged: Merged): Promise<Uint8Array> {
   const files: Uint8Array[] = [];
   const batches = merged.batches.map((batch) => {
-    const { material, castShadow, receiveShadow } = batch;
-    const arrays = ARRAYS.flatMap((name) => {
+    const arrays: Optional[] = [];
+    for (const name of ARRAYS) {
       const array = batch[name];
-      if (!array) return [];
+      if (!array) continue;
       files.push(new Uint8Array(array.buffer, array.byteOffset, array.byteLength));
-      return [name];
-    });
-    return { material, castShadow, receiveShadow, arrays };
+      if (name === "uv" || name === "color" || name === "materialId") arrays.push(name);
+    }
+    return { material: batch.material, arrays };
   });
   const textures = merged.textures.map(({ levels, ...texture }) => {
     files.push(...levels);
@@ -57,14 +59,14 @@ export async function decode(bytes: Uint8Array): Promise<Merged> {
     offset += length;
     return file;
   });
-  if (offset !== raw.length) throw new Error("CachedMergedMeshLoader: a stored scene is truncated or has trailing bytes");
+  if (offset !== raw.length) throw new Error("@drawcall/mesh: a stored scene is truncated or has trailing bytes");
   let next = 0;
   const take = () => files[next++];
   const view = <T>(Type: { new (buffer: ArrayBuffer, offset: number, length: number): T; BYTES_PER_ELEMENT: number }, file: Uint8Array<ArrayBuffer>) =>
     new Type(file.buffer, file.byteOffset, file.byteLength / Type.BYTES_PER_ELEMENT);
   const batches = header.batches.map(({ arrays, ...batch }): BatchData => {
     const has = new Set(arrays);
-    const float = (name: ArrayName) => (has.has(name) ? view(Float32Array, take()) : null);
+    const float = (name: Optional) => (has.has(name) ? view(Float32Array, take()) : null);
     const position = view(Float32Array, take()),
       normal = view(Float32Array, take()),
       uv = float("uv"),

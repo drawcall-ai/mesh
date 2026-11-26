@@ -1,7 +1,7 @@
 import type { Node, Renderer, Texture } from "three/webgpu";
-import { Arrays } from "./arrays.js";
+import { ArrayTextures } from "./array-textures.js";
 import { deviceOf } from "./gpu.js";
-import { Table, tableExtension } from "./table.js";
+import { TableTextures, tableExtension } from "./table-textures.js";
 
 export interface BindlessOptions {
   /**
@@ -25,7 +25,10 @@ export interface BindlessTextures {
    * with every mip level, and keep a compressed one's size and levels.
    */
   register(texture: Texture): number;
-  /** Free the memory of a registered texture. Its handle must not be sampled afterwards. */
+  /**
+   * Let go of a registered texture, whose handle must not be sampled afterwards: resource tables free its memory, and
+   * texture arrays keep its layer for the next texture they hold.
+   */
   release(handle: number): void;
   /**
    * The texture `handle` names, sampled at `uv` in a fragment shader, with its sampler's wrapping, filtering and
@@ -33,7 +36,7 @@ export interface BindlessTextures {
    * it is compiled again.
    */
   sample(handle: Node<"uint">, uv: Node<"vec2">): Node<"vec4">;
-  /** Free every registered texture, after which `bindless` makes the renderer new ones. */
+  /** Let go of every registered texture and free their memory. Registering afterwards starts afresh. */
   dispose(): void;
 }
 
@@ -59,16 +62,17 @@ export function bindless(renderer: Renderer, options: BindlessOptions = {}): Bin
   const device = deviceOf(renderer);
   const existing = made.get(device);
   if (existing) {
-    if (Object.keys(options).length && JSON.stringify(existing.options) !== JSON.stringify(wanted))
-      throw new Error(`@drawcall/bindless: this renderer's textures were made with ${JSON.stringify(existing.options)}, not ${JSON.stringify(wanted)}`);
+    const differ =
+      (options.reserve ?? existing.options.reserve) !== existing.options.reserve || (options.tables ?? existing.options.tables) !== existing.options.tables;
+    if (differ)
+      throw new Error(`@drawcall/bindless: this renderer's textures were made with ${JSON.stringify(existing.options)}, not ${JSON.stringify(options)}`);
     return existing.textures;
   }
   const extension = wanted.tables ? tableExtension(renderer) : undefined;
   const { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } = device.limits;
-  const forget = () => made.delete(device);
   const textures = extension
-    ? new Table(renderer, extension, forget)
-    : new Arrays(renderer, Math.min(maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage) - wanted.reserve, forget);
+    ? new TableTextures(renderer, extension)
+    : new ArrayTextures(renderer, Math.min(maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage) - wanted.reserve);
   made.set(device, { textures, options: wanted });
   return textures;
 }

@@ -19,7 +19,7 @@ await renderer.init();
 const textures = bindless(renderer);
 ```
 
-Call `bindless(renderer)` before the first render: with resource tables, it sets up the passes three begins from then on, and a frame already under way draws without the table. Without the feature, or with `bindless(renderer, { tables: false })`, textures share texture arrays. Handles, sampling and results are the same either way, and `textures.tables` says which is in use. Draws with resource tables cannot run in render bundles.
+Call `bindless(renderer)` before the first render: with resource tables, it sets up the passes three begins from then on, and the frame under way when it is first called fails to draw. Without the feature, or with `bindless(renderer, { tables: false })`, textures share texture arrays. Handles, sampling and results are the same either way, and `textures.tables` says which is in use. Draws with resource tables cannot run in render bundles.
 
 ## Register, then compile
 

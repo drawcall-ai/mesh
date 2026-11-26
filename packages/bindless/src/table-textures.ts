@@ -1,6 +1,6 @@
 import { Fn, wgslFn } from "three/tsl";
 import type { Node, Renderer, Texture } from "three/webgpu";
-import { bytesOf, deviceOf, extentOf, gpuTextureOf, samplerOf } from "./gpu.js";
+import { bytesOf, destroyLater, deviceOf, extentOf, gpuTextureOf, samplerOf } from "./gpu.js";
 import type { BindlessTextures } from "./bindless.js";
 
 // WebGPU resource tables: every texture and sampler in one table that any shader indexes, so a handle names a table
@@ -21,24 +21,22 @@ export function tableExtension(renderer: Renderer): string | undefined {
   return FEATURES.find(({ feature }) => device.features.has(feature))?.extension;
 }
 
-export class Table implements BindlessTextures {
+export class TableTextures implements BindlessTextures {
   readonly tables = true;
   private readonly device: GPUDevice;
   private readonly table: GPUResourceTable;
   private readonly textures = new Map<number, GPUTexture>();
   private readonly samplers = new Map<string, number>();
-  private readonly detach: () => void;
 
   constructor(
     private readonly renderer: Renderer,
     private readonly extension: string,
-    private readonly onDispose: () => void,
   ) {
     this.device = deviceOf(renderer);
     const table = this.device.createResourceTable?.({ size: SIZE, label: "@drawcall/bindless" });
     if (!table) throw new Error("@drawcall/bindless: this browser has the resource table feature but not createResourceTable");
     this.table = table;
-    this.detach = attach(this.device, this.table);
+    attach(this.device, this.table);
   }
 
   get byteLength(): number {
@@ -71,7 +69,7 @@ export class Table implements BindlessTextures {
     const texture = this.textures.get(slot);
     if (!texture) throw new Error(`@drawcall/bindless: handle ${handle} is not registered`);
     this.table.remove(slot);
-    texture.destroy();
+    destroyLater(texture);
     this.textures.delete(slot);
   }
 
@@ -85,12 +83,9 @@ export class Table implements BindlessTextures {
     })();
   }
 
+  /** Free every texture. The table stays bound, since every pipeline three made since holds on to it. */
   dispose(): void {
-    for (const texture of this.textures.values()) texture.destroy();
-    this.textures.clear();
-    this.detach();
-    this.table.destroy();
-    this.onDispose();
+    for (const slot of [...this.textures.keys()]) this.release(slot);
   }
 
   private samplerSlot(texture: Texture): number {
@@ -129,11 +124,10 @@ const isWGSL = (builder: unknown): builder is WGSLBuilder => typeof builder === 
 
 /**
  * Make every pipeline `device` creates from now on able to use the table, and bind it to every pass: three creates
- * its pipelines and passes itself, and a pipeline that uses the table needs both. Passes in render bundles get none.
- * Returns what undoes it for pipelines and passes created afterwards.
+ * its pipelines and passes itself, and a pipeline that uses the table needs both, for as long as it is used. Passes in
+ * render bundles get none.
  */
-function attach(device: GPUDevice, table: GPUResourceTable): () => void {
-  const { createPipelineLayout: ownLayout, createCommandEncoder: ownEncoder } = device;
+function attach(device: GPUDevice, table: GPUResourceTable): void {
   const createPipelineLayout = device.createPipelineLayout.bind(device);
   device.createPipelineLayout = (descriptor) => createPipelineLayout({ ...descriptor, usesResourceTable: true });
   const createCommandEncoder = device.createCommandEncoder.bind(device);
@@ -149,5 +143,4 @@ function attach(device: GPUDevice, table: GPUResourceTable): () => void {
     };
     return encoder;
   };
-  return () => Object.assign(device, { createPipelineLayout: ownLayout, createCommandEncoder: ownEncoder });
 }

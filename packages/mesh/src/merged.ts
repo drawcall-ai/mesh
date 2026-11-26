@@ -68,14 +68,14 @@ export interface TextureData {
   levels: Uint8Array[];
 }
 
-/** What one draw draws with: the table, under pipeline state of its own, or a material kept as it was, as its JSON. */
-export type BatchMaterial = { state: Record<string, number | boolean> } | { json: MaterialJSON };
+/**
+ * What one draw draws with: the table, under pipeline state of its own, or a material kept as it was, as its JSON,
+ * with whether its meshes cast and receive shadows; table materials carry those per material.
+ */
+export type BatchMaterial = { state: Record<string, number | boolean> } | { json: MaterialJSON; castShadow: boolean; receiveShadow: boolean };
 
 export interface BatchData {
   material: BatchMaterial;
-  /** For a kept material, whether its meshes cast and receive shadows; table batches carry them per material. */
-  castShadow: boolean;
-  receiveShadow: boolean;
   position: Float32Array;
   normal: Float32Array;
   uv: Float32Array | null;

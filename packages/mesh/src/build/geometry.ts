@@ -13,13 +13,12 @@ export class BatchBuilder {
   private textured = false;
   private colored = false;
 
-  constructor(
-    private readonly material: BatchMaterial,
-    private readonly castShadow: boolean,
-    private readonly receiveShadow: boolean,
-    /** Whether the batch draws with the table, whose vertices carry material IDs. */
-    private readonly table: boolean,
-  ) {}
+  /** Whether the batch draws with the table, whose vertices carry material IDs. */
+  private readonly table: boolean;
+
+  constructor(private readonly material: BatchMaterial) {
+    this.table = "state" in material;
+  }
 
   /**
    * Add `part` in world space. In the table, which draws front faces only, a back-sided part is added turned around and
@@ -33,8 +32,6 @@ export class BatchBuilder {
   build(): BatchData {
     return {
       material: this.material,
-      castShadow: this.castShadow,
-      receiveShadow: this.receiveShadow,
       position: new Float32Array(this.position),
       normal: new Float32Array(this.normal),
       uv: this.textured ? new Float32Array(this.uv) : null,

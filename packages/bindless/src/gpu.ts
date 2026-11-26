@@ -112,3 +112,11 @@ export function bytesOf(format: GPUTextureFormat, width: number, height: number,
   }
   return bytes;
 }
+
+/**
+ * Destroy `texture` once the frame being encoded has been submitted: three encodes a whole render into one command
+ * buffer, which may already bind it, and submits that at the end of the render.
+ */
+export function destroyLater(texture: GPUTexture): void {
+  setTimeout(() => texture.destroy());
+}

@@ -9,7 +9,6 @@ import {
   RGBA_ASTC_4x4_Format,
   RGBA_BPTC_Format,
   SRGBColorSpace,
-  type Material,
 } from "three/webgpu";
 import { MaterialTable, MergedMaterial } from "./material.js";
 import type { BatchData, BlockFormat, Merged, TextureData } from "./merged.js";
@@ -38,23 +37,20 @@ export class MergedMesh extends Group {
     this.materials = merged.materials.map(({ name, userData }) => ({ name, userData }));
     const loader = new MaterialLoader();
     for (const batch of merged.batches) {
-      const geometry = geometryOf(batch);
-      let material: Material;
-      if ("state" in batch.material) {
-        material = new MergedMaterial(this.table, batch.material.state, batch.color !== null);
-      } else {
-        material = loader.parse(batch.material.json);
-      }
-      const mesh = new Mesh(geometry, material);
-      if ("state" in batch.material) {
+      const { material } = batch;
+      if ("state" in material) {
+        const mesh = new Mesh(geometryOf(batch), new MergedMaterial(this.table, material.state, batch.color !== null));
+        // The draw casts and receives where any of its materials does; the material table does the rest per material.
         const ids = new Set(batch.materialId);
         mesh.castShadow = merged.materials.some((m, id) => ids.has(id) && m.castShadow);
         mesh.receiveShadow = merged.materials.some((m, id) => ids.has(id) && m.receiveShadow);
+        this.add(mesh);
       } else {
-        mesh.castShadow = batch.castShadow;
-        mesh.receiveShadow = batch.receiveShadow;
+        const mesh = new Mesh(geometryOf(batch), loader.parse(material.json));
+        mesh.castShadow = material.castShadow;
+        mesh.receiveShadow = material.receiveShadow;
+        this.add(mesh);
       }
-      this.add(mesh);
     }
   }
 
