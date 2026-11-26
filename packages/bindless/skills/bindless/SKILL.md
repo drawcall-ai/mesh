@@ -9,7 +9,7 @@ description: Sample many textures by handle in one three.js WebGPURenderer mater
 
 ## Resource tables or texture arrays
 
-WebGPU resource tables need a device feature that Chrome exposes as `chromium-experimental-sampling-resource-table` behind `chrome://flags/#enable-unsafe-webgpu`, which three does not request. Create the renderer on a device from `bindlessDevice()`, which requests it and sets the device up with a resource table where the browser has one:
+WebGPU resource tables need a device feature that Chrome exposes as `chromium-experimental-sampling-resource-table` behind its unsafe-WebGPU flag, which three does not request. Create the renderer on a device from `bindlessDevice()`, which requests it and sets the device up with a resource table where the browser has one:
 
 ```ts
 import { bindless, bindlessDevice } from "@drawcall/bindless";

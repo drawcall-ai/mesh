@@ -33,8 +33,8 @@ export interface BindlessTextures {
   release(handle: number): void;
   /**
    * The texture `handle` names, sampled at `uv` in a fragment shader, with its sampler's wrapping, filtering and
-   * anisotropy. A material compiled before textures of a new format, size or sampler were registered samples them once
-   * it is compiled again. Building the node compacts texture arrays to the layers in use.
+   * anisotropy. With texture arrays, a material compiled before textures of a new format, size or sampler were
+   * registered samples them once it is compiled again, and building the node compacts the arrays to the layers in use.
    */
   sample(handle: Node<"uint">, uv: Node<"vec2">): Node<"vec4">;
   /** Let go of every registered texture and free its memory. Registering afterwards starts afresh. */

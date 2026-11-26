@@ -31,12 +31,13 @@ export const mipLevels = (size: number): number => Math.floor(Math.log2(size)) +
 /** Bytes of one array layer or texture of `format`, `width`×`height`, with `levels` mip levels. */
 export function bytesOf(format: GPUTextureFormat, width: number, height: number, levels: number): number {
   const block = isCompressed(format) ? (/^(bc1|bc4|etc2-rgb8|eac-r11)/.test(format) ? 8 : 16) : 0;
-  const texel = TEXEL_BYTES.get(format) ?? 0;
+  const texel = TEXEL_BYTES.get(format);
+  if (!block && texel === undefined) throw new Error(`@drawcall/bindless: no texel size for ${format}`);
   let bytes = 0;
   for (let level = 0; level < levels; level++) {
     const w = Math.max(1, width >> level),
       h = Math.max(1, height >> level);
-    bytes += block ? Math.ceil(w / 4) * Math.ceil(h / 4) * block : w * h * texel;
+    bytes += block ? Math.ceil(w / 4) * Math.ceil(h / 4) * block : w * h * (texel ?? 0);
   }
   return bytes;
 }

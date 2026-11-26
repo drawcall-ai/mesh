@@ -21,7 +21,7 @@ const merged = await new CachedMergedMeshLoader().loadAsync({
 scene.add(merged);
 ```
 
-Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: it merges each load in Node during development and builds, and pages read the result without running `source`. Write one literal load per scene, with `source` inline and importing what it uses dynamically, as the cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` explains; editing the source's modules merges again. Under a Vite `base`, pass the cache's URL, as in ``new CachedMergedMeshLoader({ basePath: `${import.meta.env.BASE_URL}_cache/` })``. Node stores the scene once per block format, and a page reads only the one its GPU samples, so an entry costs about a byte per texel of its textures, gzipped. A page that misses merges the scene itself, on its own GPU.
+Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: it merges each load in Node during development and builds, and pages read the result without running `source`. Write one literal load per scene, with `source` inline and importing what it uses dynamically, as the cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` explains; editing the source's modules merges again. Under a Vite `base`, pass the cache's URL, as in ``new CachedMergedMeshLoader({ basePath: `${import.meta.env.BASE_URL}_cache/` })``. Node stores the scene once per block format, and a page reads only the one its GPU samples. A page that misses merges the scene itself, on its own GPU.
 
 ## Build the source
 
@@ -33,7 +33,7 @@ What a material is decides its draw:
 - Table materials that agree on pipeline state, such as transparency, blending, depth and alpha testing, and on `envMapIntensity`, share one draw, except that normal-mapped meshes with tangent attributes, as some glTF models have, draw apart, keeping their tangents. Side and shadow flags never split a draw: double-sided faces are added both ways, and each material casts and receives as the meshes that used it did. Prefer opaque materials, and keep alpha testing to the materials that need it, since each distinct state costs a draw. Transparent table materials of one state merge into one draw whose triangles blend in source order, without three's sorting of objects back to front, so keep transparent objects that overlap as ordinary meshes beside the merged mesh.
 - Any other material without textures, such as a transparent `MeshPhysicalMaterial` for glass, is kept as it is in a draw of its own. Other materials with textures, and node and shader materials, are refused.
 
-Textures are stretched to the smallest power-of-two square that holds them, never shrunk, so a 2048×1024 map stores as 2048². Where the browser has no resource tables, each combination of size, colour space and sampler needs a texture array of its own, and a shader samples only a few, as the bindless skill explains: keep a scene's textures to a few sizes and samplers, or the first draw fails.
+Textures are stretched to the smallest power-of-two square that holds them, never shrunk, so a 2048×1024 map stores as 2048². Without resource tables (see Draw it), each combination of size, colour space and sampler needs a texture array of its own, and a shader samples only a few, as the bindless skill explains: keep a scene's textures to a few sizes and samplers, or the first draw fails.
 
 ## Shade merged materials
 

@@ -3,7 +3,7 @@ import type { BlockFormat, MergedData, TextureData } from "../data.js";
 import { bake } from "./bake.js";
 import { BlockEncoder, mipChain } from "./blocks.js";
 import { BatchBuilder } from "./geometry.js";
-import { TableBuilder, inTable, stateOf } from "./materials.js";
+import { TableBuilder, inTable, stateOf } from "./table.js";
 import { partsOf } from "./parts.js";
 
 /**
@@ -28,7 +28,7 @@ export async function build(object: Object3D, renderer: WebGPURenderer, formats:
       const state = stateOf(material);
       // three lights a normal map by a geometry's tangents where it has them: such parts draw in a batch that keeps them.
       const tangents = material.normalMap !== null && part.geometry.getAttribute("tangent") !== undefined;
-      const id = (side: 1 | -1) => table.idOf(material, castShadow, receiveShadow, side, tangents);
+      const id = (facing: 1 | -1) => table.idOf(material, castShadow, receiveShadow, facing, tangents);
       batch(`table ${JSON.stringify(state)} ${tangents}`, () => new BatchBuilder({ state }, tangents)).add(part, { ...options, id });
     } else {
       const kept = () => ({ json: keptJSON(material, part.name), castShadow, receiveShadow });

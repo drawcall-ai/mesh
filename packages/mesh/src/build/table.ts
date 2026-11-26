@@ -68,13 +68,13 @@ export class TableBuilder {
   private readonly recipeKeys = new Map<string, number>();
 
   /**
-   * The material ID of `material` drawn with these shadow flags, on a face's `side`, added at its first use. Without
+   * The material ID of `material` drawn with these shadow flags, on a face added `facing` front or back, added at its first use. Without
    * tangent attributes, a normal map is lit with tangents from screen-space derivatives; a back face, added turned
    * around, turns that whole frame where three turns only the normal, so it reads the normal map's tilt the other way
    * round, which an entry of its own with the tilt turned back undoes.
    */
-  idOf(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean, side: 1 | -1, tangents: boolean): number {
-    const turned = material.normalMap !== null && side < 0 && !tangents;
+  idOf(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean, facing: 1 | -1, tangents: boolean): number {
+    const turned = material.normalMap !== null && facing < 0 && !tangents;
     const tilt = turned ? -1 : 1;
     const key = `${material.uuid} ${castShadow} ${receiveShadow} ${tilt}`;
     let id = this.entries.get(key);

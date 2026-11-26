@@ -108,6 +108,7 @@ try {
 
   // Both drawn to linear targets and compared as sRGB bytes, without tone mapping.
   const targets = [new RenderTarget(1, 1, { type: HalfFloatType, samples: 4 }), new RenderTarget(1, 1, { type: HalfFloatType, samples: 4 })];
+  // @types/three leaves the transfer function's result untyped.
   const srgb = (target: RenderTarget) => sRGBTransferOETF(texture(target.texture, screenUV).xyz) as Node<"vec3">;
   const difference = new NodeMaterial();
   difference.fragmentNode = vec4(abs(srgb(targets[0]).sub(srgb(targets[1]))).mul(8), 1);

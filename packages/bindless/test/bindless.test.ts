@@ -92,21 +92,21 @@ function sampling(made: WebGPURenderer, options: BindlessOptions, handles: numbe
 }
 
 /** The `width` pixels `material` draws. */
-async function draw(made: WebGPURenderer, material: NodeMaterial, width: number): Promise<RGBA[]> {
+async function draw(made: WebGPURenderer, material: NodeMaterial, width: number): Promise<number[][]> {
   const target = new RenderTarget(width, 1);
   made.setRenderTarget(target);
   new QuadMesh(material).render(made);
   made.setRenderTarget(null);
   const pixels = await made.readRenderTargetPixelsAsync(target, 0, 0, width, 1);
   target.dispose();
-  return Array.from({ length: width }, (_, i) => Array.from(pixels.slice(4 * i, 4 * i + 4)) as RGBA);
+  return Array.from({ length: width }, (_, i) => Array.from(pixels.slice(4 * i, 4 * i + 4)));
 }
 
 /** The pixels of `handles` sampled at `uv` by a new material. */
 const drawn = (made: WebGPURenderer, options: BindlessOptions, handles: number[], uv: Vector2) =>
   draw(made, sampling(made, options, handles, uv), handles.length);
 
-const near = (actual: RGBA[], expected: RGBA[]) => {
+const near = (actual: number[][], expected: RGBA[]) => {
   expect(actual).toHaveLength(expected.length);
   actual.forEach((pixel, i) =>
     pixel.forEach((v, c) => expect(Math.abs(v - expected[i][c]), `pixel ${i} channel ${c}: ${pixel} vs ${expected[i]}`).toBeLessThanOrEqual(2)),
@@ -234,7 +234,10 @@ for (const tables of [false, true]) {
       const made = await renderer(tables);
       const textures = bindless(made, options);
       near(await drawn(made, options, [textures.register(image(4, 4, [255, 0, 0, 255]))], new Vector2(0.5, 0.5)), [[255, 0, 0, 255]]);
+      // A 4² RGBA8 texture, whose sampler reads no mip levels.
+      expect(textures.byteLength).toBe(64);
       textures.dispose();
+      expect(textures.byteLength).toBe(0);
       near(await drawn(made, options, [textures.register(image(4, 4, [0, 255, 0, 255]))], new Vector2(0.5, 0.5)), [[0, 255, 0, 255]]);
       await end(made);
     });
@@ -254,10 +257,13 @@ for (const tables of [false, true]) {
       made.render(new Scene().add(half(early, -0.5), half(late, 0.5)), new OrthographicCamera(-1, 1, 1, -1, -1, 1));
       made.setRenderTarget(null);
       const pixels = await made.readRenderTargetPixelsAsync(target, 0, 0, 2, 1);
-      near([Array.from(pixels.slice(0, 4)), Array.from(pixels.slice(4, 8))] as RGBA[], [
-        [255, 0, 0, 255],
-        [0, 0, 255, 255],
-      ]);
+      near(
+        [Array.from(pixels.slice(0, 4)), Array.from(pixels.slice(4, 8))],
+        [
+          [255, 0, 0, 255],
+          [0, 0, 255, 255],
+        ],
+      );
       await end(made);
     });
   });
