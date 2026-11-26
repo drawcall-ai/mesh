@@ -77,7 +77,8 @@ export function bindless(renderer: Renderer, options: BindlessOptions = {}): Bin
     if (existing.renderer !== renderer) throw new Error("@drawcall/bindless: this device's bindless textures belong to another renderer");
     // Tables are asked for where the device has them, so asking for them on a device without matches arrays.
     const differ =
-      (options.reserve !== undefined && options.reserve !== existing.options.reserve) ||
+      // Resource tables reserve nothing.
+      (options.reserve !== undefined && !existing.textures.tables && options.reserve !== existing.options.reserve) ||
       (options.tables !== undefined && (options.tables && tableOf(device) !== undefined) !== existing.options.tables);
     if (differ)
       throw new Error(`@drawcall/bindless: this renderer's textures were made with ${JSON.stringify(existing.options)}, not ${JSON.stringify(options)}`);

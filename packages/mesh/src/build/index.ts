@@ -17,15 +17,15 @@ export async function build(object: Object3D, renderer: WebGPURenderer, formats:
   const device = deviceOf(renderer);
   device.pushErrorScope("out-of-memory");
   device.pushErrorScope("validation");
-  try {
-    return await merge(object, renderer, formats);
-  } finally {
-    await device.queue.onSubmittedWorkDone();
-    const invalid = await device.popErrorScope();
-    const outOfMemory = await device.popErrorScope();
-    const failure = invalid ?? outOfMemory;
-    if (failure) throw new Error(`@drawcall/mesh: the GPU failed while merging: ${failure.message}`);
-  }
+  const merged = merge(object, renderer, formats);
+  // The scopes close whether or not the merge failed; a failed merge reports its own error.
+  await merged.catch(() => {});
+  await device.queue.onSubmittedWorkDone();
+  const invalid = await device.popErrorScope();
+  const outOfMemory = await device.popErrorScope();
+  const failure = invalid ?? outOfMemory;
+  if (failure) throw new Error(`@drawcall/mesh: the GPU failed while merging: ${failure.message}`);
+  return merged;
 }
 
 async function merge(object: Object3D, renderer: WebGPURenderer, formats: readonly BlockFormat[]): Promise<MergedData[]> {

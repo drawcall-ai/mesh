@@ -12,11 +12,15 @@ let drawn: Promise<BlockFormat> | undefined;
 
 /** The block format @drawcall/webgpu's adapter, the GPU or its CPU renderer, samples. */
 export function drawnFormat(): Promise<BlockFormat> {
-  drawn ??= (async () => {
-    const adapter = await requestAdapter();
-    if (!adapter) throw new Error("@drawcall/mesh: @drawcall/webgpu found no adapter");
-    return blockFormatOf(adapter.features);
-  })();
+  if (!drawn) {
+    drawn = (async () => {
+      const adapter = await requestAdapter();
+      if (!adapter) throw new Error("@drawcall/mesh: @drawcall/webgpu found no adapter");
+      return blockFormatOf(adapter.features);
+    })();
+    // A failed lookup, such as while the GPU process restarts, is tried again by the next load.
+    drawn.catch(() => (drawn = undefined));
+  }
   return drawn;
 }
 

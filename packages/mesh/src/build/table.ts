@@ -132,9 +132,13 @@ export class TableBuilder {
     const first = aoMap ?? roughnessMap ?? metalnessMap;
     if (first) {
       const transform = transformOf(first),
-        sampler = JSON.stringify(samplerDataOf(first));
+        sampling = JSON.stringify([samplerDataOf(first), mipmappedOf(first)]);
       for (const texture of [aoMap, roughnessMap, metalnessMap])
-        if (texture && (transformOf(texture).some((v, i) => Math.abs(v - transform[i]) > 1e-6) || JSON.stringify(samplerDataOf(texture)) !== sampler))
+        if (
+          texture &&
+          (transformOf(texture).some((v, i) => Math.abs(v - transform[i]) > 1e-6) ||
+            JSON.stringify([samplerDataOf(texture), mipmappedOf(texture)]) !== sampling)
+        )
           throw fail("transforms or samples its occlusion, roughness and metalness maps differently, which do not pack into one texture");
       const channel = (texture: Texture | null, component: 0 | 1 | 2): Channel => (texture ? { texture: checked(texture, fail), component } : 1);
       map("ormMap", first, [channel(aoMap, 0), channel(roughnessMap, 1), channel(metalnessMap, 2), 1]);
@@ -160,8 +164,7 @@ export class TableBuilder {
 
   private recipe(srgb: boolean, like: Texture, channels: Recipe["channels"]): Recipe {
     const sources = channels.flatMap((channel) => (typeof channel === "number" ? [] : [channel.texture]));
-    // three gives a texture mip levels where it generates them or has them, and samples those whatever its filter.
-    const mipmapped = sources.some((texture) => texture.generateMipmaps || texture.mipmaps.length > 0);
+    const mipmapped = sources.some(mipmappedOf);
     // At least a block of 4², which BC7 and ASTC need.
     const size = Math.max(4, 2 ** Math.ceil(Math.log2(Math.max(...sources.map(sizeOf)))));
     return { srgb, size, mipmapped, sampler: samplerDataOf(like), channels };
@@ -228,3 +231,6 @@ export function json(value: Record<string, unknown>, fail: (reason: string) => E
   if (!plain(value)) throw fail("has userData that is not plain JSON, which the table keeps");
   return structuredClone(value);
 }
+
+/** Whether three gives `texture` mip levels: where it generates them or has them, which it samples whatever the filter. */
+const mipmappedOf = (texture: Texture): boolean => texture.generateMipmaps || texture.mipmaps.length > 0;

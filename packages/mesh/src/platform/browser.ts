@@ -13,11 +13,15 @@ let drawn: Promise<BlockFormat> | undefined;
  * texture-compression feature the adapter has. A renderer on a device of its own needs the same compression feature.
  */
 export function drawnFormat(): Promise<BlockFormat> {
-  drawn ??= (async () => {
-    const adapter = await navigator.gpu?.requestAdapter();
-    if (!adapter) throw new Error("@drawcall/mesh: this browser has no WebGPU adapter");
-    return blockFormatOf(adapter.features);
-  })();
+  if (!drawn) {
+    drawn = (async () => {
+      const adapter = await navigator.gpu?.requestAdapter();
+      if (!adapter) throw new Error("@drawcall/mesh: this browser has no WebGPU adapter");
+      return blockFormatOf(adapter.features);
+    })();
+    // A failed lookup, such as while the GPU process restarts, is tried again by the next load.
+    drawn.catch(() => (drawn = undefined));
+  }
   return drawn;
 }
 
