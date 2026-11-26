@@ -9,7 +9,7 @@ description: Sample many textures by handle in one three.js WebGPURenderer mater
 
 ## Resource tables or texture arrays
 
-WebGPU resource tables need the `sampling-resource-table` device feature, which Chrome exposes as `chromium-experimental-sampling-resource-table` behind `chrome://flags/#enable-unsafe-webgpu`. three requests only the features it knows, so create the renderer on a device with every adapter feature:
+WebGPU resource tables need a device feature that Chrome exposes as `chromium-experimental-sampling-resource-table` behind `chrome://flags/#enable-unsafe-webgpu`, which three does not request. Create the renderer on a device from `bindlessDevice()`, which requests it and sets the device up with a resource table where the browser has one:
 
 ```ts
 import { bindless, bindlessDevice } from "@drawcall/bindless";
@@ -19,9 +19,19 @@ await renderer.init();
 const textures = bindless(renderer);
 ```
 
-A device has bindless textures for one renderer, for as long as it lives. Call `bindless(renderer)` outside a render, before any material that samples it compiles, such as right after `renderer.init()`: with resource tables it sets up the passes three begins from then on, so a first call during a render, such as from a material being compiled, fails, and three reports it as an error building that material. Without the feature, or with `bindless(renderer, { tables: false })`, textures share texture arrays. Handles and sampling are the same either way, and results nearly so, since texture arrays stretch textures, as below. Draws with resource tables cannot run in render bundles.
+A device has bindless textures for one renderer, for as long as it lives. On any other device, or with `bindless(renderer, { tables: false })`, textures share texture arrays. Handles and sampling are the same either way, and results nearly so, since texture arrays stretch textures, as below. Draws with resource tables cannot run in render bundles.
 
 ## Register, then compile
+
+```ts
+import { attribute, storage, uv } from "three/tsl";
+import { StorageBufferAttribute } from "three/webgpu";
+
+// A handle per map, picked per vertex by a `mapIndex` attribute of the geometry.
+const handles = new StorageBufferAttribute(new Uint32Array(maps.map((map) => textures.register(map))), 1);
+const handle = storage(handles, "uint", maps.length).toReadOnly().element(attribute("mapIndex", "uint"));
+material.colorNode = textures.sample(handle, uv());
+```
 
 Treat handles as opaque and keep them only while registered, since a released handle may name another texture later. Register every texture before the first draw where you can: with texture arrays, a material compiled before a texture opened a new array samples it only once compiled again (`material.needsUpdate = true`).
 

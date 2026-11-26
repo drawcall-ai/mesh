@@ -14,22 +14,34 @@ const EXTENSION = "chromium_experimental_resource_table";
 /** Slots in the table: textures and samplers, each texture once, each distinct sampler once. */
 const SIZE = 4096;
 
-/** Whether `renderer`'s device samples resource tables. */
-export const hasTables = (renderer: Renderer): boolean => deviceOf(renderer).features.has(FEATURE);
+const tables = new WeakMap<GPUDevice, GPUResourceTable>();
+
+/**
+ * Give `device` a resource table, which every pipeline and pass it makes from then on uses, if it samples them: before
+ * three makes any, which a table cannot reach afterwards.
+ */
+export function attachTable(device: GPUDevice): void {
+  if (!device.features.has(FEATURE)) return;
+  const table = device.createResourceTable?.({ size: SIZE, label: "@drawcall/bindless" });
+  if (!table) throw new Error("@drawcall/bindless: this browser has the resource table feature but not createResourceTable");
+  attach(device, table);
+  tables.set(device, table);
+}
+
+/** The resource table `attachTable` gave `device`, if any. */
+export const tableOf = (device: GPUDevice): GPUResourceTable | undefined => tables.get(device);
 
 export class TableTextures implements BindlessTextures {
   readonly tables = true;
   private readonly device: GPUDevice;
-  private readonly table: GPUResourceTable;
   private readonly textures = new Map<number, GPUTexture>();
   private readonly samplers = new Map<string, number>();
 
-  constructor(private readonly renderer: Renderer) {
+  constructor(
+    private readonly renderer: Renderer,
+    private readonly table: GPUResourceTable,
+  ) {
     this.device = deviceOf(renderer);
-    const table = this.device.createResourceTable?.({ size: SIZE, label: "@drawcall/bindless" });
-    if (!table) throw new Error("@drawcall/bindless: this browser has the resource table feature but not createResourceTable");
-    this.table = table;
-    attach(this.device, this.table);
   }
 
   get byteLength(): number {
@@ -83,7 +95,7 @@ export class TableTextures implements BindlessTextures {
     })();
   }
 
-  /** Free every texture; samplers stay. The table stays bound, since every pipeline three made since holds on to it. */
+  /** Free every texture; samplers stay. The table stays bound, since every pipeline the device made holds on to it. */
   dispose(): void {
     for (const slot of [...this.textures.keys()]) this.release(slot);
   }

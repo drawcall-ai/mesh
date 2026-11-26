@@ -42,6 +42,7 @@ export function scene(): Group {
     metalness: 0.1,
   });
   brick.map?.repeat.set(2, 2);
+  if (brick.map) brick.map.rotation = 0.4;
   const tiles = new MeshStandardMaterial({ name: "tiles", map: checker(16, 2, [40, 90, 200, 255], [230, 230, 230, 255], true), userData: { weather: 0.5 } });
   const box = new Mesh(new BoxGeometry(1, 1, 1), brick);
   box.position.set(-1.2, 0.5, 0);
@@ -106,6 +107,9 @@ export function scene(): Group {
   panel.position.set(0.6, 0.5, -1.0);
   // Tangents of its own, as glTF models often have, which three lights its normal map with.
   panel.geometry.computeTangents();
+  // A box of frosted glass, a transparent standard material, which draws apart from the opaque ones.
+  const frost = new Mesh(new BoxGeometry(0.5, 0.5, 0.5), new MeshStandardMaterial({ name: "frost", color: "#d04040", transparent: true, opacity: 0.5 }));
+  frost.position.set(-0.9, 0.25, 0.4);
   // A slab in the tiles box's shadow that receives none.
   const slab = new Mesh(new BoxGeometry(0.6, 0.04, 0.6), new MeshStandardMaterial({ name: "slab", color: "#e8e8e8" }));
   slab.position.set(1.0, 0.02, 0.3);
@@ -114,7 +118,7 @@ export function scene(): Group {
   for (const caster of [box, other, plane, tangentLeaf, balls, panel]) caster.castShadow = true;
   const hidden = new Mesh(new BoxGeometry(), brick);
   hidden.visible = false;
-  group.add(box, other, plane, tangentLeaf, tinted, balls, panel, slab, ground, glass, hidden);
+  group.add(box, other, plane, tangentLeaf, tinted, balls, panel, frost, slab, ground, glass, hidden);
   return group;
 }
 

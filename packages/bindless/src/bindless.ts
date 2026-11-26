@@ -1,7 +1,7 @@
 import type { Node, Renderer, Texture } from "three/webgpu";
 import { ArrayTextures } from "./textures/array.js";
 import { deviceOf } from "./three.js";
-import { TableTextures, hasTables } from "./textures/table.js";
+import { TableTextures, attachTable, tableOf } from "./textures/table.js";
 
 export interface BindlessOptions {
   /**
@@ -9,7 +9,7 @@ export interface BindlessOptions {
    * which texture arrays leave free. Defaults to 4.
    */
   reserve?: number;
-  /** Whether to use WebGPU resource tables where the device has them. Defaults to true; false always uses texture arrays. */
+  /** Whether to use the resource table of a device from `bindlessDevice`, where it has one. Defaults to true; false always uses texture arrays. */
   tables?: boolean;
 }
 
@@ -44,6 +44,7 @@ export interface BindlessTextures {
 /**
  * A WebGPU device with every feature its adapter has, and the most textures per shader, for
  * `new WebGPURenderer({ device })`: three requests only the features it knows, which resource tables are not yet.
+ * Where the adapter has resource tables, the device gets one, which its bindless textures then use.
  */
 export async function bindlessDevice(options?: GPURequestAdapterOptions): Promise<GPUDevice> {
   const adapter = await navigator.gpu?.requestAdapter(options);
@@ -52,7 +53,9 @@ export async function bindlessDevice(options?: GPURequestAdapterOptions): Promis
   const requiredFeatures = [...adapter.features] as GPUFeatureName[];
   // All the textures and samplers the adapter lets a shader bind, which texture arrays spend one each of.
   const { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } = adapter.limits;
-  return adapter.requestDevice({ requiredFeatures, requiredLimits: { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } });
+  const device = await adapter.requestDevice({ requiredFeatures, requiredLimits: { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } });
+  attachTable(device);
+  return device;
 }
 
 const perDevice = new WeakMap<GPUDevice, { renderer: Renderer; textures: BindlessTextures; options: Required<BindlessOptions> }>();
@@ -67,22 +70,16 @@ export function bindless(renderer: Renderer, options: BindlessOptions = {}): Bin
   const existing = perDevice.get(device);
   if (existing) {
     if (existing.renderer !== renderer) throw new Error("@drawcall/bindless: this device's bindless textures belong to another renderer");
-    const differ =
-      (options.reserve ?? existing.options.reserve) !== existing.options.reserve || (options.tables ?? existing.options.tables) !== existing.options.tables;
+    const differ = (["reserve", "tables"] as const).some((key) => options[key] !== undefined && options[key] !== existing.options[key]);
     if (differ)
       throw new Error(`@drawcall/bindless: this renderer's textures were made with ${JSON.stringify(existing.options)}, not ${JSON.stringify(options)}`);
     return existing.textures;
   }
-  const tables = wanted.tables && hasTables(renderer);
-  // Passes three began before take no table, which the pipelines it compiles from now on need.
-  if (tables && Reflect.get(renderer, "_currentRenderContext") !== null)
-    throw new Error(
-      "@drawcall/bindless: call bindless(renderer) outside a render, before any material that samples it compiles, since the passes of a render under way take no resource table",
-    );
+  const table = wanted.tables ? tableOf(device) : undefined;
   const { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } = device.limits;
-  const textures = tables
-    ? new TableTextures(renderer)
+  const textures = table
+    ? new TableTextures(renderer, table)
     : new ArrayTextures(renderer, Math.min(maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage) - wanted.reserve);
-  perDevice.set(device, { renderer, textures, options: { ...wanted, tables: textures.tables } });
+  perDevice.set(device, { renderer, textures, options: wanted });
   return textures;
 }

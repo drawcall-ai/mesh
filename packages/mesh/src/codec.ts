@@ -1,41 +1,36 @@
 import type { BatchData, MergedData } from "./data.js";
 
 // Layout, gzip-compressed: the byte length of a JSON header (uint32), the header, then files that each start at a
-// multiple of 8 bytes, so decode views them in place: every batch's arrays, then every texture's mip levels. Browsers
-// check the gzip trailer's CRC when they inflate, so a corrupt entry fails to decode instead of decoding wrong.
+// multiple of 8 bytes, so decode views them in place: every batch's arrays and every texture's mip levels, which the
+// header names by their file's index. Browsers check the gzip trailer's CRC when they inflate, so a corrupt entry
+// fails to decode instead of decoding wrong.
 
 const ARRAYS = ["position", "normal", "tangent", "uv", "color", "materialId", "index"] as const;
 type ArrayName = (typeof ARRAYS)[number];
-/** The arrays a batch may lack. */
-type Optional = "tangent" | "uv" | "color" | "materialId";
 
 interface Header {
   format: MergedData["format"];
   materials: MergedData["materials"];
-  /** Each texture without its levels, which are its `size` log 2 + 1 files. */
-  textures: Omit<MergedData["textures"][number], "levels">[];
-  /** Each batch without its arrays, and which of the optional ones it has. */
-  batches: (Omit<BatchData, ArrayName> & { arrays: Optional[] })[];
+  /** Each texture, its levels as files. */
+  textures: (Omit<MergedData["textures"][number], "levels"> & { levels: number[] })[];
+  /** Each batch, its arrays as files. */
+  batches: (Omit<BatchData, ArrayName> & { arrays: Partial<Record<ArrayName, number>> })[];
   /** Every file's byte length. */
   files: number[];
 }
 
 export async function encode(merged: MergedData): Promise<Uint8Array> {
   const files: Uint8Array[] = [];
+  const file = (bytes: Uint8Array) => files.push(bytes) - 1;
   const batches = merged.batches.map((batch) => {
-    const arrays: Optional[] = [];
+    const arrays: Header["batches"][number]["arrays"] = {};
     for (const name of ARRAYS) {
       const array = batch[name];
-      if (!array) continue;
-      files.push(new Uint8Array(array.buffer, array.byteOffset, array.byteLength));
-      if (name !== "position" && name !== "normal" && name !== "index") arrays.push(name);
+      if (array) arrays[name] = file(new Uint8Array(array.buffer, array.byteOffset, array.byteLength));
     }
     return { material: batch.material, arrays };
   });
-  const textures = merged.textures.map(({ levels, ...texture }) => {
-    files.push(...levels);
-    return texture;
-  });
+  const textures = merged.textures.map((texture) => ({ ...texture, levels: texture.levels.map(file) }));
   const header: Header = { format: merged.format, materials: merged.materials, textures, batches, files: files.map((file) => file.byteLength) };
   const json = new TextEncoder().encode(JSON.stringify(header));
   const length32 = new Uint8Array(4);
@@ -62,23 +57,18 @@ export async function decode(bytes: Uint8Array): Promise<MergedData> {
     return file;
   });
   if (offset !== raw.length) throw new Error("@drawcall/mesh: a stored scene is truncated or has trailing bytes");
-  let next = 0;
-  const take = () => files[next++];
-  const view = <T>(Type: { new (buffer: ArrayBuffer, offset: number, length: number): T; BYTES_PER_ELEMENT: number }, file: Uint8Array<ArrayBuffer>) =>
-    new Type(file.buffer, file.byteOffset, file.byteLength / Type.BYTES_PER_ELEMENT);
-  const batches = header.batches.map(({ arrays, ...batch }): BatchData => {
-    const has = new Set(arrays);
-    const float = (name: Optional) => (has.has(name) ? view(Float32Array, take()) : null);
-    const position = view(Float32Array, take()),
-      normal = view(Float32Array, take()),
-      tangent = float("tangent"),
-      uv = float("uv"),
-      color = float("color"),
-      materialId = has.has("materialId") ? view(Uint16Array, take()) : null,
-      index = view(Uint32Array, take());
-    return { ...batch, position, normal, tangent, uv, color, materialId, index };
+  const view = <T>(Type: { new (buffer: ArrayBuffer, offset: number, length: number): T; BYTES_PER_ELEMENT: number }, index: number | undefined) => {
+    if (index === undefined) return null;
+    const bytes = files[index];
+    return new Type(bytes.buffer, bytes.byteOffset, bytes.byteLength / Type.BYTES_PER_ELEMENT);
+  };
+  const batches = header.batches.map(({ arrays, material }): BatchData => {
+    const [position, normal, index] = [view(Float32Array, arrays.position), view(Float32Array, arrays.normal), view(Uint32Array, arrays.index)];
+    if (!position || !normal || !index) throw new Error("@drawcall/mesh: a stored batch has no geometry");
+    const [tangent, uv, color] = [arrays.tangent, arrays.uv, arrays.color].map((file) => view(Float32Array, file));
+    return { material, position, normal, index, tangent, uv, color, materialId: view(Uint16Array, arrays.materialId) };
   });
-  const textures = header.textures.map((texture) => ({ ...texture, levels: Array.from({ length: Math.log2(texture.size) + 1 }, take) }));
+  const textures = header.textures.map((texture) => ({ ...texture, levels: texture.levels.map((level) => files[level]) }));
   return { format: header.format, materials: header.materials, textures, batches };
 }
 

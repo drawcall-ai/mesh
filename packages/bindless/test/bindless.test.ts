@@ -24,7 +24,7 @@ import {
   type Node,
   type Texture,
 } from "three/webgpu";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 
 type RGBA = [number, number, number, number];
 
@@ -70,7 +70,7 @@ async function renderer(tables = false): Promise<WebGPURenderer> {
   return made;
 }
 
-/** Free `made`, its textures and its device, which three does not own, having checked that WebGPU reported no errors. */
+/** Free `made`, its textures and its device, having checked that WebGPU reported no errors. */
 async function end(made: WebGPURenderer): Promise<void> {
   const used = devices.get(made);
   await used?.device.queue.onSubmittedWorkDone();
@@ -281,24 +281,4 @@ test("a renderer has one set of bindless textures", async () => {
   expect(bindless(made)).toBe(textures);
   expect(() => bindless(made, { tables: true })).toThrow(/were made with/);
   await end(made);
-});
-
-test.skipIf(noTables)("resource tables refuse to start during a render, whose passes they cannot reach", async () => {
-  const made = await renderer(true);
-  const material = new NodeMaterial();
-  material.fragmentNode = Fn(() => {
-    bindless(made);
-    return vec4(1);
-  })();
-  const target = new RenderTarget(1, 1);
-  // three reports an error building a material and draws it with a default one.
-  const reported = vi.spyOn(console, "error").mockImplementation(() => {});
-  made.setRenderTarget(target);
-  new QuadMesh(material).render(made);
-  made.setRenderTarget(null);
-  expect(reported.mock.calls.flat().join(" ")).toMatch(/call bindless\(renderer\) outside a render/);
-  reported.mockRestore();
-  target.dispose();
-  await made.dispose();
-  devices.get(made)?.device.destroy();
 });
