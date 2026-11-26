@@ -1,0 +1,43 @@
+name: Publish Packages
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org/
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install browser and software GPU
+        run: |
+          pnpm --filter @drawcall/bindless exec playwright install --with-deps chromium-headless-shell
+          sudo apt-get install -y mesa-vulkan-drivers
+      - run: pnpm check
+      - name: Set release version
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Expected a stable release tag such as v0.1.0" >&2
+            exit 1
+          fi
+          for package in bindless mesh; do npm --prefix "packages/$package" pkg set version="$version"; done
+      - name: Copy the license
+        run: for package in bindless mesh; do cp LICENSE "packages/$package/LICENSE"; done
+      # npm trusted publisher: drawcall-ai/mesh, publish-package.yml, no environment. pnpm publishes @drawcall/mesh with
+      # its workspace dependency on @drawcall/bindless as the released version.
+      - name: Publish @drawcall/bindless and @drawcall/mesh
+        run: pnpm --filter "./packages/*" -r publish --access public --tag latest --no-git-checks

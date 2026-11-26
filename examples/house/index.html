@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Merged House</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap"
+    />
+    <style>
+      /* A workbench: the 3D view fills the left, a narrow panel sits on the right; stacked on phones. */
+      :root {
+        --bg: #eef0ee;
+        --panel: #f8f9f7;
+        --ink: #1d2422;
+        --muted: #5d6965;
+        --line: #d5dad6;
+        --accent: #2f7a68;
+        --accent-ink: #ffffff;
+        --chip: #e3e8e5;
+        --wire: #2f7a68;
+        --display: "Space Grotesk", "Inter", system-ui, sans-serif;
+        --text: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+        --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #141917;
+          --panel: #1b211f;
+          --ink: #e6ebe8;
+          --muted: #9aa7a2;
+          --line: #2c3532;
+          --accent: #5fb39d;
+          --accent-ink: #0d1412;
+          --chip: #252d2a;
+          --wire: #7fd1bb;
+          color-scheme: dark;
+        }
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        background: var(--bg);
+        color: var(--ink);
+        font-family: var(--text);
+        font-size: 14px;
+        line-height: 1.5;
+      }
+      .app {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 340px;
+        height: 100%;
+      }
+      .view {
+        position: relative;
+        min-width: 0;
+        min-height: 0;
+      }
+      #stage {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        touch-action: none;
+      }
+      .status {
+        position: absolute;
+        left: max(16px, env(safe-area-inset-left, 0px));
+        bottom: 16px;
+        font: 500 12px/1.4 var(--mono);
+        color: var(--muted);
+        background: color-mix(in srgb, var(--panel) 85%, transparent);
+        padding: 6px 10px;
+        border-radius: 6px;
+        border: 1px solid var(--line);
+      }
+      .panel {
+        background: var(--panel);
+        border-left: 1px solid var(--line);
+        overflow-y: auto;
+        padding: 20px max(20px, env(safe-area-inset-right, 0px)) 28px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 22px;
+      }
+      h1 {
+        font: 600 22px/1.15 var(--display);
+        margin: 0;
+        letter-spacing: -0.01em;
+      }
+      .lede {
+        margin: 6px 0 0;
+        color: var(--muted);
+      }
+      .group {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .label {
+        font: 600 11px/1 var(--text);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .seg {
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: 1fr;
+        background: var(--chip);
+        border-radius: 8px;
+        padding: 3px;
+        gap: 3px;
+      }
+      .seg button {
+        appearance: none;
+        border: 0;
+        background: transparent;
+        color: var(--ink);
+        font: 500 13px/1.2 var(--text);
+        padding: 8px 6px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .seg button[aria-pressed="true"] {
+        background: var(--accent);
+        color: var(--accent-ink);
+      }
+      .seg button:focus-visible,
+      a:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-variant-numeric: tabular-nums;
+      }
+      td {
+        padding: 7px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      td.num {
+        text-align: right;
+        font-family: var(--mono);
+        font-size: 12.5px;
+      }
+      td.head {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      a {
+        color: var(--accent);
+      }
+      ol {
+        margin: 0;
+        padding-left: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .err {
+        color: #b3402f;
+      }
+      @media (max-width: 760px) {
+        .app {
+          grid-template-columns: 1fr;
+          grid-template-rows: 58vh auto;
+          height: auto;
+        }
+        .view {
+          height: 58vh;
+        }
+        .panel {
+          border-left: 0;
+          border-top: 1px solid var(--line);
+          padding-inline: max(16px, env(safe-area-inset-left, 0px)) max(16px, env(safe-area-inset-right, 0px));
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <div class="view">
+        <canvas id="stage" aria-label="3D view of the house. Drag to orbit, scroll or pinch to zoom."></canvas>
+        <div class="status" id="status">Loading…</div>
+      </div>
+      <aside class="panel">
+        <header>
+          <h1>Merged house</h1>
+          <p class="lede">
+            The Drawcall Market's suburban house, 19 meshes with Poly Haven PBR textures, merged into one draw for every opaque material and one for the glass.
+            Drag to orbit.
+          </p>
+        </header>
+        <div class="group">
+          <div class="label" id="show-label">Show</div>
+          <div class="seg" role="group" aria-labelledby="show-label" id="show">
+            <button data-show="merged">Merged</button>
+            <button data-show="original">Original</button>
+            <button data-show="difference">Difference ×8</button>
+          </div>
+        </div>
+        <div class="group">
+          <div class="label">Before and after</div>
+          <table id="stats" aria-label="Statistics of the original and the merged house"></table>
+        </div>
+        <div class="group">
+          <div class="label">Textures</div>
+          <p class="lede" id="textures"></p>
+        </div>
+        <div class="group">
+          <div class="label">How it is merged</div>
+          <ol>
+            <li>
+              Every mesh is placed in world space and appended to one geometry; double-sided faces are added both ways, so every opaque material draws front
+              faces in one pipeline.
+            </li>
+            <li>Each vertex carries a material ID into a table of factors and texture handles, which the shader reads per pixel.</li>
+            <li>Textures are packed (occlusion, roughness and metalness into one), stretched to power-of-two squares, and stored as BC7 and ASTC blocks.</li>
+            <li>Handles index WebGPU resource tables where the browser has them, or else texture arrays grouped by format, size and sampler.</li>
+            <li>Weathering, which the house shades with nodes, is kept per material and shaded again on the merged material.</li>
+          </ol>
+        </div>
+      </aside>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

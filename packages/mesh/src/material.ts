@@ -1,0 +1,126 @@
+import { bindless, type BindlessTextures } from "@drawcall/bindless";
+import { Fn, attribute, float, mix, normalMap, positionLocal, storage, uv, vec2, vec3, vec4 } from "three/tsl";
+import { MeshStandardNodeMaterial, StorageBufferAttribute, type CompressedTexture, type Node, type Renderer, type StorageBufferNode } from "three/webgpu";
+import { SLOTS, type MaterialData, type Slot } from "./merged.js";
+
+/** Each vertex's index into the material table: the source material it was drawn with, for nodes of your own. */
+export const materialId: Node<"uint"> = attribute("materialId", "uint");
+
+/**
+ * vec4s per material: colour and opacity; emission and roughness; metalness, occlusion intensity and normal scale;
+ * alpha test, casts and receives shadows; then two uv transform rows per slot.
+ */
+const STRIDE = 4 + 2 * SLOTS.length;
+
+/**
+ * The material table of a merged mesh: per material its factors and the handles of its textures, which register with
+ * the bindless textures of the renderer that first compiles a material of it.
+ */
+export class MaterialTable {
+  /** The slots any material has a texture in, which every material of the table then samples. */
+  readonly slots: Slot[];
+  private readonly handles: StorageBufferAttribute;
+  /** The table as the shader reads it, a node per buffer, which every read shares as one binding. */
+  private readonly factorNode: StorageBufferNode<"vec4">;
+  private readonly handleNode: StorageBufferNode<"uvec4">;
+  private registered: { renderer: Renderer; textures: BindlessTextures; handles: number[] } | null = null;
+
+  constructor(
+    readonly materials: MaterialData[],
+    private textures: CompressedTexture[],
+  ) {
+    this.slots = SLOTS.filter((slot) => materials.some((material) => material.maps[slot]));
+    const factors = new Float32Array(materials.length * STRIDE * 4);
+    materials.forEach((m, i) => {
+      const at = i * STRIDE * 4;
+      factors.set(
+        [...m.color, m.opacity, ...m.emissive, m.roughness, m.metalness, m.aoMapIntensity, ...m.normalScale, m.alphaTest, +m.castShadow, +m.receiveShadow, 0],
+        at,
+      );
+      SLOTS.forEach((slot, s) => {
+        const t = m.maps[slot]?.transform ?? [1, 0, 0, 0, 1, 0];
+        factors.set([t[0], t[1], t[2], 0, t[3], t[4], t[5], 0], at + (4 + 2 * s) * 4);
+      });
+    });
+    this.handles = new StorageBufferAttribute(new Uint32Array(materials.length * 4), 4);
+    this.factorNode = storage(new StorageBufferAttribute(factors, 4), "vec4", materials.length * STRIDE).toReadOnly();
+    this.handleNode = storage(this.handles, "uvec4", materials.length).toReadOnly();
+  }
+
+  /** Factor vec4 `k` of the material each vertex was drawn with. */
+  factor(k: number): Node<"vec4"> {
+    return this.factorNode.element(materialId.mul(STRIDE).add(k));
+  }
+
+  /** The texel of `slot` of each fragment's material, at its uv as that material transforms it. */
+  texel(slot: Slot): Node<"vec4"> {
+    const s = SLOTS.indexOf(slot);
+    return Fn((builder: { renderer: Renderer }) => {
+      const textures = this.register(builder.renderer);
+      const point = vec3(uv(), 1);
+      const at = vec2(this.factor(4 + 2 * s).xyz.dot(point), this.factor(5 + 2 * s).xyz.dot(point));
+      const handle = this.handleNode.element(materialId);
+      return textures.sample([handle.x, handle.y, handle.z, handle.w][s], at);
+    })() as Node<"vec4">;
+  }
+
+  /** Free the table's textures. */
+  dispose(): void {
+    if (this.registered) for (const handle of this.registered.handles) this.registered.textures.release(handle);
+    for (const texture of this.textures) texture.dispose();
+    this.textures = [];
+    this.registered = null;
+  }
+
+  /**
+   * Register the textures with `renderer`'s bindless textures, at the first compile, and put their handles in the
+   * table. Their copies there are what draws: the textures go, CPU data and all.
+   */
+  private register(renderer: Renderer): BindlessTextures {
+    if (this.registered) {
+      if (this.registered.renderer !== renderer) throw new Error("@drawcall/mesh: a merged mesh draws with the one renderer that first drew it");
+      return this.registered.textures;
+    }
+    const textures = bindless(renderer);
+    const handles = this.textures.map((texture) => textures.register(texture));
+    for (const texture of this.textures) {
+      texture.dispose();
+      texture.mipmaps = [];
+    }
+    const array = this.handles.array as Uint32Array;
+    this.materials.forEach((material, i) => SLOTS.forEach((slot, s) => (array[i * 4 + s] = handles[material.maps[slot]?.texture ?? -1] ?? 0)));
+    this.handles.needsUpdate = true;
+    this.registered = { renderer, textures, handles };
+    return textures;
+  }
+}
+
+/** The table's materials drawn under one pipeline state: a standard node material whose every input the table gives. */
+export class MergedMaterial extends MeshStandardNodeMaterial {
+  constructor(table: MaterialTable, state: Record<string, number | boolean>, vertexColors: boolean) {
+    super();
+    const { alphaTested, ...values } = state;
+    this.setValues(values);
+    this.vertexColors = vertexColors;
+    const has = (slot: Slot) => table.slots.includes(slot);
+    const [base, light, surface, flags] = [0, 1, 2, 3].map((k) => table.factor(k));
+    const map = has("map") ? table.texel("map") : vec4(1);
+    const orm = has("ormMap") ? table.texel("ormMap") : vec4(1);
+    // three multiplies in vertex colours after the colour node.
+    this.colorNode = vec4(base.xyz.mul(map.xyz), map.w);
+    this.opacityNode = base.w;
+    if (alphaTested) this.alphaTestNode = flags.x;
+    this.emissiveNode = light.xyz.mul(has("emissiveMap") ? table.texel("emissiveMap").xyz : vec3(1));
+    this.roughnessNode = light.w.mul(orm.y);
+    this.metalnessNode = surface.x.mul(orm.z);
+    this.aoNode = mix(float(1), orm.x, surface.y);
+    if (has("normalMap")) this.normalNode = normalMap(table.texel("normalMap").xyz, surface.zw);
+    // Materials that cast no shadow collapse to a point in shadow passes; those that receive none ignore shadows.
+    this.castShadowPositionNode = positionLocal.mul(flags.y);
+    // three calls it with the shadow, which @types/three leaves out.
+    this.receivedShadowNode = (shadow?: Node) => {
+      if (!shadow) throw new Error("@drawcall/mesh: three gave no shadow to receive");
+      return mix(float(1), shadow as Node<"float">, flags.z);
+    };
+  }
+}

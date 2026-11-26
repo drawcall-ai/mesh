@@ -1,0 +1,61 @@
+{
+  "name": "@drawcall/bindless",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Bindless textures for three.js WebGPURenderer and TSL: register any texture for a handle and sample it by handle, through texture arrays until WebGPU resource tables are available.",
+  "keywords": [
+    "three",
+    "threejs",
+    "webgpu",
+    "tsl",
+    "bindless",
+    "texture-array",
+    "resource-table"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "three": ">=0.187.0"
+  },
+  "devDependencies": {
+    "@drawcall/bindless": "link:",
+    "@types/three": "^0.187.0",
+    "@vitest/browser-playwright": "^4.1.11",
+    "@webgpu/types": "^0.1.74",
+    "playwright": "^1.63.0",
+    "three": "^0.187.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.11"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/drawcall-ai/mesh.git",
+    "directory": "packages/bindless"
+  },
+  "homepage": "https://github.com/drawcall-ai/mesh/tree/main/packages/bindless#readme",
+  "bugs": {
+    "url": "https://github.com/drawcall-ai/mesh/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

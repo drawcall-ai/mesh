@@ -1,0 +1,189 @@
+import { bindless, bindlessDevice, type BindlessOptions } from "@drawcall/bindless";
+import { screenCoordinate, uniform, uniformArray, vec4 } from "three/tsl";
+import {
+  CompressedTexture,
+  DataTexture,
+  NearestFilter,
+  NoColorSpace,
+  QuadMesh,
+  RGBAFormat,
+  RGBA_S3TC_DXT1_Format,
+  RenderTarget,
+  RepeatWrapping,
+  SRGBColorSpace,
+  UnsignedByteType,
+  Vector2,
+  WebGPURenderer,
+  NodeMaterial,
+  type Texture,
+} from "three/webgpu";
+import { describe, expect, test } from "vitest";
+
+type RGBA = [number, number, number, number];
+
+/** A `width`×`height` texture of one colour, or of `texels` in row order. */
+function image(width: number, height: number, color: RGBA, texels?: RGBA[]): DataTexture {
+  const data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) data.set(texels?.[i] ?? color, 4 * i);
+  const texture = new DataTexture(data, width, height, RGBAFormat, UnsignedByteType);
+  texture.colorSpace = NoColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** A BC1 texture of one opaque colour of 5:6:5 bits, `size`² with every mip level. */
+function bc1(size: number, color565: number): CompressedTexture {
+  const mipmaps = [];
+  for (let side = size; side >= 1; side >>= 1) {
+    const blocks = Math.ceil(side / 4) ** 2;
+    const data = new Uint8Array(blocks * 8);
+    // colour 0 above colour 1 (black), every index 0: each texel is colour 0
+    for (let b = 0; b < blocks; b++) data.set([color565 & 0xff, color565 >> 8, 0, 0, 0, 0, 0, 0], b * 8);
+    mipmaps.push({ data, width: side, height: side });
+  }
+  const texture = new CompressedTexture(mipmaps, size, size, RGBA_S3TC_DXT1_Format);
+  texture.needsUpdate = true;
+  return texture;
+}
+
+const devices = new WeakMap<WebGPURenderer, GPUDevice>();
+
+async function renderer(): Promise<WebGPURenderer> {
+  const device = await bindlessDevice();
+  const made = new WebGPURenderer({ device });
+  await made.init();
+  devices.set(made, device);
+  return made;
+}
+
+/** Free `made`, its textures and its device, which three does not own. */
+function end(made: WebGPURenderer): void {
+  bindless(made).dispose();
+  made.dispose();
+  devices.get(made)?.destroy();
+}
+
+/**
+ * One pixel per handle, each sampling its handle at `uv`: the handle varies per pixel, as a material table's does per
+ * vertex.
+ */
+async function draw(made: WebGPURenderer, options: BindlessOptions, handles: number[], uv: Vector2, material = new NodeMaterial()): Promise<RGBA[]> {
+  const textures = bindless(made, options);
+  const list = uniformArray<"uint">(handles, "uint");
+  material.fragmentNode = vec4(textures.sample(list.element(screenCoordinate.x.toUint()), uniform(uv)));
+  const target = new RenderTarget(handles.length, 1);
+  made.setRenderTarget(target);
+  new QuadMesh(material).render(made);
+  made.setRenderTarget(null);
+  const pixels = await made.readRenderTargetPixelsAsync(target, 0, 0, handles.length, 1);
+  target.dispose();
+  return Array.from({ length: handles.length }, (_, i) => Array.from(pixels.slice(4 * i, 4 * i + 4)) as RGBA);
+}
+
+const near = (actual: RGBA[], expected: RGBA[]) => {
+  expect(actual).toHaveLength(expected.length);
+  actual.forEach((pixel, i) =>
+    pixel.forEach((v, c) => expect(Math.abs(v - expected[i][c]), `pixel ${i} channel ${c}: ${pixel} vs ${expected[i]}`).toBeLessThanOrEqual(2)),
+  );
+};
+
+// Resource tables on SwiftShader lose the device at the first draw in Chrome 159, even without three.
+const adapter = await navigator.gpu.requestAdapter();
+const swiftShader = /swiftshader/i.test(adapter?.info.description ?? "");
+
+for (const tables of [false, true]) {
+  describe.skipIf(tables && swiftShader)(tables ? "resource tables" : "texture arrays", () => {
+    const options = { tables };
+
+    test("samples textures of different sizes, shapes and formats by a handle that varies per pixel", async () => {
+      const made = await renderer();
+      const textures = bindless(made, options);
+      expect(textures.tables).toBe(tables);
+      const sources: Texture[] = [
+        image(16, 16, [255, 0, 0, 255]),
+        image(16, 8, [0, 255, 0, 255]),
+        image(10, 6, [0, 0, 255, 255]),
+        image(32, 32, [255, 255, 0, 255]),
+        bc1(16, 0x07ff),
+      ];
+      const handles = sources.map((source) => textures.register(source));
+      // Registered textures are copies: the sources may go.
+      for (const source of sources) source.dispose();
+      near(await draw(made, options, handles, new Vector2(0.5, 0.5)), [
+        [255, 0, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+        [255, 255, 0, 255],
+        [0, 255, 255, 255],
+      ]);
+      end(made);
+    });
+
+    test("wraps and filters as each texture's sampler asks", async () => {
+      const made = await renderer();
+      const textures = bindless(made, options);
+      const checker = (wrap: boolean) => {
+        const texture = image(
+          2,
+          1,
+          [0, 0, 0, 255],
+          [
+            [255, 0, 0, 255],
+            [0, 0, 255, 255],
+          ],
+        );
+        texture.magFilter = texture.minFilter = NearestFilter;
+        if (wrap) texture.wrapS = RepeatWrapping;
+        return textures.register(texture);
+      };
+      const handles = [checker(true), checker(false)];
+      // u = 1.25 repeats to the first texel, or clamps to the last
+      near(await draw(made, options, handles, new Vector2(1.25, 0.5)), [
+        [255, 0, 0, 255],
+        [0, 0, 255, 255],
+      ]);
+      end(made);
+    });
+
+    test("reads sRGB textures as linear colour", async () => {
+      const made = await renderer();
+      const textures = bindless(made, options);
+      const texture = image(4, 4, [188, 188, 188, 255]);
+      texture.colorSpace = SRGBColorSpace;
+      // sRGB 188 is linear 0.5
+      near(await draw(made, options, [textures.register(texture)], new Vector2(0.5, 0.5)), [[128, 128, 128, 255]]);
+      end(made);
+    });
+
+    test("keeps sampling a material's textures after more are registered and storage grows", async () => {
+      const made = await renderer();
+      const textures = bindless(made, options);
+      const colors: RGBA[] = Array.from({ length: 9 }, (_, i) => [i * 25, 255 - i * 25, 100, 255]);
+      const first = colors.slice(0, 2).map((color) => textures.register(image(8, 8, color)));
+      const material = new NodeMaterial();
+      near(await draw(made, options, first, new Vector2(0.5, 0.5), material), colors.slice(0, 2));
+      const rest = colors.slice(2).map((color) => textures.register(image(8, 8, color)));
+      near(await draw(made, options, [...first, ...rest], new Vector2(0.5, 0.5)), colors);
+      textures.release(rest[0]);
+      expect(() => textures.release(rest[0])).toThrow(/not registered/);
+      end(made);
+    });
+  });
+}
+
+test("texture arrays refuse a texture that needs more arrays than a shader may sample", async () => {
+  const made = await renderer();
+  const textures = bindless(made, { tables: false, reserve: 14 });
+  textures.register(image(4, 4, [0, 0, 0, 255]));
+  textures.register(image(8, 8, [0, 0, 0, 255]));
+  expect(() => textures.register(image(16, 16, [0, 0, 0, 255]))).toThrow(/beyond the 2 a shader may sample/);
+  end(made);
+});
+
+test("a renderer has one set of bindless textures", async () => {
+  const made = await renderer();
+  const textures = bindless(made, { tables: false });
+  expect(bindless(made)).toBe(textures);
+  expect(() => bindless(made, { tables: true })).toThrow(/were made with/);
+  end(made);
+});

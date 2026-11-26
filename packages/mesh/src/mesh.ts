@@ -1,0 +1,91 @@
+import {
+  BufferAttribute,
+  BufferGeometry,
+  CompressedTexture,
+  Group,
+  MaterialLoader,
+  Mesh,
+  NoColorSpace,
+  RGBA_ASTC_4x4_Format,
+  RGBA_BPTC_Format,
+  SRGBColorSpace,
+  type Material,
+} from "three/webgpu";
+import { MaterialTable, MergedMaterial } from "./material.js";
+import type { BatchData, BlockFormat, Merged, TextureData } from "./merged.js";
+
+/** The name and `userData` a source material had, by material ID. */
+export interface MaterialInfo {
+  name: string;
+  userData: Record<string, unknown>;
+}
+
+/**
+ * A merged scene: a mesh per batch, each one draw. Table batches draw with a `MergedMaterial`, which reads each
+ * vertex's material from the table by its `materialId`.
+ */
+export class MergedMesh extends Group {
+  /** The source materials of the table, by material ID. */
+  readonly materials: MaterialInfo[];
+  private readonly table: MaterialTable;
+
+  constructor(merged: Merged) {
+    super();
+    this.table = new MaterialTable(
+      merged.materials,
+      merged.textures.map((texture) => textureOf(merged.format, texture)),
+    );
+    this.materials = merged.materials.map(({ name, userData }) => ({ name, userData }));
+    const loader = new MaterialLoader();
+    for (const batch of merged.batches) {
+      const geometry = geometryOf(batch);
+      let material: Material;
+      if ("state" in batch.material) {
+        material = new MergedMaterial(this.table, batch.material.state, batch.color !== null);
+      } else {
+        material = loader.parse(batch.material.json);
+      }
+      const mesh = new Mesh(geometry, material);
+      if ("state" in batch.material) {
+        const ids = new Set(batch.materialId);
+        mesh.castShadow = merged.materials.some((m, id) => ids.has(id) && m.castShadow);
+        mesh.receiveShadow = merged.materials.some((m, id) => ids.has(id) && m.receiveShadow);
+      } else {
+        mesh.castShadow = batch.castShadow;
+        mesh.receiveShadow = batch.receiveShadow;
+      }
+      this.add(mesh);
+    }
+  }
+
+  /** Free the meshes' geometries and materials and the table's textures. */
+  dispose(): void {
+    for (const child of this.children)
+      if (child instanceof Mesh) {
+        child.geometry.dispose();
+        child.material.dispose();
+      }
+    this.table.dispose();
+  }
+}
+
+function geometryOf(batch: BatchData): BufferGeometry {
+  const geometry = new BufferGeometry()
+    .setAttribute("position", new BufferAttribute(batch.position, 3))
+    .setAttribute("normal", new BufferAttribute(batch.normal, 3))
+    .setIndex(new BufferAttribute(batch.index, 1));
+  if (batch.uv) geometry.setAttribute("uv", new BufferAttribute(batch.uv, 2));
+  if (batch.color) geometry.setAttribute("color", new BufferAttribute(batch.color, 3));
+  if (batch.materialId) geometry.setAttribute("materialId", new BufferAttribute(batch.materialId, 1));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+function textureOf(format: BlockFormat, { srgb, size, sampler, levels }: TextureData): CompressedTexture {
+  const mipmaps = levels.map((data, level) => ({ data, width: Math.max(1, size >> level), height: Math.max(1, size >> level) }));
+  const texture = new CompressedTexture(mipmaps, size, size, format === "bc7" ? RGBA_BPTC_Format : RGBA_ASTC_4x4_Format);
+  texture.colorSpace = srgb ? SRGBColorSpace : NoColorSpace;
+  Object.assign(texture, sampler);
+  texture.needsUpdate = true;
+  return texture;
+}

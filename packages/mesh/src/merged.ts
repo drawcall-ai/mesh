@@ -1,0 +1,86 @@
+import type { MaterialJSON } from "three/webgpu";
+
+// A merged scene as built, stored and assembled: batches of world-space geometry, the material table their vertices
+// index, and the table's textures.
+
+/** The texture slots of a table material: base colour, normal, packed occlusion-roughness-metalness, emission. */
+export const SLOTS = ["map", "normalMap", "ormMap", "emissiveMap"] as const;
+export type Slot = (typeof SLOTS)[number];
+
+/** Whether a slot's texels are sRGB-encoded colour, as opposed to linear data. */
+export const SRGB: Record<Slot, boolean> = { map: true, normalMap: false, ormMap: false, emissiveMap: true };
+
+/** The GPU block formats table textures are stored in: every WebGPU adapter samples BC7 or else ASTC 4x4. */
+export const BLOCK_FORMATS = ["bc7", "astc"] as const;
+export type BlockFormat = (typeof BLOCK_FORMATS)[number];
+
+export interface Merged {
+  /** The block format of every table texture. */
+  format: BlockFormat;
+  /** The material table, by material ID. */
+  materials: MaterialData[];
+  textures: TextureData[];
+  batches: BatchData[];
+}
+
+/** One table entry: a source material with the shadow flags of the meshes that used it. */
+export interface MaterialData {
+  name: string;
+  /** The source material's `userData`, which must be JSON. */
+  userData: Record<string, unknown>;
+  color: [number, number, number];
+  opacity: number;
+  roughness: number;
+  metalness: number;
+  /** `emissive` times `emissiveIntensity`. */
+  emissive: [number, number, number];
+  normalScale: [number, number];
+  aoMapIntensity: number;
+  alphaTest: number;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  /** A texture per slot that any material of the table uses: its own, or a default that leaves the factors as they are. */
+  maps: Partial<Record<Slot, MapData>>;
+}
+
+export interface MapData {
+  /** Index into `Merged.textures`. */
+  texture: number;
+  /** The uv transform, `Matrix3.elements` 0, 3, 6 and 1, 4, 7: u' = t0 u + t1 v + t2, v' = t3 u + t4 v + t5. */
+  transform: [number, number, number, number, number, number];
+}
+
+/** The sampler a texture asks for, as three's constants. */
+export interface SamplerData {
+  wrapS: number;
+  wrapT: number;
+  magFilter: number;
+  minFilter: number;
+  anisotropy: number;
+}
+
+/** A table texture, `size`² in rows from v = 0, sRGB-encoded colour or linear data. */
+export interface TextureData {
+  srgb: boolean;
+  size: number;
+  sampler: SamplerData;
+  /** The blocks of every mip level, from `size`² down to 1². */
+  levels: Uint8Array[];
+}
+
+/** What one draw draws with: the table, under pipeline state of its own, or a material kept as it was, as its JSON. */
+export type BatchMaterial = { state: Record<string, number | boolean> } | { json: MaterialJSON };
+
+export interface BatchData {
+  material: BatchMaterial;
+  /** For a kept material, whether its meshes cast and receive shadows; table batches carry them per material. */
+  castShadow: boolean;
+  receiveShadow: boolean;
+  position: Float32Array;
+  normal: Float32Array;
+  uv: Float32Array | null;
+  color: Float32Array | null;
+  /** Each vertex's material ID, for table batches. */
+  materialId: Uint16Array | null;
+  index: Uint32Array;
+}

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.DS_Store
+*.tgz
+
+# Copied from the root by the publish workflow.
+packages/*/LICENSE
+__screenshots__/
+.vitest-attachments/

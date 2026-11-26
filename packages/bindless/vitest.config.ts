@@ -1,0 +1,18 @@
+import { playwright } from "@vitest/browser-playwright";
+import { defineConfig } from "vitest/config";
+
+// WebGPU in the headless shell, on the GPU where there is one and else on SwiftShader, Chromium's CPU adapter. The unsafe
+// flag exposes the experimental resource tables.
+export default defineConfig({
+  test: {
+    include: ["test/**/*.test.ts"],
+    browser: {
+      enabled: true,
+      headless: true,
+      provider: playwright({
+        launchOptions: { args: ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-angle=vulkan", "--ignore-gpu-blocklist"] },
+      }),
+      instances: [{ browser: "chromium" }],
+    },
+  },
+});
