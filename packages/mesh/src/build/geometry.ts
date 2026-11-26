@@ -24,18 +24,18 @@ export class BatchBuilder {
    * Add `part` in world space. In the table, which draws front faces only, a back-sided part is added turned around and
    * a double-sided one both ways, back faces first as three draws them, each side lit from its own normal.
    */
-  add(part: Part, options: { id: number; side: number; colors: boolean }): void {
+  add(part: Part, options: { id: (side: 1 | -1) => number; side: number; colors: boolean }): void {
     const sides: (1 | -1)[] = !this.table ? [1] : options.side === BackSide ? [-1] : options.side === DoubleSide ? [-1, 1] : [1];
-    for (const side of sides) this.append(part, options.id, side, options.colors);
+    for (const side of sides) this.append(part, options.id(side), side, options.colors);
   }
 
-  /** The batch's arrays; `textured` gives every vertex a uv, as a table whose materials have textures samples them. */
+  /** The batch's arrays; `textured` gives a table batch's every vertex a uv, as a table whose materials have textures samples them. */
   build(textured: boolean): BatchData {
     return {
       material: this.material,
       position: new Float32Array(this.position),
       normal: new Float32Array(this.normal),
-      uv: this.textured || textured ? new Float32Array(this.uv) : null,
+      uv: this.textured || (textured && this.table) ? new Float32Array(this.uv) : null,
       color: this.colored ? new Float32Array(this.color) : null,
       materialId: this.table ? new Uint16Array(this.materialId) : null,
       index: new Uint32Array(this.index),

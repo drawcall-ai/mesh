@@ -94,11 +94,15 @@ try {
     original.visible = object === original;
     merged.visible = object === merged;
   };
+  // three renders a shadow map once per frame and camera: drawn in the same frame, the merged house is drawn through a
+  // copy of the camera, so that it casts shadows of its own.
+  const twin = camera.clone();
+  const viewOf = (object: Object3D) => (object === merged ? twin.copy(camera) : camera);
   /** Draw calls and triangles of a frame with only `object` shown, its shadow pass included. */
   const measure = (object: Object3D) => {
     show(object);
     renderer.info.reset();
-    renderer.render(scene, camera);
+    renderer.render(scene, viewOf(object));
     return { ...renderer.info.render };
   };
 
@@ -112,7 +116,7 @@ try {
     for (const [i, object] of [original, merged].entries()) {
       show(object);
       renderer.setRenderTarget(targets[i]);
-      renderer.render(scene, camera);
+      renderer.render(scene, viewOf(object));
     }
     renderer.setRenderTarget(null);
   };

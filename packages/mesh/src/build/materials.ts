@@ -67,15 +67,20 @@ export class TableBuilder {
   private readonly entries = new Map<string, number>();
   private readonly recipeKeys = new Map<string, number>();
 
-  /** The material ID of `material` drawn with these shadow flags, added at its first use. */
-  idOf(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean): number {
-    const key = `${material.uuid} ${castShadow} ${receiveShadow}`;
+  /**
+   * The material ID of `material` drawn with these shadow flags, on a face's `side`, added at its first use. A back
+   * face is added turned around, which turns its tangent frame around, where three turns only the normal: a normal map
+   * reads its tilt the other way round there, so back faces of a normal-mapped material have an entry of their own.
+   */
+  idOf(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean, side: 1 | -1): number {
+    const back = side < 0 && material.normalMap !== null;
+    const key = `${material.uuid} ${castShadow} ${receiveShadow} ${back}`;
     let id = this.entries.get(key);
     if (id === undefined) {
       id = this.materials.length;
       if (id > 0xffff)
         throw new Error("@drawcall/mesh: a scene has more than 65536 materials and shadow flags, which material IDs of 16 bits cannot tell apart");
-      this.materials.push(this.entry(material, castShadow, receiveShadow));
+      this.materials.push(this.entry(material, castShadow, receiveShadow, back ? -1 : 1));
       this.entries.set(key, id);
     }
     return id;
@@ -97,7 +102,7 @@ export class TableBuilder {
     }
   }
 
-  private entry(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean): MaterialData {
+  private entry(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean, tilt: 1 | -1): MaterialData {
     const name = material.name || material.type;
     const fail = (reason: string) => new Error(`@drawcall/mesh: material "${name}" ${reason}`);
     const nodes = Object.entries(material).flatMap(([key, value]) => (key.endsWith("Node") && value != null ? [key] : []));
@@ -142,7 +147,7 @@ export class TableBuilder {
       roughness: material.roughness,
       metalness: material.metalness,
       emissive: [material.emissive.r * intensity, material.emissive.g * intensity, material.emissive.b * intensity],
-      normalScale: [material.normalScale.x, material.normalScale.y],
+      normalScale: [material.normalScale.x * tilt, material.normalScale.y * tilt],
       aoMapIntensity: material.aoMapIntensity,
       alphaTest: material.alphaTest,
       castShadow,

@@ -148,4 +148,9 @@ export class MergedMaterial extends MeshStandardNodeMaterial {
       return mix(float(1), shadow, flags.z);
     };
   }
+
+  /** A merged material belongs to its merged mesh's table. */
+  override clone(): this {
+    throw new Error("@drawcall/mesh: a merged material cannot be cloned; add nodes to it instead");
+  }
 }

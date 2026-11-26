@@ -49,9 +49,14 @@ export function scene(): Group {
   const other = new Mesh(new BoxGeometry(0.8, 0.8, 0.8), tiles);
   other.position.set(0.2, 0.4, 0.4);
   const leafMap = checker(16, 4, [255, 255, 255, 255], [255, 255, 255, 0], true);
-  const plane = new Mesh(new PlaneGeometry(1, 1), new MeshStandardMaterial({ name: "leaf", color: "#3a7d2c", side: DoubleSide, map: leafMap, alphaTest: 0.5 }));
+  // Veins tilted left and right, on the back side, which faces the camera.
+  const veins = checker(16, 8, [230, 128, 200, 255], [26, 128, 200, 255], false);
+  const plane = new Mesh(
+    new PlaneGeometry(1, 1),
+    new MeshStandardMaterial({ name: "leaf", color: "#d8f0c0", side: DoubleSide, map: leafMap, alphaTest: 0.5, normalMap: veins }),
+  );
   plane.position.set(1.4, 0.6, -0.2);
-  plane.rotation.y = 1.1;
+  plane.rotation.y = 1.1 + Math.PI;
   const colored = new BoxGeometry(0.4, 0.4, 0.4);
   const position = colored.getAttribute("position");
   colored.setAttribute("color", position.clone());

@@ -26,11 +26,11 @@ export async function build(object: Object3D, renderer: WebGPURenderer, formats:
     const options = { side: material.side, colors: material.vertexColors };
     if (inTable(material)) {
       const state = stateOf(material);
-      const id = table.idOf(material, castShadow, receiveShadow);
+      const id = (side: 1 | -1) => table.idOf(material, castShadow, receiveShadow, side);
       batch(`table ${JSON.stringify(state)}`, () => new BatchBuilder({ state })).add(part, { ...options, id });
     } else {
       const kept = () => ({ json: keptJSON(material, part.name), castShadow, receiveShadow });
-      batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept())).add(part, { ...options, id: 0 });
+      batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept())).add(part, { ...options, id: () => 0 });
     }
   }
   table.fillDefaults();

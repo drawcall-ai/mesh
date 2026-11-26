@@ -50,8 +50,9 @@ test("merges the table's materials into a draw per pipeline state and keeps a tr
   expect(triangles(table.geometry)).toBe(12 + 12 + 12 + 3 * 168 + 960 + 12 + 2);
   expect(triangles(leaf.geometry)).toBe(2 * 2);
   expect(triangles(glass.geometry)).toBe(12);
-  expect(merged.materials.map(({ name }) => name).sort()).toEqual(["brick", "ground", "leaf", "metal", "panel", "slab", "tiles", "tinted"]);
+  expect(merged.materials.map(({ name }) => name).sort()).toEqual(["brick", "ground", "leaf", "leaf", "metal", "panel", "slab", "tiles", "tinted"]);
   expect(merged.materials.find(({ name }) => name === "tiles")?.userData).toEqual({ weather: 0.5 });
+  // The normal-mapped leaf's back faces read their normal map with an entry of their own.
   // Geometry is in world space: its top is the top of the tinted box, raised to 1.3.
   table.geometry.computeBoundingBox();
   expect(table.geometry.boundingBox?.max.y).toBeCloseTo(1.5, 5);
@@ -62,7 +63,7 @@ test("merges the table's materials into a draw per pipeline state and keeps a tr
   merged.dispose();
 });
 
-test("stores a merged mesh once per block format and reads it back as built", async () => {
+test("stores a merged mesh once per block format and reads back the draws it built", async () => {
   const before = (await saved().catch(() => [])).length;
   const built = await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "stored") });
   const entries = await saved();

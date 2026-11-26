@@ -57,6 +57,11 @@ export class MergedMesh extends Group {
     }
   }
 
+  /** Merged meshes are loaded, not copied: load the scene again for another. */
+  override clone(): this {
+    throw new Error("@drawcall/mesh: a merged mesh cannot be cloned; load it again, or add the same one");
+  }
+
   /** Free the meshes' geometries and materials and the table's textures. */
   dispose(): void {
     for (const child of this.children)
