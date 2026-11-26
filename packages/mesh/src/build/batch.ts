@@ -84,10 +84,11 @@ export class BatchBuilder {
           ...v.fromBufferAttribute(tangent, source).applyMatrix3(linear).normalize().multiplyScalar(facing).toArray(),
           tangent.getW(source) * facing,
         );
-      this.uv.push(uv ? uv.getX(source) : 0, uv ? uv.getY(source) : 0);
+      // Only the table samples textures and reads material IDs.
+      if (this.table) this.uv.push(uv ? uv.getX(source) : 0, uv ? uv.getY(source) : 0);
+      if (this.table) this.materialId.push(id);
       // three multiplies colour and opacity by a vertex colour's four components, or by its three and 1.
       this.color.push(color?.getX(source) ?? 1, color?.getY(source) ?? 1, color?.getZ(source) ?? 1, color && color.itemSize === 4 ? color.getW(source) : 1);
-      this.materialId.push(id);
       return target;
     };
     if (color) this.colored = true;

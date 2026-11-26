@@ -58,11 +58,8 @@ export async function decode(bytes: Uint8Array): Promise<MergedData> {
     return file;
   });
   if (offset !== raw.length) throw new Error("@drawcall/mesh: a stored scene is truncated or has trailing bytes");
-  const view = <T>(Type: { new (buffer: ArrayBuffer, offset: number, length: number): T; BYTES_PER_ELEMENT: number }, index: number | undefined) => {
-    if (index === undefined) return null;
-    const bytes = files[index];
-    return new Type(bytes.buffer, bytes.byteOffset, bytes.byteLength / Type.BYTES_PER_ELEMENT);
-  };
+  // Geometry gets buffers of its own, which it keeps, so that the texture levels' buffer goes once they are uploaded.
+  const view = <T>(Type: { new (buffer: ArrayBuffer): T }, index: number | undefined) => (index === undefined ? null : new Type(files[index].slice().buffer));
   const batches = header.batches.map(({ arrays, material }): BatchData => {
     const [position, normal, index] = [view(Float32Array, arrays.position), view(Float32Array, arrays.normal), view(Uint32Array, arrays.index)];
     if (!position || !normal || !index) throw new Error("@drawcall/mesh: a stored batch has no geometry");

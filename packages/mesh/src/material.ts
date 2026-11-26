@@ -25,8 +25,8 @@ export class MaterialTable {
   private readonly factors: StorageBufferAttribute;
   /** The table as the shader reads it, a node per buffer, which every read shares as one binding. */
   private readonly factorNode: StorageBufferNode<"vec4">;
-  private readonly handleNode: StorageBufferNode<"uvec4">;
-  private registered: { renderer: Renderer; textures: BindlessTextures; handles: number[] } | null = null;
+  private readonly handleNode: StorageBufferNode<"uint">;
+  private registered: { renderer: Renderer; textures: BindlessTextures; byTexture: number[] } | null = null;
 
   constructor(
     readonly materials: MaterialData[],
@@ -46,10 +46,10 @@ export class MaterialTable {
         factors.set([t[0], t[1], t[2], 0, t[3], t[4], t[5], 0], at + (4 + 2 * s) * 4);
       });
     });
-    this.handles = new StorageBufferAttribute(this.handleArray, 4);
+    this.handles = new StorageBufferAttribute(this.handleArray, 1);
     this.factors = new StorageBufferAttribute(factors, 4);
     this.factorNode = storage(this.factors, "vec4", materials.length * STRIDE).toReadOnly();
-    this.handleNode = storage(this.handles, "uvec4", materials.length).toReadOnly();
+    this.handleNode = storage(this.handles, "uint", this.handleArray.length).toReadOnly();
   }
 
   /** Factor vec4 `k` of the material each vertex was drawn with. */
@@ -66,8 +66,7 @@ export class MaterialTable {
       const textures = this.register(renderer);
       const point = vec3(uv(), 1);
       const at = vec2(this.factor(4 + 2 * s).xyz.dot(point), this.factor(5 + 2 * s).xyz.dot(point));
-      const handle = this.handleNode.element(materialId);
-      return textures.sample([handle.x, handle.y, handle.z, handle.w][s], at);
+      return textures.sample(this.handleNode.element(materialId.mul(SLOTS.length).add(s)), at);
     })();
   }
 
@@ -75,7 +74,7 @@ export class MaterialTable {
   dispose(): void {
     this.factors.dispose();
     this.handles.dispose();
-    if (this.registered) for (const handle of this.registered.handles) this.registered.textures.release(handle);
+    if (this.registered) for (const handle of this.registered.byTexture) this.registered.textures.release(handle);
     for (const texture of this.textures) texture.dispose();
     this.textures = [];
     this.registered = null;
@@ -109,7 +108,7 @@ export class MaterialTable {
       }),
     );
     this.handles.needsUpdate = true;
-    this.registered = { renderer, textures, handles };
+    this.registered = { renderer, textures, byTexture: handles };
     return textures;
   }
 }

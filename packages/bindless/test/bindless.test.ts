@@ -225,7 +225,7 @@ for (const { name, tables, tableDevice } of setups) {
       await end(made);
     });
 
-    test("keeps sampling a material's textures after more are registered, which grows texture arrays", async () => {
+    test("keeps sampling a material's textures after more are registered and some released", async () => {
       const made = await renderer(tableDevice);
       const textures = bindless(made, options);
       const colors: RGBA[] = Array.from({ length: 9 }, (_, i) => [i * 25, 255 - i * 25, 100, 255]);
