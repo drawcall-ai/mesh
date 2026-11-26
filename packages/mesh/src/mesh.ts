@@ -20,11 +20,14 @@ export interface MaterialInfo {
 }
 
 /**
- * A merged scene: a mesh per batch, each one draw. Table batches draw with a `MergedMaterial`, which reads each
+ * A merged mesh: a group of a mesh per batch, each one draw. Table batches draw with a `MergedMaterial`, which reads each
  * vertex's material from the table by its `materialId`.
  */
 export class MergedMesh extends Group {
-  /** The source materials of the table, by material ID. */
+  /**
+   * The source materials of the table, by material ID: one entry per material and the shadow flags of the meshes that
+   * used it, so a material can appear more than once.
+   */
   readonly materials: MaterialInfo[];
   private readonly table: MaterialTable;
 

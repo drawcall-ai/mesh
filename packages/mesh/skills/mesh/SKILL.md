@@ -5,7 +5,7 @@ description: Merge a static three.js scene (primitives and loaded models with PB
 
 # @drawcall/mesh
 
-`CachedMergedMeshLoader` turns a static scene into a `MergedMesh`: a group with one mesh per draw. Every standard material lands in a material table that one draw reads per vertex, so a room, a building or a level of dozens of textured materials draws in one call, and its textures, stored as BC7 or ASTC blocks, take about a quarter of their RGBA8 memory. It suits scenery that never moves. Merged objects cannot move, hide, be culled or be picked one by one, so keep those as ordinary meshes beside the merged scene. It draws with `WebGPURenderer` on WebGPU only.
+`CachedMergedMeshLoader` turns a static scene into a `MergedMesh`: a group with one mesh per draw. Every standard material lands in a material table that one draw reads per vertex, so a room, a building or a level of dozens of textured materials draws in one call, and its textures, stored as BC7 or ASTC blocks, take about a quarter of their RGBA8 memory. It suits scenery that never moves. Merged objects cannot move, hide, be culled or be picked one by one, so keep those as ordinary meshes beside the merged mesh. It draws with `WebGPURenderer` on WebGPU only.
 
 ## Write the load
 
@@ -30,15 +30,14 @@ Return the scene with its textures loaded: await the loaders, since the merge re
 What a material is decides its draw:
 
 - `MeshStandardMaterial`, or `MeshStandardNodeMaterial` without nodes of its own, goes into the table with its colour, opacity, roughness, metalness, emission, normal scale and occlusion intensity, and with `map`, `normalMap` (tangent space), `emissiveMap`, `aoMap`, `roughnessMap` and `metalnessMap`. Occlusion, roughness and metalness pack into one texture, so those three maps must share one transform and sampler. Each map keeps its own offset, repeat and rotation, its wrapping, filtering and anisotropy, and reads the first uv set. Environment, light, bump, displacement and alpha maps, flat shading, wireframe, alpha hashing, clipping planes, stencil writes and a `shadowSide` are refused.
-- Table materials that agree on pipeline state, such as transparency, blending, depth and alpha testing, share one draw. Side and shadow flags never split a draw: double-sided faces are added both ways, and each material casts and receives as the meshes that used it did. Prefer opaque materials, and keep alpha testing to the materials that need it, since each distinct state costs a draw. Transparent table materials of one state merge into one draw whose triangles blend in source order, without three's sorting of objects back to front, so keep transparent objects that overlap as ordinary meshes beside the merged scene.
-- Normal maps are lit with tangents from screen-space derivatives; tangent attributes of the source are not kept.
+- Table materials that agree on pipeline state, such as transparency, blending, depth and alpha testing, share one draw. Side and shadow flags never split a draw: double-sided faces are added both ways, and each material casts and receives as the meshes that used it did. Prefer opaque materials, and keep alpha testing to the materials that need it, since each distinct state costs a draw. Transparent table materials of one state merge into one draw whose triangles blend in source order, without three's sorting of objects back to front, so keep transparent objects that overlap as ordinary meshes beside the merged mesh.
 - Any other material without textures, such as a transparent `MeshPhysicalMaterial` for glass, is kept as it is in a draw of its own. Other materials with textures, and node materials, are refused.
 
 Textures are stretched to the smallest power-of-two square that holds them, never shrunk, so a 2048×1024 map stores as 2048². A material without a map of a kind that another uses samples a white or flat default of the same size. Where the browser has no resource tables, each combination of size, colour space and sampler needs a texture array of its own, and a shader samples only a few, as the bindless skill explains: keep a scene's textures to a few sizes and samplers, or the first draw fails.
 
 ## Shade merged materials
 
-A table holds factors and textures, not nodes, so procedural shading has to be added after merging. Keep its parameters in the source material's `userData`, which must be JSON, and remove the nodes. The merged scene lists each table material's `name` and `userData` by material ID, and the `materialId` node gives that ID per vertex:
+A table holds factors and textures, not nodes, so procedural shading has to be added after merging. Keep its parameters in the source material's `userData`, which must be JSON, and remove the nodes. The merged mesh lists each table material's `name` and `userData` by material ID, and the `materialId` node gives that ID per vertex:
 
 ```ts
 import { MergedMaterial, materialId } from "@drawcall/mesh";
@@ -53,8 +52,8 @@ merged.traverse((node) => {
 });
 ```
 
-Positions are in world space. Nodes that read `positionGeometry` see world positions, which match the source only where its meshes sat at the origin.
+Positions are in world space. Nodes that read `positionGeometry` see world positions, which match the source only where its meshes sat at the origin. Normal maps are lit with tangents from screen-space derivatives, since tangent attributes of the source are not kept.
 
 ## Draw it
 
-The merged materials register their textures with the bindless textures of the renderer that first draws them, which must be the only renderer drawing them. To sample through WebGPU resource tables where the browser has them, create the renderer and its bindless textures before the first render, as the bindless skill at `node_modules/@drawcall/bindless/skills/bindless/SKILL.md` describes; the merged scene draws either way. Call `dispose()` on the merged scene to free its geometry and textures.
+The merged materials register their textures with the bindless textures of the renderer that first draws them, which must be the only renderer drawing them. To sample through WebGPU resource tables where the browser has them, create the renderer and its bindless textures before the first render, as the bindless skill at `node_modules/@drawcall/bindless/skills/bindless/SKILL.md` describes; without them it samples through texture arrays. Call `dispose()` on the merged mesh to free its geometry and textures.

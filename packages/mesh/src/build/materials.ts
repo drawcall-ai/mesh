@@ -133,7 +133,7 @@ export class TableBuilder {
     const intensity = material.emissiveIntensity;
     return {
       name: material.name,
-      userData: JSON.parse(JSON.stringify(material.userData)),
+      userData: json(material.userData, fail),
       color: [material.color.r, material.color.g, material.color.b],
       opacity: material.opacity,
       roughness: material.roughness,
@@ -194,3 +194,16 @@ function transformOf(texture: Texture): MapData["transform"] {
 }
 
 const samplerOf = ({ wrapS, wrapT, magFilter, minFilter, anisotropy }: Texture): SamplerData => ({ wrapS, wrapT, magFilter, minFilter, anisotropy });
+
+/** `value` as JSON keeps it, which `userData` must be to go into the table. */
+function json(value: Record<string, unknown>, fail: (reason: string) => Error): Record<string, unknown> {
+  const plain = (v: unknown): boolean =>
+    v === null ||
+    typeof v === "string" ||
+    typeof v === "boolean" ||
+    (typeof v === "number" && Number.isFinite(v)) ||
+    (Array.isArray(v) && v.every(plain)) ||
+    (typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype && Object.values(v).every(plain));
+  if (!plain(value)) throw fail("has userData that is not plain JSON, which the table keeps");
+  return structuredClone(value);
+}

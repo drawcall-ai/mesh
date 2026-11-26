@@ -53,14 +53,14 @@ export class ArrayTextures implements BindlessTextures {
     // nothing renders to compressed ones, so they keep their size and levels and share buckets only of that size. A
     // sampler without mipmaps reads only the first level, so a layer holds only that.
     const size = 2 ** Math.ceil(Math.log2(Math.max(source.width, source.height)));
-    const mipmapped = samplerOf(texture).lodMaxClamp !== 0;
+    const sampler = samplerOf(texture);
+    const mipmapped = sampler.lodMaxClamp !== 0;
     const width = compressed ? source.width : size,
       height = compressed ? source.height : size,
       levels = !mipmapped ? 1 : compressed ? source.mipLevelCount : mipLevels(size);
     if (Math.max(width, height) > this.device.limits.maxTextureDimension2D)
       throw new Error(`@drawcall/bindless: texture "${texture.name}" needs ${size}² texels, above this device's ${this.device.limits.maxTextureDimension2D}`);
-    const sampler = [texture.wrapS, texture.wrapT, texture.magFilter, texture.minFilter, texture.anisotropy].join();
-    const key = `${source.format} ${width}x${height} ${levels} ${sampler}`;
+    const key = `${source.format} ${width}x${height} ${levels} ${JSON.stringify(sampler)}`;
     const index = this.bucketFor(key, texture, source.format, width, height, levels);
     const bucket = this.buckets[index];
     const layer = this.layerIn(bucket);
@@ -72,7 +72,7 @@ export class ArrayTextures implements BindlessTextures {
           { texture: bucket.texture, mipLevel: level, origin: { x: 0, y: 0, z: layer } },
           extentOf(source, level),
         );
-    else this.blitter.blit(encoder, source, samplerOf(texture).magFilter ?? "linear", bucket.texture, layer);
+    else this.blitter.blit(encoder, source, sampler.magFilter ?? "linear", bucket.texture, layer);
     this.device.queue.submit([encoder.finish()]);
     return (index << 16) | layer;
   }
@@ -86,7 +86,9 @@ export class ArrayTextures implements BindlessTextures {
 
   sample(handle: Node<"uint">, uv: Node<"vec2">): Node<"vec4"> {
     // Built with the material, which so samples the buckets there are then.
-    return Fn(() => {
+    return Fn((builder: unknown) => {
+      if (Reflect.get(Object(builder), "shaderStage") !== "fragment")
+        throw new Error("@drawcall/bindless: textures are sampled by handle in fragment shaders only");
       if (!this.buckets.length) throw new Error("@drawcall/bindless: sampling before any texture was registered");
       for (const bucket of this.buckets) if (bucket.used.length < bucket.texture.depthOrArrayLayers) this.resize(bucket, Math.max(1, bucket.used.length));
       const layer = handle.bitAnd(0xffff);

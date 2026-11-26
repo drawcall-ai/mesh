@@ -1,6 +1,6 @@
 import type { MaterialJSON } from "three/webgpu";
 
-// A merged scene as built, stored and assembled: batches of world-space geometry, the material table their vertices
+// A merged mesh as built, stored and assembled: batches of world-space geometry, the material table their vertices
 // index, and the table's textures.
 
 /** The texture slots of a table material: base colour, normal, packed occlusion-roughness-metalness, emission. */
@@ -13,6 +13,9 @@ export const SRGB: Record<Slot, boolean> = { map: true, normalMap: false, ormMap
 /** The GPU block formats table textures are stored in: every WebGPU adapter samples BC7 or else ASTC 4x4. */
 export const BLOCK_FORMATS = ["bc7", "astc"] as const;
 export type BlockFormat = (typeof BLOCK_FORMATS)[number];
+
+/** The block format a GPU of these features samples. */
+export const blockFormatOf = (features: GPUSupportedFeatures): BlockFormat => (features.has("texture-compression-bc") ? "bc7" : "astc");
 
 export interface Merged {
   /** The block format of every table texture. */

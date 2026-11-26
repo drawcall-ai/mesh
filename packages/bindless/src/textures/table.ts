@@ -6,20 +6,15 @@ import type { BindlessTextures } from "../bindless.js";
 // WebGPU resource tables: every texture and sampler in one table that any shader indexes, so a handle names a table
 // slot of each and sampling is one lookup. Draft API, behind a flag in Chrome.
 
-/** The feature that enables sampling resource tables, and the WGSL extension a shader then enables. */
-const FEATURES = [
-  { feature: "sampling-resource-table", extension: "resource_table" },
-  { feature: "chromium-experimental-sampling-resource-table", extension: "chromium_experimental_resource_table" },
-];
+/** The device feature that enables sampling resource tables, and the WGSL extension a shader then enables. */
+const FEATURE = "chromium-experimental-sampling-resource-table";
+const EXTENSION = "chromium_experimental_resource_table";
 
 /** Slots in the table: textures and samplers, each texture once, each distinct sampler once. */
 const SIZE = 4096;
 
-/** The WGSL extension for resource tables on `renderer`'s device, if it has them. */
-export function tableExtension(renderer: Renderer): string | undefined {
-  const device = deviceOf(renderer);
-  return FEATURES.find(({ feature }) => device.features.has(feature))?.extension;
-}
+/** Whether `renderer`'s device samples resource tables. */
+export const hasTables = (renderer: Renderer): boolean => deviceOf(renderer).features.has(FEATURE);
 
 export class TableTextures implements BindlessTextures {
   readonly tables = true;
@@ -28,10 +23,7 @@ export class TableTextures implements BindlessTextures {
   private readonly textures = new Map<number, GPUTexture>();
   private readonly samplers = new Map<string, number>();
 
-  constructor(
-    private readonly renderer: Renderer,
-    private readonly extension: string,
-  ) {
+  constructor(private readonly renderer: Renderer) {
     this.device = deviceOf(renderer);
     const table = this.device.createResourceTable?.({ size: SIZE, label: "@drawcall/bindless" });
     if (!table) throw new Error("@drawcall/bindless: this browser has the resource table feature but not createResourceTable");
@@ -77,13 +69,13 @@ export class TableTextures implements BindlessTextures {
     return Fn((builder: unknown) => {
       if (!isWGSL(builder)) throw new Error("@drawcall/bindless: resource tables need WebGPU's WGSL shaders");
       if (builder.shaderStage !== "fragment") throw new Error("@drawcall/bindless: textures are sampled by handle in fragment shaders only");
-      builder.enableDirective(this.extension);
+      builder.enableDirective(EXTENSION);
       // A WGSL function's result is untyped in @types/three; its declaration above returns vec4f.
       return tableSample({ handle, uv }) as Node<"vec4">;
     })();
   }
 
-  /** Free every texture. The table stays bound, since every pipeline three made since holds on to it. */
+  /** Free every texture; samplers stay. The table stays bound, since every pipeline three made since holds on to it. */
   dispose(): void {
     for (const slot of [...this.textures.keys()]) this.release(slot);
   }

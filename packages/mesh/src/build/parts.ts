@@ -1,4 +1,17 @@
-import { BatchedMesh, InstancedMesh, Line, Matrix4, Mesh, Points, SkinnedMesh, Sprite, type BufferGeometry, type Material, type Object3D } from "three/webgpu";
+import {
+  BatchedMesh,
+  InstancedMesh,
+  LOD,
+  Line,
+  Matrix4,
+  Mesh,
+  Points,
+  SkinnedMesh,
+  Sprite,
+  type BufferGeometry,
+  type Material,
+  type Object3D,
+} from "three/webgpu";
 
 /** One drawn range of a source mesh: a geometry group, or the whole geometry, with its material and placement. */
 export interface Part {
@@ -21,6 +34,7 @@ export function partsOf(object: Object3D): Part[] {
     const name = node.name || node.type;
     if (node instanceof Line || node instanceof Points || node instanceof Sprite)
       throw new Error(`@drawcall/mesh: "${name}" is a ${node.type}; only meshes merge`);
+    if (node instanceof LOD) throw new Error(`@drawcall/mesh: "${name}" is a LOD, whose levels would all merge; add the level to draw`);
     if (!(node instanceof Mesh)) return;
     if (node instanceof SkinnedMesh || node.morphTargetInfluences?.length)
       throw new Error(`@drawcall/mesh: "${name}" is skinned or morphed; only static meshes merge`);

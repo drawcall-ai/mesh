@@ -37,7 +37,9 @@ jobs:
           for package in bindless mesh; do npm --prefix "packages/$package" pkg set version="$version"; done
       - name: Copy the license
         run: for package in bindless mesh; do cp LICENSE "packages/$package/LICENSE"; done
-      # npm trusted publisher: drawcall-ai/mesh, publish-package.yml, no environment. pnpm publishes @drawcall/mesh with
-      # its workspace dependency on @drawcall/bindless as the released version.
+      # pnpm pack writes @drawcall/mesh's workspace peer dependency on @drawcall/bindless as the released version.
+      - name: Pack packages
+        run: pnpm --filter "./packages/*" -r pack --pack-destination "$RUNNER_TEMP/packages"
+      # npm trusted publisher: drawcall-ai/mesh, publish-package.yml, no environment.
       - name: Publish @drawcall/bindless and @drawcall/mesh
-        run: pnpm --filter "./packages/*" -r publish --access public --tag latest --no-git-checks
+        run: for tarball in "$RUNNER_TEMP"/packages/*.tgz; do npm publish "$tarball" --access public --tag latest; done

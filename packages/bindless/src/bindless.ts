@@ -1,7 +1,7 @@
 import type { Node, Renderer, Texture } from "three/webgpu";
 import { ArrayTextures } from "./textures/array.js";
 import { deviceOf } from "./gpu.js";
-import { TableTextures, tableExtension } from "./textures/table.js";
+import { TableTextures, hasTables } from "./textures/table.js";
 
 export interface BindlessOptions {
   /**
@@ -22,7 +22,7 @@ export interface BindlessTextures {
   /**
    * Copy `texture` into GPU memory of these textures and return its handle. The texture must have loaded; it may be
    * disposed afterwards. Texture arrays stretch an uncompressed texture to the smallest power-of-two square that holds it,
-   * with every mip level, and keep a compressed one's size and levels.
+   * with every mip level its sampler reads, and keep a compressed one's size and levels.
    */
   register(texture: Texture): number;
   /**
@@ -36,7 +36,7 @@ export interface BindlessTextures {
    * it is compiled again.
    */
   sample(handle: Node<"uint">, uv: Node<"vec2">): Node<"vec4">;
-  /** Let go of every registered texture and free their memory. Registering afterwards starts afresh. */
+  /** Let go of every registered texture and free its memory. Registering afterwards starts afresh. */
   dispose(): void;
 }
 
@@ -72,10 +72,13 @@ export function bindless(renderer: Renderer, options: BindlessOptions = {}): Bin
       throw new Error(`@drawcall/bindless: this renderer's textures were made with ${JSON.stringify(existing.options)}, not ${JSON.stringify(options)}`);
     return existing.textures;
   }
-  const extension = wanted.tables ? tableExtension(renderer) : undefined;
+  const tables = wanted.tables && hasTables(renderer);
+  // Passes three began before take no table, which the pipelines it compiles from now on need.
+  if (tables && Reflect.get(renderer, "_currentRenderContext") !== null)
+    throw new Error("@drawcall/bindless: call bindless(renderer) before the first render, whose passes need its resource table");
   const { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } = device.limits;
-  const textures = extension
-    ? new TableTextures(renderer, extension)
+  const textures = tables
+    ? new TableTextures(renderer)
     : new ArrayTextures(renderer, Math.min(maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage) - wanted.reserve);
   made.set(device, { renderer, textures, options: wanted });
   return textures;

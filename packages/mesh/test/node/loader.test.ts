@@ -2,7 +2,20 @@ import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CachedMergedMeshLoader, MergedMaterial } from "@drawcall/mesh";
-import { BatchedMesh, Line, Mesh, MeshStandardNodeMaterial, SkinnedMesh, BoxGeometry, Group, MeshBasicMaterial, type BufferGeometry } from "three/webgpu";
+import {
+  BatchedMesh,
+  LOD,
+  Line,
+  Mesh,
+  MeshStandardMaterial,
+  Vector3,
+  MeshStandardNodeMaterial,
+  SkinnedMesh,
+  BoxGeometry,
+  Group,
+  MeshBasicMaterial,
+  type BufferGeometry,
+} from "three/webgpu";
 import { color } from "three/tsl";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { checker, inline, scene } from "../scene.js";
@@ -49,11 +62,12 @@ test("merges the table's materials into a draw per pipeline state and keeps a tr
   merged.dispose();
 });
 
-test("stores a merged scene once per block format and reads it back", async () => {
-  await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "scene") });
+test("stores a merged mesh once per block format and reads it back", async () => {
+  const before = (await saved().catch(() => [])).length;
+  await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "stored") });
   const entries = await saved();
-  expect(entries).toHaveLength(2);
-  const merged = await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "scene") });
+  expect(entries).toHaveLength(before + 2);
+  const merged = await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "stored") });
   expect(await saved()).toEqual(entries);
   expect(merged.children).toHaveLength(3);
 });
@@ -70,4 +84,7 @@ test("refuses what it cannot merge, naming it", async () => {
   await expect(load(() => new Group().add(new SkinnedMesh(new BoxGeometry(), basic)), "skinned")).rejects.toThrow(/skinned or morphed/);
   await expect(load(() => new Group().add(new BatchedMesh(1, 24, 36, basic)), "batched")).rejects.toThrow(/BatchedMesh/);
   await expect(load(() => new Group().add(new Line(new BoxGeometry(), basic)), "line")).rejects.toThrow(/is a Line; only meshes merge/);
+  await expect(load(() => new Group().add(new LOD().addLevel(new Mesh(new BoxGeometry(), basic))), "lod")).rejects.toThrow(/is a LOD/);
+  const tagged = new MeshStandardMaterial({ name: "tagged", userData: { at: new Vector3() } });
+  await expect(load(() => new Group().add(new Mesh(new BoxGeometry(), tagged)), "userData")).rejects.toThrow(/"tagged" has userData that is not plain JSON/);
 });

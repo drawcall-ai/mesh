@@ -23,7 +23,7 @@ import {
   type Node,
   type Texture,
 } from "three/webgpu";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 type RGBA = [number, number, number, number];
 
@@ -231,7 +231,10 @@ for (const tables of [false, true]) {
 
 test("texture arrays refuse a texture that needs more arrays than a shader may sample", async () => {
   const made = await renderer();
-  const textures = bindless(made, { tables: false, reserve: 14 });
+  const limits = devices.get(made)?.device.limits;
+  if (!limits) throw new Error("the renderer has no device");
+  // Room for two arrays.
+  const textures = bindless(made, { tables: false, reserve: Math.min(limits.maxSampledTexturesPerShaderStage, limits.maxSamplersPerShaderStage) - 2 });
   textures.register(image(4, 4, [0, 0, 0, 255]));
   textures.register(image(8, 8, [0, 0, 0, 255]));
   expect(() => textures.register(image(16, 16, [0, 0, 0, 255]))).toThrow(/beyond the 2 a shader may sample/);
@@ -244,4 +247,24 @@ test("a renderer has one set of bindless textures", async () => {
   expect(bindless(made)).toBe(textures);
   expect(() => bindless(made, { tables: true })).toThrow(/were made with/);
   await end(made);
+});
+
+test.skipIf(swiftShader)("resource tables refuse to start during a render, whose passes they cannot reach", async () => {
+  const made = await renderer();
+  const material = new NodeMaterial();
+  material.fragmentNode = Fn(() => {
+    bindless(made);
+    return vec4(1);
+  })();
+  const target = new RenderTarget(1, 1);
+  // three reports an error building a material and draws it with a default one.
+  const reported = vi.spyOn(console, "error").mockImplementation(() => {});
+  made.setRenderTarget(target);
+  new QuadMesh(material).render(made);
+  made.setRenderTarget(null);
+  expect(reported.mock.calls.flat().join(" ")).toMatch(/call bindless\(renderer\) before the first render/);
+  reported.mockRestore();
+  target.dispose();
+  made.dispose();
+  devices.get(made)?.device.destroy();
 });

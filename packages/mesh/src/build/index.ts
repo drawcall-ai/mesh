@@ -1,7 +1,7 @@
 import { Texture, type Material, type MaterialJSON, type Object3D, type WebGPURenderer } from "three/webgpu";
 import type { BlockFormat, Merged, TextureData } from "../merged.js";
 import { bake } from "./bake.js";
-import { BlockEncoder } from "./blocks.js";
+import { BlockEncoder, mipChain } from "./blocks.js";
 import { BatchBuilder } from "./geometry.js";
 import { TableBuilder, inTable, stateOf } from "./materials.js";
 import { partsOf } from "./parts.js";
@@ -9,7 +9,7 @@ import { partsOf } from "./parts.js";
 /**
  * Merge `object`'s meshes into batches in world space: one per pipeline state of the table's materials, which hold
  * their factors and textures in the table, and one per material kept as it is. `renderer` bakes the table's textures
- * and encodes them, once per format of `formats`, whose merged scenes it returns in that order.
+ * and encodes them, once per format of `formats`, whose merged meshes it returns in that order.
  */
 export async function build(object: Object3D, renderer: WebGPURenderer, formats: readonly BlockFormat[]): Promise<Merged[]> {
   const parts = partsOf(object);
@@ -39,9 +39,9 @@ export async function build(object: Object3D, renderer: WebGPURenderer, formats:
   try {
     // One texture's texels at a time: a 4K one takes 64 MB.
     for (const recipe of table.recipes) {
-      const pixels = await bake(renderer, recipe);
       const { srgb, size, sampler } = recipe;
-      for (const [i, format] of formats.entries()) textures[i].push({ srgb, size, sampler, levels: await encoder.encode(format, pixels, size, srgb) });
+      const chain = mipChain(await bake(renderer, recipe), size, srgb);
+      for (const [i, format] of formats.entries()) textures[i].push({ srgb, size, sampler, levels: await encoder.encode(format, chain) });
     }
   } finally {
     encoder.destroy();
@@ -53,7 +53,8 @@ export async function build(object: Object3D, renderer: WebGPURenderer, formats:
 /** A material the table cannot hold, kept as its JSON: one without textures or nodes, which JSON holds whole. */
 function keptJSON(material: Material, mesh: string): MaterialJSON {
   const name = material.name || material.type;
-  if ("isNodeMaterial" in material) throw new Error(`@drawcall/mesh: "${mesh}" draws with node material "${name}", which is neither standard nor JSON`);
+  if ("isNodeMaterial" in material || "isShaderMaterial" in material)
+    throw new Error(`@drawcall/mesh: "${mesh}" draws with "${name}", a node or shader material that is not standard, which a merged mesh cannot keep`);
   const textures = Object.entries(material).flatMap(([key, value]) => (value instanceof Texture ? [key] : []));
   if (textures.length)
     throw new Error(

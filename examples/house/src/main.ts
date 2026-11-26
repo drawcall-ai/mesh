@@ -15,11 +15,11 @@ import {
   QuadMesh,
   RenderTarget,
   Scene,
+  Texture,
   Vector2,
   WebGPURenderer,
   type Node,
   type Object3D,
-  type Texture,
 } from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { house, weather } from "./house.ts";
@@ -146,19 +146,13 @@ try {
 
   const before = measure(original),
     after = measure(merged);
-  const texturesOf = (object: Object3D) => {
-    const found = new Set<Texture>();
-    object.traverse((node) => {
-      if (node instanceof Mesh)
-        for (const value of Object.values(node.material as object)) if ((value as Texture | null)?.isTexture) found.add(value as Texture);
-    });
-    return found;
-  };
   // three uploads each image as RGBA8 with every mip level, a third more.
-  const originalTextureBytes = [...texturesOf(original)].reduce(
-    (sum, { image }) => sum + ((image as ImageBitmap).width * (image as ImageBitmap).height * 4 * 4) / 3,
-    0,
-  );
+  const images = new Set<ImageBitmap>();
+  original.traverse((node) => {
+    if (node instanceof Mesh)
+      for (const value of Object.values(node.material)) if (value instanceof Texture && value.image instanceof ImageBitmap) images.add(value.image);
+  });
+  const originalTextureBytes = [...images].reduce((sum, { width, height }) => sum + (width * height * 4 * 4) / 3, 0);
   const geometryBytes = (object: Object3D) => {
     let bytes = 0;
     object.traverse((node) => {

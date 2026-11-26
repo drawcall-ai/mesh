@@ -137,9 +137,9 @@ export class MergedMaterial extends MeshStandardNodeMaterial {
     // Materials that cast no shadow collapse to a point in shadow passes; those that receive none ignore shadows.
     this.castShadowPositionNode = positionLocal.mul(flags.y);
     // three calls it with the shadow, which @types/three leaves out.
-    this.receivedShadowNode = (shadow?: Node) => {
+    this.receivedShadowNode = (shadow?: Node<"float">) => {
       if (!shadow) throw new Error("@drawcall/mesh: three gave no shadow to receive");
-      return mix(float(1), shadow as Node<"float">, flags.z);
+      return mix(float(1), shadow, flags.z);
     };
   }
 }

@@ -1,6 +1,6 @@
 import { createCanvas, requestAdapter } from "@drawcall/webgpu";
 import { WebGPURenderer } from "three/webgpu";
-import { BLOCK_FORMATS, type BlockFormat } from "../merged.js";
+import { BLOCK_FORMATS, blockFormatOf, type BlockFormat } from "../merged.js";
 
 // What loading needs in Node, as the cache plugin runs it: every block format, for every page, and a renderer on
 // @drawcall/webgpu, which also gives three's loaders the image decoding and globals of a browser.
@@ -15,7 +15,7 @@ export function drawnFormat(): Promise<BlockFormat> {
   drawn ??= (async () => {
     const adapter = await requestAdapter();
     if (!adapter) throw new Error("@drawcall/mesh: @drawcall/webgpu found no adapter");
-    return adapter.features.has("texture-compression-bc") ? "bc7" : "astc";
+    return blockFormatOf(adapter.features);
   })();
   return drawn;
 }

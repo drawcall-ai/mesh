@@ -3,7 +3,6 @@
 interface GPUResourceTable {
   insert(resource: GPUTexture | GPUTextureView | GPUSampler): number;
   remove(slot: number): void;
-  destroy(): void;
 }
 
 interface GPUDevice {

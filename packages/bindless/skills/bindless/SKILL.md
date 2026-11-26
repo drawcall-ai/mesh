@@ -19,7 +19,7 @@ await renderer.init();
 const textures = bindless(renderer);
 ```
 
-Call `bindless(renderer)` before the first render: with resource tables, it sets up the passes three begins from then on, and the frame under way when it is first called fails to draw. Without the feature, or with `bindless(renderer, { tables: false })`, textures share texture arrays. Handles, sampling and results are the same either way, and `textures.tables` says which is in use. Draws with resource tables cannot run in render bundles.
+Call `bindless(renderer)` before the first render: with resource tables it sets up the passes three begins from then on, so a first call during a render, such as from a material being compiled, fails, and three reports it as an error building that material. Without the feature, or with `bindless(renderer, { tables: false })`, textures share texture arrays. Handles, sampling and results are the same either way, and `textures.tables` says which is in use. Draws with resource tables cannot run in render bundles.
 
 ## Register, then compile
 
@@ -29,4 +29,4 @@ A material samples the storage that exists when it compiles. With texture arrays
 
 ## Limits of texture arrays
 
-Each array costs one sampled texture and one sampler of the fragment shader's 16, and textures share an array only when format, size and sampler all match. `reserve` keeps slots free for shadow maps, the environment and the material's other textures; raise it when a material binds more textures of its own, or its pipeline fails to compile. Give a group of textures one size and one sampler to keep them in one array: uncompressed ones are stretched to power-of-two squares, so sizes up to the same power of two share one, while compressed ones share only with identical sizes. Sampling works in fragment shaders only.
+Each array costs one sampled texture and one sampler of the device's per-shader limits, 16 unless the device asked for more, as `bindlessDevice` does, and textures share an array only when format, size and sampler all match. `reserve` keeps slots free for shadow maps, the environment and the material's other textures; raise it when a material binds more textures of its own, or its pipeline fails to compile. Give a group of textures one size and one sampler to keep them in one array: uncompressed ones are stretched to power-of-two squares, so sizes up to the same power of two share one, while compressed ones share only with identical sizes. Sampling works in fragment shaders only.

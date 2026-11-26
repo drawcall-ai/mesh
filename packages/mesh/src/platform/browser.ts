@@ -1,5 +1,5 @@
 import { WebGPURenderer } from "three/webgpu";
-import type { BlockFormat } from "../merged.js";
+import { blockFormatOf, type BlockFormat } from "../merged.js";
 
 // What loading needs from the browser: the block format its GPU samples, and a renderer to build with on a miss.
 
@@ -10,13 +10,13 @@ let drawn: Promise<BlockFormat> | undefined;
 
 /**
  * The block format the default adapter samples, which every WebGPURenderer on it does: three requests every
- * texture-compression feature the adapter has.
+ * texture-compression feature the adapter has. A renderer on a device of its own needs the same compression feature.
  */
 export function drawnFormat(): Promise<BlockFormat> {
   drawn ??= (async () => {
     const adapter = await navigator.gpu?.requestAdapter();
     if (!adapter) throw new Error("@drawcall/mesh: this browser has no WebGPU adapter");
-    return adapter.features.has("texture-compression-bc") ? "bc7" : "astc";
+    return blockFormatOf(adapter.features);
   })();
   return drawn;
 }

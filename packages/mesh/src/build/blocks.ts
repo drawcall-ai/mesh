@@ -16,14 +16,15 @@ export class BlockEncoder {
     this.device = device;
   }
 
-  /** The blocks of every mip level of a `size`² RGBA8 image in `format`. */
-  async encode(format: BlockFormat, pixels: Uint8Array, size: number, srgb: boolean): Promise<Uint8Array[]> {
+  /** The blocks of every level of a mip chain in `format`. */
+  async encode(format: BlockFormat, chain: MipLevel[]): Promise<Uint8Array[]> {
     let encoder = this.encoders.get(format);
     if (!encoder)
       this.encoders.set(format, (encoder = format === "bc7" ? new BC7Encoder({ device: this.device }) : new ASTC4x4Encoder({ device: this.device })));
+    const texels = chain[0].data;
     let opaque = true;
-    for (let i = 3; i < pixels.length && opaque; i += 4) opaque = pixels[i] === 255;
-    const { levels } = await encoder.encodeMipChainToBytes(mipChain(pixels, size, srgb).map(padToBlockMultiple), { opaque });
+    for (let i = 3; i < texels.length && opaque; i += 4) opaque = texels[i] === 255;
+    const { levels } = await encoder.encodeMipChainToBytes(chain.map(padToBlockMultiple), { opaque });
     return levels.map(({ data }) => data);
   }
 

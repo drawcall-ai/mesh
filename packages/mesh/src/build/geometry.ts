@@ -34,7 +34,8 @@ export class BatchBuilder {
       material: this.material,
       position: new Float32Array(this.position),
       normal: new Float32Array(this.normal),
-      uv: this.textured ? new Float32Array(this.uv) : null,
+      // The table samples uv wherever any of its materials has a texture, so its batches always have them.
+      uv: this.textured || this.table ? new Float32Array(this.uv) : null,
       color: this.colored ? new Float32Array(this.color) : null,
       materialId: this.table ? new Uint16Array(this.materialId) : null,
       index: new Uint32Array(this.index),
