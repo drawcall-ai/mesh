@@ -50,8 +50,8 @@ export function partsOf(object: Object3D): Part[] {
     const first = geometry.drawRange.start,
       end = Math.min(total, first + geometry.drawRange.count);
     // three draws nothing of a mesh with several materials and no groups.
-    if (Array.isArray(node.material) && !geometry.groups.length) return;
-    const ranges = geometry.groups.length ? geometry.groups : [{ start: 0, count: total, materialIndex: 0 }];
+    // three draws a geometry's groups only for an array of materials, and draws nothing of one without groups.
+    const ranges = Array.isArray(node.material) ? geometry.groups : [{ start: 0, count: total, materialIndex: 0 }];
     for (const matrix of matrices)
       for (const range of ranges) {
         const start = Math.max(first, range.start),

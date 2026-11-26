@@ -50,6 +50,10 @@ importers:
         version: 8.4.0(@types/node@24.19.4)
 
   packages/bindless:
+    dependencies:
+      '@webgpu/types':
+        specifier: ^0.1.74
+        version: 0.1.74
     devDependencies:
       '@drawcall/bindless':
         specifier: 'link:'
@@ -60,9 +64,6 @@ importers:
       '@vitest/browser-playwright':
         specifier: ^4.1.11
         version: 4.1.12(playwright@1.65.1)(vite@8.4.0(@types/node@24.19.4))(vitest@4.1.12)
-      '@webgpu/types':
-        specifier: ^0.1.74
-        version: 0.1.74
       playwright:
         specifier: ^1.63.0
         version: 1.65.1

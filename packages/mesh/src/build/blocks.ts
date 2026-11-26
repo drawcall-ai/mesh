@@ -1,4 +1,5 @@
 import { ASTC4x4Encoder, BC7Encoder, padToBlockMultiple, type Encoder, type MipLevel } from "gputex";
+import { deviceOf } from "@drawcall/bindless";
 import type { WebGPURenderer } from "three/webgpu";
 import type { BlockFormat } from "../merged.js";
 
@@ -11,9 +12,7 @@ export class BlockEncoder {
   private readonly encoders = new Map<BlockFormat, Encoder>();
 
   constructor(renderer: WebGPURenderer) {
-    const device: unknown = Reflect.get(renderer.backend, "device");
-    if (!isDevice(device)) throw new Error("@drawcall/mesh: textures encode on a WebGPURenderer's device; initialise one with WebGPU");
-    this.device = device;
+    this.device = deviceOf(renderer);
   }
 
   /** The blocks of every level of a mip chain in `format`. */
@@ -33,8 +32,6 @@ export class BlockEncoder {
     this.encoders.clear();
   }
 }
-
-const isDevice = (value: unknown): value is GPUDevice => typeof value === "object" && value !== null && "queue" in value && "createComputePipeline" in value;
 
 /**
  * Every mip level of a `size`² RGBA8 image, each texel the mean of four above it; sRGB colour is averaged as linear

@@ -262,7 +262,7 @@ test.skipIf(swiftShader)("resource tables refuse to start during a render, whose
   made.setRenderTarget(target);
   new QuadMesh(material).render(made);
   made.setRenderTarget(null);
-  expect(reported.mock.calls.flat().join(" ")).toMatch(/call bindless\(renderer\) before the first render/);
+  expect(reported.mock.calls.flat().join(" ")).toMatch(/call bindless\(renderer\) outside a render/);
   reported.mockRestore();
   target.dispose();
   made.dispose();

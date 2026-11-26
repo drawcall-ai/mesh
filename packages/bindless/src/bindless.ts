@@ -75,7 +75,9 @@ export function bindless(renderer: Renderer, options: BindlessOptions = {}): Bin
   const tables = wanted.tables && hasTables(renderer);
   // Passes three began before take no table, which the pipelines it compiles from now on need.
   if (tables && Reflect.get(renderer, "_currentRenderContext") !== null)
-    throw new Error("@drawcall/bindless: call bindless(renderer) before the first render, whose passes need its resource table");
+    throw new Error(
+      "@drawcall/bindless: call bindless(renderer) outside a render, before any material that samples it compiles, since the passes of a render under way take no resource table",
+    );
   const { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } = device.limits;
   const textures = tables
     ? new TableTextures(renderer)

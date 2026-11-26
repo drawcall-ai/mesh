@@ -32,6 +32,9 @@
     "typecheck": "tsc -p tsconfig.test.json",
     "test": "vitest run"
   },
+  "dependencies": {
+    "@webgpu/types": "^0.1.74"
+  },
   "peerDependencies": {
     "three": ">=0.187.0 <0.188.0"
   },
@@ -39,7 +42,6 @@
     "@drawcall/bindless": "link:",
     "@types/three": "^0.187.0",
     "@vitest/browser-playwright": "^4.1.11",
-    "@webgpu/types": "^0.1.74",
     "playwright": "^1.63.0",
     "three": "^0.187.0",
     "typescript": "^5.9.3",

@@ -14,9 +14,6 @@ export const SRGB: Record<Slot, boolean> = { map: true, normalMap: false, ormMap
 export const BLOCK_FORMATS = ["bc7", "astc"] as const;
 export type BlockFormat = (typeof BLOCK_FORMATS)[number];
 
-/** The block format a GPU of these features samples. */
-export const blockFormatOf = (features: GPUSupportedFeatures): BlockFormat => (features.has("texture-compression-bc") ? "bc7" : "astc");
-
 export interface Merged {
   /** The block format of every table texture. */
   format: BlockFormat;

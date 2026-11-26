@@ -62,14 +62,18 @@ test("merges the table's materials into a draw per pipeline state and keeps a tr
   merged.dispose();
 });
 
-test("stores a merged mesh once per block format and reads it back", async () => {
+test("stores a merged mesh once per block format and reads it back as built", async () => {
   const before = (await saved().catch(() => [])).length;
-  await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "stored") });
+  const built = await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "stored") });
   const entries = await saved();
   expect(entries).toHaveLength(before + 2);
-  const merged = await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "stored") });
+  const read = await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "stored") });
   expect(await saved()).toEqual(entries);
-  expect(merged.children).toHaveLength(3);
+  const shape = (merged: typeof built) => ({
+    materials: merged.materials,
+    meshes: merged.children.map((child) => (child instanceof Mesh ? [child.material.type, triangles(child.geometry), child.castShadow] : [])),
+  });
+  expect(shape(read)).toEqual(shape(built));
 });
 
 test("refuses what it cannot merge, naming it", async () => {
@@ -84,6 +88,12 @@ test("refuses what it cannot merge, naming it", async () => {
   await expect(load(() => new Group().add(new SkinnedMesh(new BoxGeometry(), basic)), "skinned")).rejects.toThrow(/skinned or morphed/);
   await expect(load(() => new Group().add(new BatchedMesh(1, 24, 36, basic)), "batched")).rejects.toThrow(/BatchedMesh/);
   await expect(load(() => new Group().add(new Line(new BoxGeometry(), basic)), "line")).rejects.toThrow(/is a Line; only meshes merge/);
+  // With one material three draws a geometry whole, whatever its groups.
+  const grouped = new BoxGeometry();
+  grouped.clearGroups();
+  grouped.addGroup(0, 6, 0);
+  const whole = await load(() => new Group().add(new Mesh(grouped, new MeshStandardMaterial())), "grouped");
+  expect(whole.children.map((child) => (child instanceof Mesh ? triangles(child.geometry) : 0))).toEqual([12]);
   await expect(load(() => new Group().add(new LOD().addLevel(new Mesh(new BoxGeometry(), basic))), "lod")).rejects.toThrow(/is a LOD/);
   const tagged = new MeshStandardMaterial({ name: "tagged", userData: { at: new Vector3() } });
   await expect(load(() => new Group().add(new Mesh(new BoxGeometry(), tagged)), "userData")).rejects.toThrow(/"tagged" has userData that is not plain JSON/);
