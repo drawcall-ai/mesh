@@ -69,7 +69,7 @@ export interface TextureData {
   srgb: boolean;
   size: number;
   sampler: SamplerData;
-  /** The blocks of its mip levels: the first alone, or for a sampler with mipmaps every level down to 1². */
+  /** The blocks of its mip levels: the first alone, or every level down to 1² where three gave its sources levels. */
   levels: Uint8Array[];
 }
 

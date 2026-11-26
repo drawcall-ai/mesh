@@ -1,12 +1,11 @@
 import { isCompressed, isBlittable } from "./formats.js";
 import {
   ClampToEdgeWrapping,
-  LinearFilter,
+  LinearMipmapLinearFilter,
   MirroredRepeatWrapping,
   NearestFilter,
   NearestMipmapLinearFilter,
   NearestMipmapNearestFilter,
-  LinearMipmapNearestFilter,
   type Renderer,
   type Texture,
   type Wrapping,
@@ -50,18 +49,19 @@ export function requireFragment(builder: unknown): void {
 /** A WebGPU sampler descriptor with its filters and address modes set. */
 export type Sampler = GPUSamplerDescriptor & Required<Pick<GPUSamplerDescriptor, "addressModeU" | "addressModeV" | "magFilter" | "minFilter" | "mipmapFilter">>;
 
-/** The sampler `texture` asks for, as a WebGPU descriptor. */
+/**
+ * The sampler `texture` asks for, as a WebGPU descriptor made as three makes it: a filter without mipmaps reads the
+ * nearest mip level the texture has, and only the textures three gives levels have more than one.
+ */
 export function samplerOf(texture: Texture): Sampler {
-  const nearestMin = texture.minFilter === NearestFilter || texture.minFilter === NearestMipmapNearestFilter || texture.minFilter === NearestMipmapLinearFilter;
-  const nearestMip = texture.minFilter === NearestMipmapNearestFilter || texture.minFilter === LinearMipmapNearestFilter;
-  const mipmapped = texture.minFilter !== NearestFilter && texture.minFilter !== LinearFilter;
+  const nearest = (filter: number) => filter === NearestFilter || filter === NearestMipmapNearestFilter || filter === NearestMipmapLinearFilter;
+  const linearMip = texture.minFilter === NearestMipmapLinearFilter || texture.minFilter === LinearMipmapLinearFilter;
   const descriptor: Sampler = {
     addressModeU: addressOf(texture.wrapS),
     addressModeV: addressOf(texture.wrapT),
-    magFilter: texture.magFilter === NearestFilter ? "nearest" : "linear",
-    minFilter: nearestMin ? "nearest" : "linear",
-    mipmapFilter: nearestMip ? "nearest" : "linear",
-    ...(mipmapped ? {} : { lodMaxClamp: 0 }),
+    magFilter: nearest(texture.magFilter) ? "nearest" : "linear",
+    minFilter: nearest(texture.minFilter) ? "nearest" : "linear",
+    mipmapFilter: linearMip ? "linear" : "nearest",
   };
   // WebGPU filters anisotropically only when every filter is linear.
   const linear = descriptor.magFilter === "linear" && descriptor.minFilter === "linear" && descriptor.mipmapFilter === "linear";

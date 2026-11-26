@@ -1,9 +1,9 @@
-import { LinearFilter, NearestFilter, Texture, type Material, type MaterialJSON, type Object3D, type WebGPURenderer } from "three/webgpu";
+import { Texture, type Material, type MaterialJSON, type Object3D, type WebGPURenderer } from "three/webgpu";
 import type { BlockFormat, MergedData, TextureData } from "../data.js";
 import { bake } from "./bake.js";
 import { BlockEncoder, mipChain } from "./blocks.js";
 import { BatchBuilder } from "./batch.js";
-import { TableBuilder, inTable, stateOf } from "./table.js";
+import { TableBuilder, inTable, json, stateOf } from "./table.js";
 import { partsOf } from "./parts.js";
 
 /**
@@ -42,9 +42,7 @@ export async function build(object: Object3D, renderer: WebGPURenderer, formats:
   try {
     // One texture's texels at a time: a 4K one takes 64 MB.
     for (const recipe of table.recipes) {
-      const { srgb, size, sampler } = recipe;
-      // A sampler without mipmaps reads the first level only, which is all a texture for it keeps.
-      const mipmapped = sampler.minFilter !== NearestFilter && sampler.minFilter !== LinearFilter;
+      const { srgb, size, mipmapped, sampler } = recipe;
       const chain = mipChain(await bake(renderer, recipe), size, srgb, mipmapped);
       const name = recipe.channels.flatMap((channel) => (typeof channel === "number" ? [] : [channel.texture.name])).join(", ") || "a default";
       for (const [i, format] of formats.entries()) textures[i].push({ name, srgb, size, sampler, levels: await encoder.encode(format, chain) });
@@ -66,5 +64,7 @@ function keptJSON(material: Material, mesh: string): MaterialJSON {
     throw new Error(
       `@drawcall/mesh: material "${name}" of "${mesh}" is not a plain standard material, which the table holds, but has ${textures.join(", ")}; only table materials keep textures`,
     );
+  // The table's rule for userData, so that a stored mesh reads it back as built.
+  json(material.userData, (reason) => new Error(`@drawcall/mesh: material "${name}" ${reason}`));
   return material.toJSON();
 }

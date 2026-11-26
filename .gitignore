@@ -4,9 +4,6 @@ dist/
 .DS_Store
 *.tgz
 
-# Copied from the root by the publish workflow.
-packages/*/LICENSE
-
 # Vitest browser mode: screenshots and attachments of failed tests.
 __screenshots__/
 .vitest-attachments/

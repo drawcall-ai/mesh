@@ -55,7 +55,7 @@ export class ArrayTextures implements BindlessTextures {
     // sampler without mipmaps reads only the first level, so a layer holds only that.
     const size = 2 ** Math.ceil(Math.log2(Math.max(source.width, source.height)));
     const sampler = samplerOf(texture);
-    const mipmapped = sampler.lodMaxClamp !== 0 && source.mipLevelCount > 1;
+    const mipmapped = source.mipLevelCount > 1;
     const width = compressed ? source.width : size,
       height = compressed ? source.height : size,
       levels = !mipmapped ? 1 : compressed ? source.mipLevelCount : mipLevels(size);

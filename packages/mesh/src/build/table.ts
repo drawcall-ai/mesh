@@ -6,6 +6,8 @@ export interface Recipe {
   srgb: boolean;
   /** The side of the power-of-two square it is baked to, the smallest that holds its sources. */
   size: number;
+  /** Whether it has mip levels, as three gives its sources. */
+  mipmapped: boolean;
   sampler: SamplerData;
   channels: [Channel, Channel, Channel, Channel];
 }
@@ -95,7 +97,7 @@ export class TableBuilder {
     for (const slot of SLOTS) {
       if (!this.materials.some((material) => material.maps[slot])) continue;
       const channels: Recipe["channels"] = slot === "normalMap" ? [128 / 255, 128 / 255, 1, 1] : [1, 1, 1, 1];
-      const recipe: Recipe = { srgb: SRGB[slot], size: 4, sampler: samplerDataOf(new Texture()), channels };
+      const recipe: Recipe = { srgb: SRGB[slot], size: 4, mipmapped: true, sampler: samplerDataOf(new Texture()), channels };
       for (const material of this.materials) material.maps[slot] ??= { texture: this.add(recipe), transform: [1, 0, 0, 0, 1, 0] };
     }
   }
@@ -157,15 +159,19 @@ export class TableBuilder {
   }
 
   private recipe(srgb: boolean, like: Texture, channels: Recipe["channels"]): Recipe {
-    const sides = channels.flatMap((channel) => (typeof channel === "number" ? [] : [sizeOf(channel.texture)]));
+    const sources = channels.flatMap((channel) => (typeof channel === "number" ? [] : [channel.texture]));
+    // three gives a texture mip levels where it generates them or has them, and samples those whatever its filter.
+    const mipmapped = sources.some((texture) => texture.generateMipmaps || texture.mipmaps.length > 0);
     // At least a block of 4², which BC7 and ASTC need.
-    return { srgb, size: Math.max(4, 2 ** Math.ceil(Math.log2(Math.max(...sides)))), sampler: samplerDataOf(like), channels };
+    const size = Math.max(4, 2 ** Math.ceil(Math.log2(Math.max(...sources.map(sizeOf)))));
+    return { srgb, size, mipmapped, sampler: samplerDataOf(like), channels };
   }
 
   private add(recipe: Recipe): number {
     const key = JSON.stringify([
       recipe.srgb,
       recipe.size,
+      recipe.mipmapped,
       recipe.sampler,
       // Clones of a texture, such as glTF's per transform, share its image and so its texels; the transform stays per
       // material.
@@ -211,7 +217,7 @@ function transformOf(texture: Texture): MapData["transform"] {
 const samplerDataOf = ({ wrapS, wrapT, magFilter, minFilter, anisotropy }: Texture): SamplerData => ({ wrapS, wrapT, magFilter, minFilter, anisotropy });
 
 /** `value` as JSON keeps it, which `userData` must be to go into the table. */
-function json(value: Record<string, unknown>, fail: (reason: string) => Error): Record<string, unknown> {
+export function json(value: Record<string, unknown>, fail: (reason: string) => Error): Record<string, unknown> {
   const plain = (v: unknown): boolean =>
     v === null ||
     typeof v === "string" ||

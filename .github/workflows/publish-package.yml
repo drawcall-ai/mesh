@@ -35,8 +35,6 @@ jobs:
             exit 1
           fi
           for package in bindless mesh; do npm --prefix "packages/$package" pkg set version="$version"; done
-      - name: Copy the license
-        run: for package in bindless mesh; do cp LICENSE "packages/$package/LICENSE"; done
       # pnpm pack writes @drawcall/mesh's workspace peer dependency on @drawcall/bindless as the released version.
       - name: Pack packages
         run: pnpm --filter "./packages/*" -r pack --pack-destination "$RUNNER_TEMP/packages"

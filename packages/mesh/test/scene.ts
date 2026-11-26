@@ -119,8 +119,12 @@ export function scene(): Group {
   // A box of frosted glass, a transparent standard material, which draws apart from the opaque ones.
   const frost = new Mesh(new BoxGeometry(0.5, 0.5, 0.5), new MeshStandardMaterial({ name: "frost", color: "#d04040", transparent: true, opacity: 0.5 }));
   frost.position.set(-0.9, 0.25, 0.4);
-  // A slab in the tiles box's shadow that receives none.
-  const slab = new Mesh(new BoxGeometry(0.6, 0.04, 0.6), new MeshStandardMaterial({ name: "slab", color: "#e8e8e8" }));
+  // A slab in the tiles box's shadow that receives none, striped like the ground but without mip levels, which a
+  // mipmapped filter then does not read.
+  const flatStripes = checker(64, 1, [240, 220, 160, 255], [60, 50, 40, 255], true);
+  flatStripes.repeat.set(4, 4);
+  flatStripes.minFilter = LinearMipmapLinearFilter;
+  const slab = new Mesh(new BoxGeometry(0.6, 0.04, 0.6), new MeshStandardMaterial({ name: "slab", map: flatStripes }));
   slab.position.set(1.0, 0.02, 0.3);
   // Stripes a texel wide, tiled, which the ground's far side reads from its smallest mip levels, as their averages.
   const stripes = checker(64, 1, [240, 220, 160, 255], [60, 50, 40, 255], true);

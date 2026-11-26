@@ -1,9 +1,8 @@
 import type { BatchData, MergedData } from "./data.js";
 
-// Layout, gzip-compressed: the byte length of a JSON header (uint32), the header, then files that each start at a
-// multiple of 8 bytes, so decode views them in place: every batch's arrays and every texture's mip levels, which the
-// header names by their file's index. Browsers check the gzip trailer's CRC when they inflate, so a corrupt entry
-// fails to decode instead of decoding wrong.
+// Layout, gzip-compressed: the byte length of a JSON header (uint32), the header, then files back to back: every batch's
+// arrays and every texture's mip levels, which the header names by their file's index. Browsers check the gzip
+// trailer's CRC when they inflate, so a corrupt entry fails to decode instead of decoding wrong.
 
 const ARRAYS = ["position", "normal", "tangent", "uv", "color", "materialId", "index"] as const;
 type ArrayName = (typeof ARRAYS)[number];
@@ -35,14 +34,7 @@ export async function encode(merged: MergedData): Promise<Uint8Array> {
   const json = new TextEncoder().encode(JSON.stringify(header));
   const length32 = new Uint8Array(4);
   new DataView(length32.buffer).setUint32(0, json.length, true);
-  const parts: Uint8Array<ArrayBuffer>[] = [length32, json];
-  let length = 4 + json.length;
-  for (const file of files) {
-    const padding = align(length) - length;
-    parts.push(new Uint8Array(padding), own(file));
-    length += padding + file.byteLength;
-  }
-  return transform(new Blob(parts), new CompressionStream("gzip"));
+  return transform(new Blob([length32, json, ...files.map(own)]), new CompressionStream("gzip"));
 }
 
 export async function decode(bytes: Uint8Array): Promise<MergedData> {
@@ -52,7 +44,6 @@ export async function decode(bytes: Uint8Array): Promise<MergedData> {
   const header: Header = JSON.parse(new TextDecoder().decode(raw.subarray(4, end)));
   let offset = end;
   const files = header.files.map((length) => {
-    offset = align(offset);
     const file = raw.subarray(offset, offset + length);
     offset += length;
     return file;
@@ -69,9 +60,6 @@ export async function decode(bytes: Uint8Array): Promise<MergedData> {
   const textures = header.textures.map((texture) => ({ ...texture, levels: texture.levels.map((level) => files[level]) }));
   return { format: header.format, materials: header.materials, textures, batches };
 }
-
-/** The next multiple of 8, the largest element size. */
-const align = (offset: number): number => Math.ceil(offset / 8) * 8;
 
 /** `bytes` on a plain ArrayBuffer, as Blob takes it; copied only when it is a view of a shared buffer. */
 function own(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
