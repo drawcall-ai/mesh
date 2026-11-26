@@ -1,7 +1,7 @@
 import type { Node, Renderer, Texture } from "three/webgpu";
 import { ArrayTextures } from "./textures/array.js";
 import { deviceOf } from "./three.js";
-import { TableTextures, attachTable, tableOf } from "./textures/table.js";
+import { ResourceTableTextures, attachTable, tableOf } from "./textures/resource-table.js";
 
 export interface BindlessOptions {
   /**
@@ -22,7 +22,7 @@ export interface BindlessTextures {
   /**
    * Copy `texture` into GPU memory of these textures and return its handle. The texture must have loaded; it may be
    * disposed afterwards. Texture arrays stretch an uncompressed texture to the smallest power-of-two square that holds it,
-   * with every mip level its sampler reads, and keep a compressed one's size and levels.
+   * with every mip level if three gave it some and its sampler reads them, and keep a compressed one's size and levels.
    */
   register(texture: Texture): number;
   /**
@@ -79,7 +79,7 @@ export function bindless(renderer: Renderer, options: BindlessOptions = {}): Bin
   const table = wanted.tables ? tableOf(device) : undefined;
   const { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } = device.limits;
   const textures = table
-    ? new TableTextures(renderer, table)
+    ? new ResourceTableTextures(renderer, table)
     : new ArrayTextures(renderer, Math.min(maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage) - wanted.reserve);
   perDevice.set(device, { renderer, textures, options: wanted });
   return textures;

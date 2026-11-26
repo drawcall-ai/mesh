@@ -1,8 +1,8 @@
-import { Texture, type Material, type MaterialJSON, type Object3D, type WebGPURenderer } from "three/webgpu";
+import { LinearFilter, NearestFilter, Texture, type Material, type MaterialJSON, type Object3D, type WebGPURenderer } from "three/webgpu";
 import type { BlockFormat, MergedData, TextureData } from "../data.js";
 import { bake } from "./bake.js";
 import { BlockEncoder, mipChain } from "./blocks.js";
-import { BatchBuilder } from "./geometry.js";
+import { BatchBuilder } from "./batch.js";
 import { TableBuilder, inTable, stateOf } from "./table.js";
 import { partsOf } from "./parts.js";
 
@@ -42,7 +42,9 @@ export async function build(object: Object3D, renderer: WebGPURenderer, formats:
     // One texture's texels at a time: a 4K one takes 64 MB.
     for (const recipe of table.recipes) {
       const { srgb, size, sampler } = recipe;
-      const chain = mipChain(await bake(renderer, recipe), size, srgb);
+      // A sampler without mipmaps reads the first level only, which is all a texture for it keeps.
+      const mipmapped = sampler.minFilter !== NearestFilter && sampler.minFilter !== LinearFilter;
+      const chain = mipChain(await bake(renderer, recipe), size, srgb, mipmapped);
       for (const [i, format] of formats.entries()) textures[i].push({ srgb, size, sampler, levels: await encoder.encode(format, chain) });
     }
   } finally {

@@ -41,7 +41,7 @@ const isDevice = (value: unknown): value is GPUDevice => typeof value === "objec
 const isTexture = (value: unknown): value is GPUTexture => typeof value === "object" && value !== null && "createView" in value && "format" in value;
 
 /** Throw unless `builder`, three's node builder, builds a fragment shader, the only one handles are sampled in. */
-export function inFragment(builder: unknown): void {
+export function requireFragment(builder: unknown): void {
   // three's builder types leave the stage out.
   if (Reflect.get(Object(builder), "shaderStage") !== "fragment")
     throw new Error("@drawcall/bindless: textures are sampled by handle in fragment shaders only");

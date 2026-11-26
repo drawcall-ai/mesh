@@ -57,9 +57,9 @@ export function partsOf(object: Object3D): Part[] {
           count = Math.min(end, range.start + range.count) - start,
           materialIndex = range.materialIndex;
         if (count <= 0) continue;
-        const material = Array.isArray(node.material) ? node.material[materialIndex ?? 0] : node.material;
-        if (!material) throw new Error(`@drawcall/mesh: "${name}" has no material ${materialIndex} for a geometry group`);
-        if (!material.visible) continue;
+        // three draws a group only with a visible material of its own.
+        const material = Array.isArray(node.material) ? (materialIndex === undefined ? undefined : node.material[materialIndex]) : node.material;
+        if (!material?.visible) continue;
         parts.push({
           name,
           geometry,

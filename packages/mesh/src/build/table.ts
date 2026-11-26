@@ -165,7 +165,12 @@ export class TableBuilder {
       recipe.srgb,
       recipe.size,
       recipe.sampler,
-      recipe.channels.map((channel) => (typeof channel === "number" ? channel : [channel.texture.uuid, channel.component])),
+      // Clones of a texture, such as glTF's per transform, share its image and so its texels; the transform stays per material.
+      recipe.channels.map((channel) => {
+        if (typeof channel === "number") return channel;
+        const { source, colorSpace, flipY, premultiplyAlpha } = channel.texture;
+        return [source.uuid, colorSpace, flipY, premultiplyAlpha, channel.component];
+      }),
     ]);
     let index = this.recipeKeys.get(key);
     if (index === undefined) {

@@ -2,7 +2,7 @@ import { Fn, If, dFdx, dFdy, texture as textureNode, vec2, vec4 } from "three/ts
 import { ExternalTexture, type Node, type Renderer, type Texture, type TextureNode } from "three/webgpu";
 import { Blitter } from "./blit.js";
 import { bytesOf, extentOf, isCompressed, mipLevels } from "../formats.js";
-import { destroyLater, deviceOf, gpuTextureOf, inFragment, samplerOf } from "../three.js";
+import { destroyLater, deviceOf, gpuTextureOf, requireFragment, samplerOf } from "../three.js";
 import type { BindlessTextures } from "../bindless.js";
 
 // The polyfill: textures of one format, size and sampler share a texture array, and a handle names an array and a
@@ -55,7 +55,7 @@ export class ArrayTextures implements BindlessTextures {
     // sampler without mipmaps reads only the first level, so a layer holds only that.
     const size = 2 ** Math.ceil(Math.log2(Math.max(source.width, source.height)));
     const sampler = samplerOf(texture);
-    const mipmapped = sampler.lodMaxClamp !== 0;
+    const mipmapped = sampler.lodMaxClamp !== 0 && source.mipLevelCount > 1;
     const width = compressed ? source.width : size,
       height = compressed ? source.height : size,
       levels = !mipmapped ? 1 : compressed ? source.mipLevelCount : mipLevels(size);
@@ -90,7 +90,7 @@ export class ArrayTextures implements BindlessTextures {
   sample(handle: Node<"uint">, uv: Node<"vec2">): Node<"vec4"> {
     // Built when the material compiles, so it samples the arrays that exist then.
     return Fn((builder: unknown) => {
-      inFragment(builder);
+      requireFragment(builder);
       if (!this.arrays.length) throw new Error("@drawcall/bindless: sampling before any texture was registered");
       // Each array shrinks to its last layer in use; an array stays, and counts toward the limit, until `dispose`.
       for (const array of this.arrays) {

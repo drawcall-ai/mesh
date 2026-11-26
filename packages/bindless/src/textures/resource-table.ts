@@ -1,7 +1,7 @@
 import { Fn, wgslFn } from "three/tsl";
 import type { Node, Renderer, Texture } from "three/webgpu";
 import { bytesOf, extentOf } from "../formats.js";
-import { destroyLater, deviceOf, gpuTextureOf, inFragment, samplerOf } from "../three.js";
+import { destroyLater, deviceOf, gpuTextureOf, requireFragment, samplerOf } from "../three.js";
 import type { BindlessTextures } from "../bindless.js";
 
 // WebGPU resource tables: every texture and sampler in one table that any shader indexes, so a handle names a table
@@ -31,7 +31,7 @@ export function attachTable(device: GPUDevice): void {
 /** The resource table `attachTable` gave `device`, if any. */
 export const tableOf = (device: GPUDevice): GPUResourceTable | undefined => tables.get(device);
 
-export class TableTextures implements BindlessTextures {
+export class ResourceTableTextures implements BindlessTextures {
   readonly tables = true;
   private readonly device: GPUDevice;
   private readonly textures = new Map<number, GPUTexture>();
@@ -89,7 +89,7 @@ export class TableTextures implements BindlessTextures {
   sample(handle: Node<"uint">, uv: Node<"vec2">): Node<"vec4"> {
     return Fn((builder: unknown) => {
       if (!isWGSL(builder)) throw new Error("@drawcall/bindless: resource tables need WebGPU's WGSL shaders");
-      inFragment(builder);
+      requireFragment(builder);
       builder.enableDirective(EXTENSION);
       // A WGSL function's result is untyped in @types/three; its declaration above returns vec4f.
       return tableSample({ handle, uv }) as Node<"vec4">;

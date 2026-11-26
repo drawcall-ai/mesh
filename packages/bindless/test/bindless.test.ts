@@ -120,12 +120,19 @@ const adapter = await navigator.gpu.requestAdapter();
 const swiftShader = adapter?.info.architecture === "swiftshader";
 const noTables = swiftShader || !adapter?.features.has("chromium-experimental-sampling-resource-table");
 
-for (const tables of [false, true]) {
-  describe.skipIf(tables && noTables)(tables ? "resource tables" : "texture arrays", () => {
+const setups = [
+  { name: "texture arrays", tables: false, tableDevice: false },
+  // As a page that turns tables off on a device that has them, whose passes all bind its table.
+  { name: "texture arrays on a device with resource tables", tables: false, tableDevice: true },
+  { name: "resource tables", tables: true, tableDevice: true },
+];
+
+for (const { name, tables, tableDevice } of setups) {
+  describe.skipIf(tableDevice && noTables)(name, () => {
     const options = { tables };
 
     test("samples textures of different sizes, shapes and formats by a handle that varies per pixel", async () => {
-      const made = await renderer(tables);
+      const made = await renderer(tableDevice);
       const textures = bindless(made, options);
       expect(textures.tables).toBe(tables);
       const sources: Texture[] = [
@@ -149,7 +156,7 @@ for (const tables of [false, true]) {
     });
 
     test("wraps and filters as each texture's sampler asks", async () => {
-      const made = await renderer(tables);
+      const made = await renderer(tableDevice);
       const textures = bindless(made, options);
       const row = (texels: RGBA[], set: (texture: DataTexture) => void) => {
         const texture = image(texels.length, 1, [0, 0, 0, 255], texels);
@@ -188,7 +195,7 @@ for (const tables of [false, true]) {
     });
 
     test("reads each texture at the mip level its own size gives, when the handle varies per pixel", async () => {
-      const made = await renderer(tables);
+      const made = await renderer(tableDevice);
       const textures = bindless(made, options);
       // Level 0 red, level 1 green, the rest blue: a texel of the 16² texture per pixel reads level 0 of it and level 1 of
       // the 32² one.
@@ -209,7 +216,7 @@ for (const tables of [false, true]) {
     });
 
     test("reads sRGB textures as linear colour", async () => {
-      const made = await renderer(tables);
+      const made = await renderer(tableDevice);
       const textures = bindless(made, options);
       const texture = image(4, 4, [188, 188, 188, 255]);
       texture.colorSpace = SRGBColorSpace;
@@ -219,7 +226,7 @@ for (const tables of [false, true]) {
     });
 
     test("keeps sampling a material's textures after more are registered, which grows texture arrays", async () => {
-      const made = await renderer(tables);
+      const made = await renderer(tableDevice);
       const textures = bindless(made, options);
       const colors: RGBA[] = Array.from({ length: 9 }, (_, i) => [i * 25, 255 - i * 25, 100, 255]);
       const first = colors.slice(0, 2).map((color) => textures.register(image(8, 8, color)));
@@ -241,7 +248,7 @@ for (const tables of [false, true]) {
     });
 
     test("draws on after letting go of every texture", async () => {
-      const made = await renderer(tables);
+      const made = await renderer(tableDevice);
       const textures = bindless(made, options);
       near(await drawn(made, options, [textures.register(image(4, 4, [255, 0, 0, 255]))], new Vector2(0.5, 0.5)), [[255, 0, 0, 255]]);
       // A 4² RGBA8 texture, whose sampler reads no mip levels.
@@ -253,7 +260,7 @@ for (const tables of [false, true]) {
     });
 
     test("draws a frame whose later material registers textures as it compiles, after an earlier one drew", async () => {
-      const made = await renderer(tables);
+      const made = await renderer(tableDevice);
       const textures = bindless(made, options);
       const first = textures.register(image(8, 8, [255, 0, 0, 255]));
       // As a merged mesh's material does: it registers its textures when the frame first compiles it.

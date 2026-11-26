@@ -11,7 +11,6 @@ export class BatchBuilder {
   private readonly color: number[] = [];
   private readonly materialId: number[] = [];
   private readonly index: number[] = [];
-  private textured = false;
   private colored = false;
 
   /** Whether the batch draws with the table, whose vertices carry material IDs. */
@@ -39,14 +38,14 @@ export class BatchBuilder {
     return side === BackSide ? [-1] : [-1, 1];
   }
 
-  /** The batch's arrays; where the table has textures, every vertex of a table batch has a uv. */
+  /** The batch's arrays; where the table has textures, every vertex of a table batch has a uv, which only they read. */
   build(tableTextured: boolean): BatchData {
     return {
       material: this.material,
       position: new Float32Array(this.position),
       normal: new Float32Array(this.normal),
       tangent: this.tangents ? new Float32Array(this.tangent) : null,
-      uv: this.textured || (tableTextured && this.table) ? new Float32Array(this.uv) : null,
+      uv: tableTextured && this.table ? new Float32Array(this.uv) : null,
       color: this.colored ? new Float32Array(this.color) : null,
       materialId: this.table ? new Uint16Array(this.materialId) : null,
       index: new Uint32Array(this.index),
@@ -91,7 +90,6 @@ export class BatchBuilder {
       this.materialId.push(id);
       return target;
     };
-    if (uv) this.textured = true;
     if (color) this.colored = true;
     const index = geometry.index;
     for (let i = part.start; i + 2 < part.start + part.count; i += 3) {

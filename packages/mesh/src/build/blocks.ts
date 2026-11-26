@@ -34,12 +34,12 @@ export class BlockEncoder {
 }
 
 /**
- * Every mip level of a `size`² RGBA8 image, each texel the mean of four above it; sRGB colour is averaged as linear
- * light, as GPUs filter it.
+ * The mip levels of a `size`² RGBA8 image: the image alone, or with `mipmapped` every level, each texel the mean of
+ * four above it; sRGB colour is averaged as linear light, as GPUs filter it.
  */
-export function mipChain(pixels: Uint8Array, size: number, srgb: boolean): MipLevel[] {
+export function mipChain(pixels: Uint8Array, size: number, srgb: boolean, mipmapped: boolean): MipLevel[] {
   const levels: MipLevel[] = [{ data: new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength), width: size, height: size }];
-  for (let side = size >> 1; side >= 1; side >>= 1) {
+  for (let side = mipmapped ? size >> 1 : 0; side >= 1; side >>= 1) {
     const above = levels[levels.length - 1].data,
       row = side * 8;
     const data = new Uint8ClampedArray(side * side * 4);
