@@ -14,7 +14,7 @@ export const SRGB: Record<Slot, boolean> = { map: true, normalMap: false, ormMap
 export const BLOCK_FORMATS = ["bc7", "astc"] as const;
 export type BlockFormat = (typeof BLOCK_FORMATS)[number];
 
-export interface Merged {
+export interface MergedData {
   /** The block format of every table texture. */
   format: BlockFormat;
   /** The material table, by material ID. */
@@ -44,7 +44,7 @@ export interface MaterialData {
 }
 
 export interface MapData {
-  /** Index into `Merged.textures`. */
+  /** Index into `MergedData.textures`. */
   texture: number;
   /** The uv transform, `Matrix3.elements` 0, 3, 6 and 1, 4, 7: u' = t0 u + t1 v + t2, v' = t3 u + t4 v + t5. */
   transform: [number, number, number, number, number, number];

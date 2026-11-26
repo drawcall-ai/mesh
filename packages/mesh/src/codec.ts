@@ -1,4 +1,4 @@
-import type { BatchData, Merged } from "./merged.js";
+import type { BatchData, MergedData } from "./merged.js";
 
 // Layout, gzip-compressed: the byte length of a JSON header (uint32), the header, then files that each start at a
 // multiple of 8 bytes, so decode views them in place: every batch's arrays, then every texture's mip levels. Browsers
@@ -10,17 +10,17 @@ type ArrayName = (typeof ARRAYS)[number];
 type Optional = "uv" | "color" | "materialId";
 
 interface Header {
-  format: Merged["format"];
-  materials: Merged["materials"];
+  format: MergedData["format"];
+  materials: MergedData["materials"];
   /** Each texture without its levels, which are its `size` log 2 + 1 files. */
-  textures: Omit<Merged["textures"][number], "levels">[];
+  textures: Omit<MergedData["textures"][number], "levels">[];
   /** Each batch without its arrays, and which of the optional ones it has. */
   batches: (Omit<BatchData, ArrayName> & { arrays: Optional[] })[];
   /** Every file's byte length. */
   files: number[];
 }
 
-export async function encode(merged: Merged): Promise<Uint8Array> {
+export async function encode(merged: MergedData): Promise<Uint8Array> {
   const files: Uint8Array[] = [];
   const batches = merged.batches.map((batch) => {
     const arrays: Optional[] = [];
@@ -48,7 +48,7 @@ export async function encode(merged: Merged): Promise<Uint8Array> {
   return transform(new Blob(parts), new CompressionStream("gzip"));
 }
 
-export async function decode(bytes: Uint8Array): Promise<Merged> {
+export async function decode(bytes: Uint8Array): Promise<MergedData> {
   const raw = await transform(new Blob([own(bytes)]), new DecompressionStream("gzip"));
   const end = 4 + new DataView(raw.buffer).getUint32(0, true);
   const header: Header = JSON.parse(new TextDecoder().decode(raw.subarray(4, end)));

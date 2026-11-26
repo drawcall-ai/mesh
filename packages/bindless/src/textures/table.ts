@@ -51,9 +51,16 @@ export class TableTextures implements BindlessTextures {
     for (let level = 0; level < source.mipLevelCount; level++)
       encoder.copyTextureToTexture({ texture: source, mipLevel: level }, { texture: copy, mipLevel: level }, extentOf(source, level));
     this.device.queue.submit([encoder.finish()]);
-    const slot = this.insert(copy, texture);
+    const sampler = this.samplerSlot(texture);
+    let slot: number;
+    try {
+      slot = this.insert(copy, texture);
+    } catch (error) {
+      destroyLater(copy);
+      throw error;
+    }
     this.textures.set(slot, copy);
-    return (this.samplerSlot(texture) << 16) | slot;
+    return (sampler << 16) | slot;
   }
 
   release(handle: number): void {

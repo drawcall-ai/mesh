@@ -22,6 +22,7 @@ export class MaterialTable {
   /** Per material the handle of its texture in each slot, once registered. */
   private readonly handleArray: Uint32Array;
   private readonly handles: StorageBufferAttribute;
+  private readonly factors: StorageBufferAttribute;
   /** The table as the shader reads it, a node per buffer, which every read shares as one binding. */
   private readonly factorNode: StorageBufferNode<"vec4">;
   private readonly handleNode: StorageBufferNode<"uvec4">;
@@ -46,7 +47,8 @@ export class MaterialTable {
       });
     });
     this.handles = new StorageBufferAttribute(this.handleArray, 4);
-    this.factorNode = storage(new StorageBufferAttribute(factors, 4), "vec4", materials.length * STRIDE).toReadOnly();
+    this.factors = new StorageBufferAttribute(factors, 4);
+    this.factorNode = storage(this.factors, "vec4", materials.length * STRIDE).toReadOnly();
     this.handleNode = storage(this.handles, "uvec4", materials.length).toReadOnly();
   }
 
@@ -69,8 +71,10 @@ export class MaterialTable {
     })();
   }
 
-  /** Free the table's textures. */
+  /** Free the table's textures and buffers. */
   dispose(): void {
+    this.factors.dispose();
+    this.handles.dispose();
     if (this.registered) for (const handle of this.registered.handles) this.registered.textures.release(handle);
     for (const texture of this.textures) texture.dispose();
     this.textures = [];

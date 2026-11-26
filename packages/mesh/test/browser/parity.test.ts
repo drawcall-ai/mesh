@@ -1,4 +1,4 @@
-import { bindless, bindlessDevice } from "@drawcall/bindless";
+import { bindless, bindlessDevice, deviceOf } from "@drawcall/bindless";
 import { CachedMergedMeshLoader } from "@drawcall/mesh";
 import { DirectionalLight, HemisphereLight, PerspectiveCamera, RenderTarget, Scene, WebGPURenderer, type Object3D } from "three/webgpu";
 import { expect, test } from "vitest";
@@ -11,12 +11,17 @@ const adapter = await navigator.gpu.requestAdapter();
 // Resource tables need Chrome's experimental feature, and on SwiftShader lose the device at the first draw in Chrome 159.
 const noTables = adapter?.info.architecture === "swiftshader" || !adapter?.features.has("chromium-experimental-sampling-resource-table");
 
-/** `object` lit, with shadows, and drawn from a fixed camera, as RGBA8 bytes. */
+/**
+ * `object` lit and drawn from a fixed camera, as RGBA8 bytes: a sun from the side casts shadows the camera sees, a light
+ * from behind it puts highlights in view.
+ */
 async function draw(renderer: WebGPURenderer, object: Object3D): Promise<Uint8Array> {
   const sun = new DirectionalLight("#ffffff", 2);
-  sun.position.set(2, 4, 3);
+  sun.position.set(-3, 4, 1.5);
   sun.castShadow = true;
-  const stage = new Scene().add(object, sun, new HemisphereLight("#ffffff", "#555555", 1.5));
+  const key = new DirectionalLight("#ffffff", 1.5);
+  key.position.set(2, 4, 3);
+  const stage = new Scene().add(object, sun, key, new HemisphereLight("#ffffff", "#555555", 1.5));
   const camera = new PerspectiveCamera(40, 1, 0.1, 50);
   camera.position.set(2.5, 2.4, 3.2);
   camera.lookAt(0, 0.4, 0);
@@ -38,11 +43,12 @@ function outliers(a: Uint8Array, b: Uint8Array): number {
 
 for (const tables of [false, true])
   test.skipIf(tables && noTables)(`draws like its source, sampling through ${tables ? "resource tables" : "texture arrays"}`, async () => {
-    const device = await bindlessDevice();
+    // Texture arrays on three's own device, as most pages have it; resource tables on one with every feature.
+    const renderer = new WebGPURenderer(tables ? { device: await bindlessDevice() } : {});
+    await renderer.init();
+    const device = deviceOf(renderer);
     const errors: string[] = [];
     device.addEventListener("uncapturederror", (event) => errors.push(event.error.message));
-    const renderer = new WebGPURenderer({ device });
-    await renderer.init();
     renderer.shadowMap.enabled = true;
     expect(bindless(renderer, { tables }).tables).toBe(tables);
     const before = await draw(renderer, scene());
@@ -50,7 +56,7 @@ for (const tables of [false, true])
     const built = await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "scene") });
     const [merged] = await build(scene(), renderer, [device.features.has("texture-compression-bc") ? "bc7" : "astc"]);
     const stored = new MergedMesh(await decode(await encode(merged)));
-    // A wrong texture, transform, factor or shadow flag moves whole areas, such as the leaf's cut-out shadow (over 1%).
+    // Losing any map, transform or shadow flag of the scene moves over 0.5% of the pixels; compression moves far fewer.
     for (const after of [built, stored]) {
       expect(outliers(before, await draw(renderer, after))).toBeLessThan(0.002);
       after.dispose();

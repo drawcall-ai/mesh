@@ -1,5 +1,5 @@
 import { Texture, type Material, type MaterialJSON, type Object3D, type WebGPURenderer } from "three/webgpu";
-import type { BlockFormat, Merged, TextureData } from "../merged.js";
+import type { BlockFormat, MergedData, TextureData } from "../merged.js";
 import { bake } from "./bake.js";
 import { BlockEncoder, mipChain } from "./blocks.js";
 import { BatchBuilder } from "./geometry.js";
@@ -11,7 +11,7 @@ import { partsOf } from "./parts.js";
  * their factors and textures in the table, and one per material kept as it is. `renderer` bakes the table's textures
  * and encodes them, once per format of `formats`, whose merged meshes it returns in that order.
  */
-export async function build(object: Object3D, renderer: WebGPURenderer, formats: readonly BlockFormat[]): Promise<Merged[]> {
+export async function build(object: Object3D, renderer: WebGPURenderer, formats: readonly BlockFormat[]): Promise<MergedData[]> {
   const parts = partsOf(object);
   if (!parts.length) throw new Error("@drawcall/mesh: the source has no visible meshes");
   const table = new TableBuilder();

@@ -1,4 +1,4 @@
-import { bindless, bindlessDevice, type BindlessOptions } from "@drawcall/bindless";
+import { bindless, bindlessDevice, deviceOf, type BindlessOptions } from "@drawcall/bindless";
 import { Fn, screenCoordinate, uint, uniform, uniformArray, vec2, vec4 } from "three/tsl";
 import {
   CompressedTexture,
@@ -56,13 +56,16 @@ function bc1(size: number, ...colors: number[]): CompressedTexture {
 
 const devices = new WeakMap<WebGPURenderer, { device: GPUDevice; errors: string[] }>();
 
-/** A renderer on a device of its own, whose validation errors `end` checks. */
-async function renderer(): Promise<WebGPURenderer> {
-  const device = await bindlessDevice();
+/**
+ * A renderer whose validation errors `end` checks: on three's own device, as most pages have it, or with `tables` on
+ * one with every feature, resource tables included.
+ */
+async function renderer(tables = false): Promise<WebGPURenderer> {
+  const made = new WebGPURenderer(tables ? { device: await bindlessDevice() } : {});
+  await made.init();
+  const device = deviceOf(made);
   const errors: string[] = [];
   device.addEventListener("uncapturederror", (event) => errors.push(event.error.message));
-  const made = new WebGPURenderer({ device });
-  await made.init();
   devices.set(made, { device, errors });
   return made;
 }
@@ -121,7 +124,7 @@ for (const tables of [false, true]) {
     const options = { tables };
 
     test("samples textures of different sizes, shapes and formats by a handle that varies per pixel", async () => {
-      const made = await renderer();
+      const made = await renderer(tables);
       const textures = bindless(made, options);
       expect(textures.tables).toBe(tables);
       const sources: Texture[] = [
@@ -145,7 +148,7 @@ for (const tables of [false, true]) {
     });
 
     test("wraps and filters as each texture's sampler asks", async () => {
-      const made = await renderer();
+      const made = await renderer(tables);
       const textures = bindless(made, options);
       const row = (texels: RGBA[], set: (texture: DataTexture) => void) => {
         const texture = image(texels.length, 1, [0, 0, 0, 255], texels);
@@ -175,7 +178,7 @@ for (const tables of [false, true]) {
     });
 
     test("reads each texture at the mip level its own size gives, when the handle varies per pixel", async () => {
-      const made = await renderer();
+      const made = await renderer(tables);
       const textures = bindless(made, options);
       // Level 0 red, level 1 green, the rest blue: a texel of the 16² texture per pixel reads level 0 of it and level 1 of
       // the 32² one.
@@ -196,7 +199,7 @@ for (const tables of [false, true]) {
     });
 
     test("reads sRGB textures as linear colour", async () => {
-      const made = await renderer();
+      const made = await renderer(tables);
       const textures = bindless(made, options);
       const texture = image(4, 4, [188, 188, 188, 255]);
       texture.colorSpace = SRGBColorSpace;
@@ -206,7 +209,7 @@ for (const tables of [false, true]) {
     });
 
     test("keeps sampling a material's textures after more are registered, which grows texture arrays", async () => {
-      const made = await renderer();
+      const made = await renderer(tables);
       const textures = bindless(made, options);
       const colors: RGBA[] = Array.from({ length: 9 }, (_, i) => [i * 25, 255 - i * 25, 100, 255]);
       const first = colors.slice(0, 2).map((color) => textures.register(image(8, 8, color)));
@@ -222,7 +225,7 @@ for (const tables of [false, true]) {
     });
 
     test("draws on after letting go of every texture", async () => {
-      const made = await renderer();
+      const made = await renderer(tables);
       const textures = bindless(made, options);
       near(await drawn(made, options, [textures.register(image(4, 4, [255, 0, 0, 255]))], new Vector2(0.5, 0.5)), [[255, 0, 0, 255]]);
       textures.dispose();
@@ -231,7 +234,7 @@ for (const tables of [false, true]) {
     });
 
     test("draws a frame whose later material registers textures as it compiles, after an earlier one drew", async () => {
-      const made = await renderer();
+      const made = await renderer(tables);
       const textures = bindless(made, options);
       const first = textures.register(image(8, 8, [255, 0, 0, 255]));
       // As a merged mesh's material does: it registers its textures when the frame first compiles it.
@@ -275,7 +278,7 @@ test("a renderer has one set of bindless textures", async () => {
 });
 
 test.skipIf(noTables)("resource tables refuse to start during a render, whose passes they cannot reach", async () => {
-  const made = await renderer();
+  const made = await renderer(true);
   const material = new NodeMaterial();
   material.fragmentNode = Fn(() => {
     bindless(made);

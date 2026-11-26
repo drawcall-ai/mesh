@@ -11,7 +11,7 @@ import {
   SRGBColorSpace,
 } from "three/webgpu";
 import { MaterialTable, MergedMaterial } from "./material.js";
-import type { BatchData, BlockFormat, Merged, TextureData } from "./merged.js";
+import type { BatchData, BlockFormat, MergedData, TextureData } from "./merged.js";
 
 /** The name and `userData` a source material had, by material ID. */
 export interface MaterialInfo {
@@ -31,7 +31,7 @@ export class MergedMesh extends Group {
   readonly materials: MaterialInfo[];
   private readonly table: MaterialTable;
 
-  constructor(merged: Merged) {
+  constructor(merged: MergedData) {
     super();
     this.table = new MaterialTable(
       merged.materials,
@@ -57,7 +57,7 @@ export class MergedMesh extends Group {
     }
   }
 
-  /** Merged meshes are loaded, not copied: load the scene again for another. */
+  /** MergedData meshes are loaded, not copied: load the scene again for another. */
   override clone(): this {
     throw new Error("@drawcall/mesh: a merged mesh cannot be cloned; load it again, or add the same one");
   }

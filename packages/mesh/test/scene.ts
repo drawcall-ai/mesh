@@ -62,10 +62,16 @@ export function scene(): Group {
   colored.setAttribute("color", position.clone());
   for (let i = 0; i < position.count; i++) colored.getAttribute("color").setXYZ(i, position.getX(i) + 0.5, 0.5, position.getZ(i) + 0.5);
   const tinted = new Mesh(colored, new MeshStandardMaterial({ name: "tinted", vertexColors: true }));
-  tinted.position.set(0, 1.3, -0.6);
+  tinted.position.set(-0.3, 0.9, 1.5);
   const balls = new InstancedMesh(
     new SphereGeometry(0.15, 12, 8),
-    new MeshStandardMaterial({ name: "metal", color: "#cccccc", metalness: 1, roughness: 0.3 }),
+    new MeshStandardMaterial({
+      name: "metal",
+      color: "#cccccc",
+      metalness: 1,
+      roughness: 0.3,
+      map: checker(2, 1, [255, 255, 255, 255], [180, 180, 180, 255], true),
+    }),
     3,
   );
   for (let i = 0; i < 3; i++) balls.setMatrixAt(i, new Matrix4().makeTranslation(-0.6 + i * 0.6, 0.15, 1));
@@ -78,24 +84,24 @@ export function scene(): Group {
   // occluded and open, glowing and dark.
   // A sphere, so that the sun's highlight, which roughness spreads, lands on it.
   const panel = new Mesh(
-    new SphereGeometry(0.35, 32, 16),
+    new SphereGeometry(0.5, 32, 16),
     new MeshStandardMaterial({
       name: "panel",
       color: "#c8b28a",
-      normalMap: checker(32, 4, [200, 128, 230, 255], [56, 128, 230, 255], false),
-      roughnessMap: checker(32, 8, [0, 20, 0, 255], [0, 255, 0, 255], false),
+      normalMap: checker(32, 8, [250, 128, 180, 255], [6, 128, 180, 255], false),
+      roughnessMap: checker(32, 8, [0, 100, 0, 255], [0, 255, 0, 255], false),
       metalnessMap: checker(32, 16, [0, 0, 255, 255], [0, 0, 0, 255], false),
-      aoMap: checker(32, 2, [60, 0, 0, 255], [255, 0, 0, 255], false),
+      aoMap: checker(32, 8, [0, 0, 0, 255], [255, 0, 0, 255], false),
       emissiveMap: checker(32, 4, [255, 120, 0, 255], [0, 0, 0, 255], true),
       emissive: "#ffffff",
       emissiveIntensity: 0.6,
       metalness: 1,
     }),
   );
-  panel.position.set(0.9, 0.35, -0.7);
-  // A slab in the brick box's shadow that receives none.
-  const slab = new Mesh(new BoxGeometry(0.7, 0.04, 0.7), new MeshStandardMaterial({ name: "slab", color: "#e8e8e8" }));
-  slab.position.set(-1.6, 0.02, -0.55);
+  panel.position.set(0.6, 0.5, -1.0);
+  // A slab in the tiles box's shadow that receives none.
+  const slab = new Mesh(new BoxGeometry(0.6, 0.04, 0.6), new MeshStandardMaterial({ name: "slab", color: "#e8e8e8" }));
+  slab.position.set(1.0, 0.02, 0.3);
   const ground = new Mesh(new PlaneGeometry(5, 5).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "ground", color: "#b0a58f" }));
   ground.receiveShadow = true;
   for (const caster of [box, other, plane, balls, panel]) caster.castShadow = true;

@@ -158,7 +158,8 @@ export class TableBuilder {
 
   private recipe(srgb: boolean, like: Texture, channels: Recipe["channels"]): Recipe {
     const sides = channels.flatMap((channel) => (typeof channel === "number" ? [] : [sizeOf(channel.texture)]));
-    return { srgb, size: 2 ** Math.ceil(Math.log2(Math.max(...sides))), sampler: samplerDataOf(like), channels };
+    // At least a block of 4², which BC7 and ASTC need.
+    return { srgb, size: Math.max(4, 2 ** Math.ceil(Math.log2(Math.max(...sides)))), sampler: samplerDataOf(like), channels };
   }
 
   private add(recipe: Recipe): number {
