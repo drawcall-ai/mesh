@@ -17,24 +17,51 @@ import {
 /** The device a WebGPURenderer draws with on WebGPU, which three's backend types leave out. */
 export function deviceOf(renderer: Renderer): GPUDevice {
   const device: unknown = Reflect.get(renderer.backend, "device");
-  if (!(typeof device === "object" && device !== null && "queue" in device))
-    throw new Error("@drawcall/bindless: needs a WebGPURenderer initialised on WebGPU (await renderer.init()), not its WebGL fallback");
-  return device as GPUDevice;
+  if (!isDevice(device)) throw new Error("@drawcall/bindless: needs a WebGPURenderer initialised on WebGPU (await renderer.init()), not its WebGL fallback");
+  return device;
 }
 
-/** The GPU texture three holds `texture` in, uploaded first if it is not yet. */
+/** The GPU texture three holds `texture` in, uploaded first if it is not yet: a 2D texture of a format these sample. */
 export function gpuTextureOf(renderer: Renderer, texture: Texture): GPUTexture {
-  if (texture.version === 0) throw new Error(`@drawcall/bindless: texture "${texture.name}" has no image yet; register it once it has loaded`);
+  const name = `@drawcall/bindless: texture "${texture.name}"`;
+  if (texture.version === 0) throw new Error(`${name} has no image yet; register it once it has loaded`);
   renderer.initTexture(texture);
-  const uploaded = (renderer.backend as unknown as { get(texture: Texture): { texture?: GPUTexture } }).get(texture).texture;
-  if (!uploaded) throw new Error(`@drawcall/bindless: three did not upload texture "${texture.name}"`);
-  if (uploaded.dimension !== "2d" || uploaded.depthOrArrayLayers !== 1)
-    throw new Error(`@drawcall/bindless: texture "${texture.name}" is not a single 2D image; only 2D textures can be registered`);
+  // three's backend keeps what it made for an object under the object; its types leave `get` out.
+  const data: unknown = Reflect.apply(Reflect.get(renderer.backend, "get"), renderer.backend, [texture]);
+  const uploaded: unknown = typeof data === "object" && data !== null ? Reflect.get(data, "texture") : undefined;
+  if (!isTexture(uploaded)) throw new Error(`${name} was not uploaded by three`);
+  if (uploaded.dimension !== "2d" || uploaded.depthOrArrayLayers !== 1) throw new Error(`${name} is not a single 2D image`);
+  if (!(isCompressed(uploaded.format) || FILTERABLE.has(uploaded.format)))
+    throw new Error(`${name} is ${uploaded.format}; registered textures are filterable 8-bit or 16-bit float colour, or compressed in 4x4 blocks`);
   return uploaded;
 }
 
-/** Block-compressed formats, which are copied as they are, since nothing renders to them. */
-export const isCompressed = (format: GPUTextureFormat): boolean => /^(bc|etc2|eac|astc)/.test(format);
+const isDevice = (value: unknown): value is GPUDevice => typeof value === "object" && value !== null && "queue" in value && "createTexture" in value;
+const isTexture = (value: unknown): value is GPUTexture => typeof value === "object" && value !== null && "createView" in value && "format" in value;
+
+/** Uncompressed formats these filter, blit and render to on every device. */
+const FILTERABLE = new Set<GPUTextureFormat>([
+  "r8unorm",
+  "rg8unorm",
+  "rgba8unorm",
+  "rgba8unorm-srgb",
+  "bgra8unorm",
+  "bgra8unorm-srgb",
+  "r16float",
+  "rg16float",
+  "rgba16float",
+]);
+
+const TEXEL_BYTES = new Map<GPUTextureFormat, number>([
+  ["r8unorm", 1],
+  ["rg8unorm", 2],
+  ["r16float", 2],
+  ["rg16float", 4],
+  ["rgba16float", 8],
+]);
+
+/** Block-compressed formats of 4x4 blocks, which are copied as they are, since nothing renders to them. */
+export const isCompressed = (format: GPUTextureFormat): boolean => /^(bc[1-7]-|etc2-|eac-|astc-4x4-)/.test(format);
 
 /** The sampler `texture` asks for, as a WebGPU descriptor. */
 export function samplerOf(texture: Texture): GPUSamplerDescriptor {
@@ -75,8 +102,8 @@ export const mipLevels = (size: number): number => Math.floor(Math.log2(size)) +
 
 /** Bytes of one array layer or texture of `format`, `width`×`height`, with `levels` mip levels. */
 export function bytesOf(format: GPUTextureFormat, width: number, height: number, levels: number): number {
-  const block = isCompressed(format) ? (/^(bc1|bc4|etc2-rgb8|eac-r11)/.test(format) ? 8 : 16) : 0;
-  const texel = /16float/.test(format) ? 8 : /32float/.test(format) ? 16 : 4;
+  const block = isCompressed(format) ? (/^(bc1|bc4|etc2-rgb8|eac-r11-)/.test(format) ? 8 : 16) : 0;
+  const texel = TEXEL_BYTES.get(format) ?? 4;
   let bytes = 0;
   for (let level = 0; level < levels; level++) {
     const w = Math.max(1, width >> level),

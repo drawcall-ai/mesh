@@ -27,9 +27,9 @@ export function checker(size: number, cell: number, a: number[], b: number[], sr
 }
 
 /**
- * A small static scene of what merges: textured boxes of different texture sizes, one map tiled, one non-square; a
- * double-sided plane; vertex colours; instances; a plain material; a transparent physical one, which stays as it is;
- * and a hidden mesh, which goes.
+ * A small static scene of what merges: textured boxes of different texture sizes, one map tiled; a double-sided leaf
+ * cut out by alpha testing; vertex colours; instances; a plain material; a ground that receives the shadows the others
+ * cast; a transparent physical material, which stays as it is; and a hidden mesh, which goes.
  */
 export function scene(): Group {
   const group = new Group();
@@ -47,13 +47,14 @@ export function scene(): Group {
   box.rotation.y = 0.4;
   const other = new Mesh(new BoxGeometry(0.8, 0.8, 0.8), tiles);
   other.position.set(0.2, 0.4, 0.4);
-  other.castShadow = true;
-  const plane = new Mesh(new PlaneGeometry(1, 1), new MeshStandardMaterial({ name: "leaf", color: "#3a7d2c", side: DoubleSide }));
+  const leafMap = checker(16, 4, [255, 255, 255, 255], [255, 255, 255, 0], true);
+  const plane = new Mesh(new PlaneGeometry(1, 1), new MeshStandardMaterial({ name: "leaf", color: "#3a7d2c", side: DoubleSide, map: leafMap, alphaTest: 0.5 }));
   plane.position.set(1.4, 0.6, -0.2);
   plane.rotation.y = 1.1;
   const colored = new BoxGeometry(0.4, 0.4, 0.4);
-  colored.setAttribute("color", colored.getAttribute("position").clone());
-  for (let i = 0; i < colored.getAttribute("color").count; i++) colored.getAttribute("color").setXYZ(i, Math.random(), 0.5, 0.5);
+  const position = colored.getAttribute("position");
+  colored.setAttribute("color", position.clone());
+  for (let i = 0; i < position.count; i++) colored.getAttribute("color").setXYZ(i, position.getX(i) + 0.5, 0.5, position.getZ(i) + 0.5);
   const tinted = new Mesh(colored, new MeshStandardMaterial({ name: "tinted", vertexColors: true }));
   tinted.position.set(0, 1.3, -0.6);
   const balls = new InstancedMesh(
@@ -67,9 +68,12 @@ export function scene(): Group {
     new MeshPhysicalMaterial({ name: "glass", color: "#88aacc", transparent: true, opacity: 0.4, roughness: 0.05 }),
   );
   glass.position.set(1, 0.25, 0.9);
+  const ground = new Mesh(new PlaneGeometry(5, 5).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "ground", color: "#b0a58f" }));
+  ground.receiveShadow = true;
+  for (const caster of [box, other, plane, balls]) caster.castShadow = true;
   const hidden = new Mesh(new BoxGeometry(), brick);
   hidden.visible = false;
-  group.add(box, other, plane, tinted, balls, glass, hidden);
+  group.add(box, other, plane, tinted, balls, ground, glass, hidden);
   return group;
 }
 

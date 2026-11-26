@@ -1,6 +1,6 @@
 import { CacheEntry } from "@drawcall/cache";
 import { drawnFormat, session, storedFormats } from "#platform";
-import { Mesh, type Object3D } from "three/webgpu";
+import { Mesh, Texture, type Object3D } from "three/webgpu";
 import { decode, encode } from "./codec.js";
 import type { BlockFormat } from "./merged.js";
 import { MergedMesh } from "./mesh.js";
@@ -8,7 +8,8 @@ import { MergedMesh } from "./mesh.js";
 export interface MergedMeshRequest {
   /**
    * Creates the static scene to merge, its textures loaded. Write it inline in the load: the cache plugin warms it from
-   * its source in Node, so it may use only globals, its own declarations and what it imports dynamically.
+   * its source in Node, so it may use only globals, its own declarations and what it imports dynamically. The merge
+   * disposes the geometries, materials and textures of what it returns, so return objects nothing else draws.
    */
   source: () => Object3D | Promise<Object3D>;
 }
@@ -60,7 +61,7 @@ function free(object: Object3D): void {
     if (!(node instanceof Mesh)) return;
     node.geometry.dispose();
     for (const material of [node.material].flat()) {
-      for (const value of Object.values(material)) if ((value as { isTexture?: boolean } | null)?.isTexture) (value as { dispose(): void }).dispose();
+      for (const value of Object.values(material)) if (value instanceof Texture) value.dispose();
       material.dispose();
     }
   });

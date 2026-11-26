@@ -2,18 +2,21 @@ import { bindless, bindlessDevice } from "@drawcall/bindless";
 import { CachedMergedMeshLoader } from "@drawcall/mesh";
 import { DirectionalLight, HemisphereLight, PerspectiveCamera, RenderTarget, Scene, WebGPURenderer, type Object3D } from "three/webgpu";
 import { expect, test } from "vitest";
+import { build } from "../../src/build/index.js";
+import { decode, encode } from "../../src/codec.js";
+import { MergedMesh } from "../../src/mesh.js";
 import { inline, scene } from "../scene.js";
 
 const adapter = await navigator.gpu.requestAdapter();
 // Resource tables on SwiftShader lose the device at the first draw in Chrome 159.
 const swiftShader = /swiftshader/i.test(adapter?.info.description ?? "");
 
-/** `object` lit and drawn from a fixed camera, as RGBA8 bytes. */
+/** `object` lit, with shadows, and drawn from a fixed camera, as RGBA8 bytes. */
 async function draw(renderer: WebGPURenderer, object: Object3D): Promise<Uint8Array> {
-  const stage = new Scene().add(object, new HemisphereLight("#ffffff", "#555555", 1.5));
   const sun = new DirectionalLight("#ffffff", 2);
   sun.position.set(2, 4, 3);
-  stage.add(sun);
+  sun.castShadow = true;
+  const stage = new Scene().add(object, sun, new HemisphereLight("#ffffff", "#555555", 1.5));
   const camera = new PerspectiveCamera(40, 1, 0.1, 50);
   camera.position.set(2.5, 2.4, 3.2);
   camera.lookAt(0, 0.4, 0);
@@ -23,7 +26,14 @@ async function draw(renderer: WebGPURenderer, object: Object3D): Promise<Uint8Ar
   renderer.setRenderTarget(null);
   const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, 192, 192);
   target.dispose();
-  return new Uint8Array(pixels.buffer);
+  return new Uint8Array(pixels);
+}
+
+/** The share of pixels whose colour differs between two images by more than block compression moves it. */
+function outliers(a: Uint8Array, b: Uint8Array): number {
+  let count = 0;
+  for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 48) count++;
+  return count / (a.length / 4);
 }
 
 for (const tables of [false, true])
@@ -31,15 +41,18 @@ for (const tables of [false, true])
     const device = await bindlessDevice();
     const renderer = new WebGPURenderer({ device });
     await renderer.init();
+    renderer.shadowMap.enabled = true;
     expect(bindless(renderer, { tables }).tables).toBe(tables);
-    // A browser that misses builds the scene itself, in the block format its GPU samples.
-    const merged = await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "scene") });
-    const [before, after] = [await draw(renderer, scene()), await draw(renderer, merged)];
-    let error = 0;
-    for (let i = 0; i < before.length; i++) error += Math.abs(before[i] - after[i]);
-    // Block compression changes texels by a few levels; a wrong texture, transform or factor by far more.
-    expect(error / before.length).toBeLessThan(1.5);
-    merged.dispose();
+    const before = await draw(renderer, scene());
+    // A page that misses builds the scene itself; one that hits decodes it as Node stored it.
+    const built = await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "scene") });
+    const [merged] = await build(scene(), renderer, [device.features.has("texture-compression-bc") ? "bc7" : "astc"]);
+    const stored = new MergedMesh(await decode(await encode(merged)));
+    // A wrong texture, transform, factor or shadow moves whole areas, such as the leaf's cut-out shadow (over 1%).
+    for (const after of [built, stored]) {
+      expect(outliers(before, await draw(renderer, after))).toBeLessThan(0.002);
+      after.dispose();
+    }
     bindless(renderer).dispose();
     renderer.dispose();
     device.destroy();

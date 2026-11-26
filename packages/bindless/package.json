@@ -2,7 +2,7 @@
   "name": "@drawcall/bindless",
   "version": "0.1.0",
   "type": "module",
-  "description": "Bindless textures for three.js WebGPURenderer and TSL: register any texture for a handle and sample it by handle, through texture arrays until WebGPU resource tables are available.",
+  "description": "Bindless textures for three.js WebGPURenderer and TSL: register any texture for a handle and sample it by handle, through WebGPU resource tables where the device has them and texture arrays where it does not.",
   "keywords": [
     "three",
     "threejs",
@@ -33,7 +33,7 @@
     "test": "vitest run"
   },
   "peerDependencies": {
-    "three": ">=0.187.0"
+    "three": ">=0.187.0 <0.188.0"
   },
   "devDependencies": {
     "@drawcall/bindless": "link:",

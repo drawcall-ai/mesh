@@ -1,7 +1,6 @@
 import type { Node, Renderer, Texture } from "three/webgpu";
 import { Arrays } from "./arrays.js";
 import { deviceOf } from "./gpu.js";
-import type { Storage } from "./storage.js";
 import { Table, tableExtension } from "./table.js";
 
 export interface BindlessOptions {
@@ -45,10 +44,11 @@ export interface BindlessTextures {
 export async function bindlessDevice(options?: GPURequestAdapterOptions): Promise<GPUDevice> {
   const adapter = await navigator.gpu?.requestAdapter(options);
   if (!adapter) throw new Error("@drawcall/bindless: this browser has no WebGPU adapter");
+  // The adapter's features are feature names, which @webgpu/types types as strings.
   return adapter.requestDevice({ requiredFeatures: [...adapter.features] as GPUFeatureName[] });
 }
 
-const made = new WeakMap<GPUDevice, { storage: Storage; options: Required<BindlessOptions> }>();
+const made = new WeakMap<GPUDevice, { textures: BindlessTextures; options: Required<BindlessOptions> }>();
 
 /**
  * The bindless textures of `renderer`, a WebGPURenderer initialised on WebGPU; made at the first call, which `options`
@@ -61,18 +61,14 @@ export function bindless(renderer: Renderer, options: BindlessOptions = {}): Bin
   if (existing) {
     if (Object.keys(options).length && JSON.stringify(existing.options) !== JSON.stringify(wanted))
       throw new Error(`@drawcall/bindless: this renderer's textures were made with ${JSON.stringify(existing.options)}, not ${JSON.stringify(wanted)}`);
-    return existing.storage;
+    return existing.textures;
   }
   const extension = wanted.tables ? tableExtension(renderer) : undefined;
   const { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } = device.limits;
-  const storage = extension
-    ? new Table(renderer, extension)
-    : new Arrays(renderer, Math.min(maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage) - wanted.reserve);
-  const dispose = storage.dispose.bind(storage);
-  storage.dispose = () => {
-    dispose();
-    made.delete(device);
-  };
-  made.set(device, { storage, options: wanted });
-  return storage;
+  const forget = () => made.delete(device);
+  const textures = extension
+    ? new Table(renderer, extension, forget)
+    : new Arrays(renderer, Math.min(maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage) - wanted.reserve, forget);
+  made.set(device, { textures, options: wanted });
+  return textures;
 }

@@ -211,6 +211,7 @@ try {
     }
   });
 } catch (error) {
-  status.innerHTML = `<span class="err">Could not load the house (${error instanceof Error ? error.message : String(error)}).</span>`;
+  status.className = "status err";
+  status.textContent = `Could not load the house (${error instanceof Error ? error.message : String(error)}).`;
   throw error;
 }

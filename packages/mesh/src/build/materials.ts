@@ -1,5 +1,5 @@
 import { TangentSpaceNormalMap, Texture, type Material, type MeshStandardMaterial } from "three/webgpu";
-import { SRGB, type MapData, type MaterialData, type SamplerData, type Slot } from "../merged.js";
+import { SLOTS, SRGB, type MapData, type MaterialData, type SamplerData, type Slot } from "../merged.js";
 
 /** A table texture to bake: each channel read from a component of a source texture, or a constant byte value. */
 export interface Recipe {
@@ -42,10 +42,8 @@ const UNSUPPORTED = ["envMap", "lightMap", "bumpMap", "displacementMap", "alphaM
 
 /** Whether `material` goes into the table: a standard material, plain or as nodes without nodes of its own. */
 export function isTable(material: Material): material is MeshStandardMaterial {
-  const flags = material as Material & Record<string, unknown>;
-  return (
-    (flags.isMeshStandardMaterial === true || flags.isMeshStandardNodeMaterial === true) && !flags.isMeshPhysicalMaterial && !flags.isMeshPhysicalNodeMaterial
-  );
+  const standard = "isMeshStandardMaterial" in material || "isMeshStandardNodeMaterial" in material;
+  return standard && !("isMeshPhysicalMaterial" in material) && !("isMeshPhysicalNodeMaterial" in material);
 }
 
 /** The pipeline state of a table material, which keys its batch. */
@@ -82,12 +80,12 @@ export class Table {
    * texture of the slot's colour space, which so shares its texture array: white, or a flat normal.
    */
   fillDefaults(): void {
-    const slots = new Set(this.materials.flatMap((material) => Object.keys(material.maps) as Slot[]));
-    for (const slot of slots) {
-      const like = this.recipes.find((recipe) => recipe.srgb === SRGB[slot]);
-      if (!like) throw new Error(`CachedMergedMeshLoader: slot ${slot} has a material but no recipe`);
-      const value = slot === "normalMap" ? [128 / 255, 128 / 255, 1, 1] : [1, 1, 1, 1];
-      const recipe: Recipe = { srgb: SRGB[slot], size: like.size, sampler: like.sampler, channels: value as Recipe["channels"] };
+    for (const slot of SLOTS) {
+      const used = this.materials.find((material) => material.maps[slot])?.maps[slot];
+      if (!used) continue;
+      const like = this.recipes[used.texture];
+      const channels: Recipe["channels"] = slot === "normalMap" ? [128 / 255, 128 / 255, 1, 1] : [1, 1, 1, 1];
+      const recipe: Recipe = { srgb: SRGB[slot], size: like.size, sampler: like.sampler, channels };
       for (const material of this.materials) material.maps[slot] ??= { texture: this.add(recipe), transform: [1, 0, 0, 0, 1, 0] };
     }
   }
@@ -95,40 +93,49 @@ export class Table {
   private entry(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean): MaterialData {
     const name = material.name || material.type;
     const fail = (reason: string) => new Error(`CachedMergedMeshLoader: material "${name}" ${reason}`);
-    const record = material as MeshStandardMaterial & Record<string, unknown>;
-    const nodes = Object.keys(record).filter((key) => key.endsWith("Node") && record[key] != null);
+    const nodes = Object.entries(material).flatMap(([key, value]) => (key.endsWith("Node") && value != null ? [key] : []));
     if (nodes.length) throw fail(`sets ${nodes.join(", ")}, which a table cannot hold; give it as userData and add the nodes to the merged material`);
     const unsupported = UNSUPPORTED.filter((key) => material[key]);
     if (unsupported.length) throw fail(`has ${unsupported.join(", ")}, which a table cannot hold`);
     if (material.flatShading || material.wireframe) throw fail("uses flat shading or wireframe, which a table cannot hold");
     if (material.normalMap && material.normalMapType !== TangentSpaceNormalMap) throw fail("has an object-space normal map; only tangent-space ones merge");
+    if (material.alphaHash || material.clippingPlanes?.length || material.stencilWrite || material.shadowSide !== null)
+      throw fail("uses alpha hashing, clipping planes, stencil writes or a shadow side, which a table cannot hold");
     const maps: MaterialData["maps"] = {};
     const map = (slot: Slot, texture: Texture, channels: Recipe["channels"]) =>
       (maps[slot] = { texture: this.add(this.recipe(SRGB[slot], texture, channels)), transform: transformOf(texture) });
-    const rgba = (texture: Texture): Recipe["channels"] => [0, 1, 2, 3].map((component) => ({ texture, component })) as Recipe["channels"];
+    const rgba = (texture: Texture): Recipe["channels"] => [
+      { texture, component: 0 },
+      { texture, component: 1 },
+      { texture, component: 2 },
+      { texture, component: 3 },
+    ];
     if (material.map) map("map", checked(material.map, fail), rgba(material.map));
     if (material.normalMap) map("normalMap", checked(material.normalMap, fail), rgba(material.normalMap));
     if (material.emissiveMap) map("emissiveMap", checked(material.emissiveMap, fail), rgba(material.emissiveMap));
     // Occlusion from red, roughness from green and metalness from blue, as three reads them, packed into one texture;
     // a missing map leaves its factor as it is.
-    const orm = [material.aoMap, material.roughnessMap, material.metalnessMap];
-    const first = orm.find((texture) => texture);
+    const { aoMap, roughnessMap, metalnessMap } = material;
+    const first = aoMap ?? roughnessMap ?? metalnessMap;
     if (first) {
-      const transform = transformOf(first);
-      if (orm.some((texture) => texture && transformOf(texture).some((v, i) => Math.abs(v - transform[i]) > 1e-6)))
-        throw fail("transforms its occlusion, roughness and metalness maps differently, which do not pack into one texture");
-      const channels = orm.map((texture, component) => (texture ? { texture: checked(texture, fail), component } : 1)) as Channel[];
-      map("ormMap", first, [...channels, 1] as Recipe["channels"]);
+      const transform = transformOf(first),
+        sampler = JSON.stringify(samplerOf(first));
+      for (const texture of [aoMap, roughnessMap, metalnessMap])
+        if (texture && (transformOf(texture).some((v, i) => Math.abs(v - transform[i]) > 1e-6) || JSON.stringify(samplerOf(texture)) !== sampler))
+          throw fail("transforms or samples its occlusion, roughness and metalness maps differently, which do not pack into one texture");
+      const channel = (texture: Texture | null, component: 0 | 1 | 2): Channel => (texture ? { texture: checked(texture, fail), component } : 1);
+      map("ormMap", first, [channel(aoMap, 0), channel(roughnessMap, 1), channel(metalnessMap, 2), 1]);
     }
+    const intensity = material.emissiveIntensity;
     return {
       name: material.name,
       userData: JSON.parse(JSON.stringify(material.userData)),
-      color: material.color.toArray() as [number, number, number],
+      color: [material.color.r, material.color.g, material.color.b],
       opacity: material.opacity,
       roughness: material.roughness,
       metalness: material.metalness,
-      emissive: material.emissive.clone().multiplyScalar(material.emissiveIntensity).toArray() as [number, number, number],
-      normalScale: material.normalScale.toArray() as [number, number],
+      emissive: [material.emissive.r * intensity, material.emissive.g * intensity, material.emissive.b * intensity],
+      normalScale: [material.normalScale.x, material.normalScale.y],
       aoMapIntensity: material.aoMapIntensity,
       alphaTest: material.alphaTest,
       castShadow,
@@ -160,8 +167,7 @@ export class Table {
 }
 
 function checked(texture: Texture, fail: (reason: string) => Error): Texture {
-  const flags = texture as Texture & Record<string, unknown>;
-  if (flags.isCubeTexture || flags.isDataArrayTexture || flags.isData3DTexture || flags.isCompressedArrayTexture)
+  if ("isCubeTexture" in texture || "isDataArrayTexture" in texture || "isData3DTexture" in texture || "isCompressedArrayTexture" in texture)
     throw fail(`has texture "${texture.name}", which is not a 2D texture`);
   if (texture.channel !== 0) throw fail(`reads texture "${texture.name}" from uv channel ${texture.channel}; only the first merges`);
   sizeOf(texture);

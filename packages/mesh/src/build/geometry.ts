@@ -1,8 +1,6 @@
-import { BackSide, DoubleSide, Matrix3, Vector3, type BufferAttribute, type InterleavedBufferAttribute } from "three/webgpu";
+import { BackSide, DoubleSide, Matrix3, Vector3 } from "three/webgpu";
 import type { BatchData, BatchMaterial } from "../merged.js";
 import type { Part } from "./parts.js";
-
-type Attribute = BufferAttribute | InterleavedBufferAttribute;
 
 /** A batch's geometry as it grows, part by part. */
 export class BatchBuilder {
@@ -33,7 +31,6 @@ export class BatchBuilder {
   }
 
   build(): BatchData {
-    const count = this.position.length / 3;
     return {
       material: this.material,
       castShadow: this.castShadow,
@@ -43,17 +40,17 @@ export class BatchBuilder {
       uv: this.textured ? new Float32Array(this.uv) : null,
       color: this.colored ? new Float32Array(this.color) : null,
       materialId: this.table ? new Uint16Array(this.materialId) : null,
-      index: count ? new Uint32Array(this.index) : new Uint32Array(),
+      index: new Uint32Array(this.index),
     };
   }
 
   private append(part: Part, id: number, side: 1 | -1, colors: boolean): void {
     const { geometry, matrix } = part;
-    const position = geometry.getAttribute("position") as Attribute;
+    const position = geometry.getAttribute("position");
     if (!geometry.getAttribute("normal")) geometry.computeVertexNormals();
-    const normal = geometry.getAttribute("normal") as Attribute;
-    const uv = geometry.getAttribute("uv") as Attribute | undefined;
-    const color = colors ? (geometry.getAttribute("color") as Attribute | undefined) : undefined;
+    const normal = geometry.getAttribute("normal");
+    const uv = geometry.getAttribute("uv");
+    const color = colors ? geometry.getAttribute("color") : undefined;
     const normalMatrix = new Matrix3().getNormalMatrix(matrix);
     // A mirroring placement turns the triangles inside out; so does adding a back side.
     const flip = matrix.determinant() < 0 !== side < 0;

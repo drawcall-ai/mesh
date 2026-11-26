@@ -19,6 +19,8 @@ const STRIDE = 4 + 2 * SLOTS.length;
 export class MaterialTable {
   /** The slots any material has a texture in, which every material of the table then samples. */
   readonly slots: Slot[];
+  /** Per material the handle of its texture in each slot, once registered. */
+  private readonly handleArray: Uint32Array;
   private readonly handles: StorageBufferAttribute;
   /** The table as the shader reads it, a node per buffer, which every read shares as one binding. */
   private readonly factorNode: StorageBufferNode<"vec4">;
@@ -30,6 +32,7 @@ export class MaterialTable {
     private textures: CompressedTexture[],
   ) {
     this.slots = SLOTS.filter((slot) => materials.some((material) => material.maps[slot]));
+    this.handleArray = new Uint32Array(materials.length * SLOTS.length);
     const factors = new Float32Array(materials.length * STRIDE * 4);
     materials.forEach((m, i) => {
       const at = i * STRIDE * 4;
@@ -42,7 +45,7 @@ export class MaterialTable {
         factors.set([t[0], t[1], t[2], 0, t[3], t[4], t[5], 0], at + (4 + 2 * s) * 4);
       });
     });
-    this.handles = new StorageBufferAttribute(new Uint32Array(materials.length * 4), 4);
+    this.handles = new StorageBufferAttribute(this.handleArray, 4);
     this.factorNode = storage(new StorageBufferAttribute(factors, 4), "vec4", materials.length * STRIDE).toReadOnly();
     this.handleNode = storage(this.handles, "uvec4", materials.length).toReadOnly();
   }
@@ -61,7 +64,7 @@ export class MaterialTable {
       const at = vec2(this.factor(4 + 2 * s).xyz.dot(point), this.factor(5 + 2 * s).xyz.dot(point));
       const handle = this.handleNode.element(materialId);
       return textures.sample([handle.x, handle.y, handle.z, handle.w][s], at);
-    })() as Node<"vec4">;
+    })();
   }
 
   /** Free the table's textures. */
@@ -87,15 +90,22 @@ export class MaterialTable {
       texture.dispose();
       texture.mipmaps = [];
     }
-    const array = this.handles.array as Uint32Array;
-    this.materials.forEach((material, i) => SLOTS.forEach((slot, s) => (array[i * 4 + s] = handles[material.maps[slot]?.texture ?? -1] ?? 0)));
+    this.materials.forEach((material, i) =>
+      SLOTS.forEach((slot, s) => {
+        const map = material.maps[slot];
+        if (map) this.handleArray[i * SLOTS.length + s] = handles[map.texture];
+      }),
+    );
     this.handles.needsUpdate = true;
     this.registered = { renderer, textures, handles };
     return textures;
   }
 }
 
-/** The table's materials drawn under one pipeline state: a standard node material whose every input the table gives. */
+/**
+ * The table's materials drawn under one pipeline state: a standard node material whose every input the table gives.
+ * A `MergedMesh` makes it; add nodes of your own to it, such as to its `colorNode`.
+ */
 export class MergedMaterial extends MeshStandardNodeMaterial {
   constructor(table: MaterialTable, state: Record<string, number | boolean>, vertexColors: boolean) {
     super();
@@ -109,7 +119,11 @@ export class MergedMaterial extends MeshStandardNodeMaterial {
     // three multiplies in vertex colours after the colour node.
     this.colorNode = vec4(base.xyz.mul(map.xyz), map.w);
     this.opacityNode = base.w;
-    if (alphaTested) this.alphaTestNode = flags.x;
+    if (alphaTested) {
+      this.alphaTestNode = flags.x;
+      // Shadow passes test alpha only through this.
+      this.maskShadowNode = map.w.mul(base.w).greaterThan(flags.x);
+    }
     this.emissiveNode = light.xyz.mul(has("emissiveMap") ? table.texel("emissiveMap").xyz : vec3(1));
     this.roughnessNode = light.w.mul(orm.y);
     this.metalnessNode = surface.x.mul(orm.z);

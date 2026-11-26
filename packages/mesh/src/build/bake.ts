@@ -7,9 +7,9 @@ import type { Recipe } from "./materials.js";
  * texel's centre, through its own sampler, and stretched over the square. Constants are bytes over 255.
  */
 export async function bake(renderer: WebGPURenderer, { size, srgb, channels }: Recipe): Promise<Uint8Array> {
-  const constants = channels.map((channel) => (typeof channel === "number" ? Math.round(channel * 255) : null));
-  if (constants.every((value) => value !== null)) {
-    const texel = constants as number[];
+  const constants = channels.filter((channel) => typeof channel === "number");
+  if (constants.length === channels.length) {
+    const texel = constants.map((value) => Math.round(value * 255));
     const pixels = new Uint8Array(size * size * 4);
     for (let i = 0; i < pixels.length; i += 4) pixels.set(texel, i);
     return pixels;
@@ -24,7 +24,8 @@ export async function bake(renderer: WebGPURenderer, { size, srgb, channels }: R
     return [texel.x, texel.y, texel.z, texel.w][channel.component];
   };
   const [r, g, b, a] = channels.map(read);
-  // three samples colour as linear values; colour textures store them sRGB-encoded.
+  // three samples colour as linear values; colour textures store them sRGB-encoded. @types/three leaves the transfer
+  // function's result untyped.
   const rgb = (srgb ? sRGBTransferOETF(vec3(r, g, b)) : vec3(r, g, b)) as Node<"vec3">;
   const material = new NodeMaterial();
   material.fragmentNode = vec4(rgb, a);

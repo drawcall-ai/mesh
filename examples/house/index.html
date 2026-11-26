@@ -219,14 +219,9 @@
         <div class="group">
           <div class="label">How it is merged</div>
           <ol>
-            <li>
-              Every mesh is placed in world space and appended to one geometry; double-sided faces are added both ways, so every opaque material draws front
-              faces in one pipeline.
-            </li>
-            <li>Each vertex carries a material ID into a table of factors and texture handles, which the shader reads per pixel.</li>
-            <li>Textures are packed (occlusion, roughness and metalness into one), stretched to power-of-two squares, and stored as BC7 and ASTC blocks.</li>
-            <li>Handles index WebGPU resource tables where the browser has them, or else texture arrays grouped by format, size and sampler.</li>
-            <li>Weathering, which the house shades with nodes, is kept per material and shaded again on the merged material.</li>
+            <li>Every mesh is placed in world space and appended to one geometry, each vertex with the ID of its material.</li>
+            <li>The materials' factors and texture handles form a table the shader reads per pixel; textures are stored as BC7 and ASTC blocks.</li>
+            <li>The house's weathering, which it shades with nodes, is kept per material and shaded again on the merged material.</li>
           </ol>
         </div>
       </aside>

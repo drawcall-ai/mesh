@@ -1,4 +1,4 @@
-import { InstancedMesh, Matrix4, Mesh, SkinnedMesh, type BufferGeometry, type Material, type Object3D } from "three/webgpu";
+import { BatchedMesh, InstancedMesh, Matrix4, Mesh, SkinnedMesh, type BufferGeometry, type Material, type Object3D } from "three/webgpu";
 
 /** One drawn range of a source mesh: a geometry group, or the whole geometry, with its material and placement. */
 export interface Part {
@@ -22,16 +22,24 @@ export function partsOf(object: Object3D): Part[] {
     const name = node.name || node.type;
     if (node instanceof SkinnedMesh || node.morphTargetInfluences?.length)
       throw new Error(`CachedMergedMeshLoader: "${name}" is skinned or morphed; only static meshes merge`);
+    if (node instanceof BatchedMesh) throw new Error(`CachedMergedMeshLoader: "${name}" is a BatchedMesh; add its geometries as meshes`);
     if (node instanceof InstancedMesh && node.instanceColor) throw new Error(`CachedMergedMeshLoader: "${name}" has instance colours, which do not merge`);
     const matrices =
       node instanceof InstancedMesh
         ? Array.from({ length: node.count }, (_, i) => node.getMatrixAt(i, new Matrix4()).premultiply(node.matrixWorld))
         : [node.matrixWorld.clone()];
     const geometry = node.geometry;
+    // Groups, or the whole geometry, within its draw range, as three draws them.
     const total = geometry.index?.count ?? geometry.getAttribute("position").count;
+    const first = geometry.drawRange.start,
+      end = Math.min(total, first + geometry.drawRange.count);
     const ranges = geometry.groups.length ? geometry.groups : [{ start: 0, count: total, materialIndex: 0 }];
     for (const matrix of matrices)
-      for (const { start, count, materialIndex } of ranges) {
+      for (const range of ranges) {
+        const start = Math.max(first, range.start),
+          count = Math.min(end, range.start + range.count) - start,
+          materialIndex = range.materialIndex;
+        if (count <= 0) continue;
         const material = Array.isArray(node.material) ? node.material[materialIndex ?? 0] : node.material;
         if (!material) throw new Error(`CachedMergedMeshLoader: "${name}" has no material ${materialIndex} for a geometry group`);
         if (!material.visible) continue;
@@ -39,7 +47,7 @@ export function partsOf(object: Object3D): Part[] {
           name,
           geometry,
           start,
-          count: Math.min(count, total - start),
+          count,
           matrix,
           material,
           castShadow: node.castShadow,

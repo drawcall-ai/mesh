@@ -2,7 +2,7 @@
   "name": "@drawcall/mesh",
   "version": "0.1.0",
   "type": "module",
-  "description": "Merge a static three.js scene into as few draw calls as possible: world transforms baked into one mesh, PBR materials in a table, textures sampled bindlessly. Cached with @drawcall/cache. WebGPURenderer only.",
+  "description": "Merge a static three.js scene into as few draw calls as possible: world transforms baked into one mesh per pipeline state, PBR materials in a table, textures sampled bindlessly as GPU blocks. Cached with @drawcall/cache. WebGPURenderer only.",
   "keywords": [
     "three",
     "threejs",
@@ -47,7 +47,7 @@
   },
   "peerDependencies": {
     "@drawcall/cache": "^0.9.0",
-    "three": ">=0.187.0"
+    "three": ">=0.187.0 <0.188.0"
   },
   "devDependencies": {
     "@drawcall/cache": "^0.9.0",

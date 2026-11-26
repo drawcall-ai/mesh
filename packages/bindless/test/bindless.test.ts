@@ -64,21 +64,30 @@ function end(made: WebGPURenderer): void {
 }
 
 /**
- * One pixel per handle, each sampling its handle at `uv`: the handle varies per pixel, as a material table's does per
- * vertex.
+ * A material that colours one pixel per handle, each sampling its handle at `uv`: the handle varies per pixel, as a
+ * material table's does per vertex.
  */
-async function draw(made: WebGPURenderer, options: BindlessOptions, handles: number[], uv: Vector2, material = new NodeMaterial()): Promise<RGBA[]> {
-  const textures = bindless(made, options);
+function sampling(made: WebGPURenderer, options: BindlessOptions, handles: number[], uv: Vector2): NodeMaterial {
+  const material = new NodeMaterial();
   const list = uniformArray<"uint">(handles, "uint");
-  material.fragmentNode = vec4(textures.sample(list.element(screenCoordinate.x.toUint()), uniform(uv)));
-  const target = new RenderTarget(handles.length, 1);
+  material.fragmentNode = vec4(bindless(made, options).sample(list.element(screenCoordinate.x.toUint()), uniform(uv)));
+  return material;
+}
+
+/** The `width` pixels `material` draws. */
+async function draw(made: WebGPURenderer, material: NodeMaterial, width: number): Promise<RGBA[]> {
+  const target = new RenderTarget(width, 1);
   made.setRenderTarget(target);
   new QuadMesh(material).render(made);
   made.setRenderTarget(null);
-  const pixels = await made.readRenderTargetPixelsAsync(target, 0, 0, handles.length, 1);
+  const pixels = await made.readRenderTargetPixelsAsync(target, 0, 0, width, 1);
   target.dispose();
-  return Array.from({ length: handles.length }, (_, i) => Array.from(pixels.slice(4 * i, 4 * i + 4)) as RGBA);
+  return Array.from({ length: width }, (_, i) => Array.from(pixels.slice(4 * i, 4 * i + 4)) as RGBA);
 }
+
+/** The pixels of `handles` sampled at `uv` by a new material. */
+const drawn = (made: WebGPURenderer, options: BindlessOptions, handles: number[], uv: Vector2) =>
+  draw(made, sampling(made, options, handles, uv), handles.length);
 
 const near = (actual: RGBA[], expected: RGBA[]) => {
   expect(actual).toHaveLength(expected.length);
@@ -109,7 +118,7 @@ for (const tables of [false, true]) {
       const handles = sources.map((source) => textures.register(source));
       // Registered textures are copies: the sources may go.
       for (const source of sources) source.dispose();
-      near(await draw(made, options, handles, new Vector2(0.5, 0.5)), [
+      near(await drawn(made, options, handles, new Vector2(0.5, 0.5)), [
         [255, 0, 0, 255],
         [0, 255, 0, 255],
         [0, 0, 255, 255],
@@ -138,7 +147,7 @@ for (const tables of [false, true]) {
       };
       const handles = [checker(true), checker(false)];
       // u = 1.25 repeats to the first texel, or clamps to the last
-      near(await draw(made, options, handles, new Vector2(1.25, 0.5)), [
+      near(await drawn(made, options, handles, new Vector2(1.25, 0.5)), [
         [255, 0, 0, 255],
         [0, 0, 255, 255],
       ]);
@@ -151,7 +160,7 @@ for (const tables of [false, true]) {
       const texture = image(4, 4, [188, 188, 188, 255]);
       texture.colorSpace = SRGBColorSpace;
       // sRGB 188 is linear 0.5
-      near(await draw(made, options, [textures.register(texture)], new Vector2(0.5, 0.5)), [[128, 128, 128, 255]]);
+      near(await drawn(made, options, [textures.register(texture)], new Vector2(0.5, 0.5)), [[128, 128, 128, 255]]);
       end(made);
     });
 
@@ -160,10 +169,12 @@ for (const tables of [false, true]) {
       const textures = bindless(made, options);
       const colors: RGBA[] = Array.from({ length: 9 }, (_, i) => [i * 25, 255 - i * 25, 100, 255]);
       const first = colors.slice(0, 2).map((color) => textures.register(image(8, 8, color)));
-      const material = new NodeMaterial();
-      near(await draw(made, options, first, new Vector2(0.5, 0.5), material), colors.slice(0, 2));
+      const material = sampling(made, options, first, new Vector2(0.5, 0.5));
+      near(await draw(made, material, 2), colors.slice(0, 2));
       const rest = colors.slice(2).map((color) => textures.register(image(8, 8, color)));
-      near(await draw(made, options, [...first, ...rest], new Vector2(0.5, 0.5)), colors);
+      // The material compiled before the arrays grew samples them as they are now.
+      near(await draw(made, material, 2), colors.slice(0, 2));
+      near(await drawn(made, options, [...first, ...rest], new Vector2(0.5, 0.5)), colors);
       textures.release(rest[0]);
       expect(() => textures.release(rest[0])).toThrow(/not registered/);
       end(made);

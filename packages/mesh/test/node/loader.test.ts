@@ -2,7 +2,7 @@ import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CachedMergedMeshLoader, MergedMaterial } from "@drawcall/mesh";
-import { Mesh, MeshStandardNodeMaterial, SkinnedMesh, BoxGeometry, Group, MeshBasicMaterial, type BufferGeometry } from "three/webgpu";
+import { BatchedMesh, Mesh, MeshStandardNodeMaterial, SkinnedMesh, BoxGeometry, Group, MeshBasicMaterial, type BufferGeometry } from "three/webgpu";
 import { color } from "three/tsl";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { checker, inline, scene } from "../scene.js";
@@ -23,25 +23,27 @@ const saved = async () => {
 };
 const triangles = (geometry: BufferGeometry) => (geometry.index?.count ?? 0) / 3;
 
-test("merges the table's materials into one draw and keeps a transparent physical material in another", async () => {
+test("merges the table's materials into a draw per pipeline state and keeps a transparent physical material", async () => {
   const merged = await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "scene") });
   const meshes = merged.children.filter((child) => child instanceof Mesh);
-  expect(meshes).toHaveLength(2);
-  const [table, glass] = meshes;
+  expect(meshes).toHaveLength(3);
+  const [table, leaf, glass] = meshes;
   expect(table.material).toBeInstanceOf(MergedMaterial);
+  expect(leaf.material.alphaTestNode).not.toBeNull();
   expect(glass.material.type).toBe("MeshPhysicalMaterial");
   expect(glass.material.transparent).toBe(true);
-  // Two boxes of 12 triangles, a double-sided plane added both ways, a box of vertex colours, three instanced spheres of
-  // 168 triangles; the hidden box goes.
-  expect(triangles(table.geometry)).toBe(12 + 12 + 2 * 2 + 12 + 3 * 168);
+  // Two boxes of 12 triangles, a box of vertex colours, three instanced spheres of 168 triangles, the ground; the
+  // hidden box goes. The double-sided leaf is added both ways.
+  expect(triangles(table.geometry)).toBe(12 + 12 + 12 + 3 * 168 + 2);
+  expect(triangles(leaf.geometry)).toBe(2 * 2);
   expect(triangles(glass.geometry)).toBe(12);
-  expect(merged.materials.map(({ name }) => name).sort()).toEqual(["brick", "leaf", "metal", "tiles", "tinted"]);
+  expect(merged.materials.map(({ name }) => name).sort()).toEqual(["brick", "ground", "leaf", "metal", "tiles", "tinted"]);
   expect(merged.materials.find(({ name }) => name === "tiles")?.userData).toEqual({ weather: 0.5 });
-  // Geometry is in world space: the instances stand at their own places.
+  // Geometry is in world space: its top is the top of the tinted box, raised to 1.3.
   table.geometry.computeBoundingBox();
-  expect(table.geometry.boundingBox?.max.z).toBeCloseTo(1.15, 2);
-  // One box casts and nothing receives, so the table's draw casts, collapsing the rest in shadow passes, and receives none.
-  expect([table.castShadow, table.receiveShadow]).toEqual([true, false]);
+  expect(table.geometry.boundingBox?.max.y).toBeCloseTo(1.5, 5);
+  expect([table.castShadow, table.receiveShadow]).toEqual([true, true]);
+  expect([glass.castShadow, glass.receiveShadow]).toEqual([false, false]);
   for (const name of ["position", "normal", "uv", "color", "materialId"])
     expect(table.geometry.getAttribute(name).count).toBe(table.geometry.getAttribute("position").count);
   merged.dispose();
@@ -53,7 +55,7 @@ test("stores a merged scene once per block format and reads it back", async () =
   expect(entries).toHaveLength(2);
   const merged = await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "scene") });
   expect(await saved()).toEqual(entries);
-  expect(merged.children).toHaveLength(2);
+  expect(merged.children).toHaveLength(3);
 });
 
 test("refuses what it cannot merge, naming it", async () => {
@@ -66,4 +68,5 @@ test("refuses what it cannot merge, naming it", async () => {
     /"decal" .* has map; only standard materials keep textures/,
   );
   await expect(load(() => new Group().add(new SkinnedMesh(new BoxGeometry(), basic)), "skinned")).rejects.toThrow(/skinned or morphed/);
+  await expect(load(() => new Group().add(new BatchedMesh(1, 24, 36, basic)), "batched")).rejects.toThrow(/BatchedMesh/);
 });

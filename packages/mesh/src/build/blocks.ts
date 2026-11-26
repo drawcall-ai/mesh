@@ -1,32 +1,39 @@
-import type { Encoder, MipLevel } from "gputex";
+import { ASTC4x4Encoder, BC7Encoder, padToBlockMultiple, type Encoder, type MipLevel } from "gputex";
+import type { WebGPURenderer } from "three/webgpu";
 import type { BlockFormat } from "../merged.js";
 
 // Table textures as GPU blocks, encoded by gputex's compute shaders on the device that baked them. BC7 and ASTC 4x4
 // both take a byte per texel, a quarter of RGBA8.
 
-/** gputex's encoders per device, one per format, each made and compiled at its first encode. */
-const encoders = new WeakMap<GPUDevice, Map<BlockFormat, Promise<Encoder>>>();
+/** gputex's encoders on one renderer's device, one per format, made at their first encode, until `destroy`. */
+export class BlockEncoder {
+  private readonly device: GPUDevice;
+  private readonly encoders = new Map<BlockFormat, Encoder>();
 
-/** The blocks of every mip level of a `size`² RGBA8 image in `format`. */
-export async function encodeBlocks(device: GPUDevice, format: BlockFormat, pixels: Uint8Array, size: number, srgb: boolean): Promise<Uint8Array[]> {
-  const { padToBlockMultiple } = await import("gputex");
-  const levels = mipChain(pixels, size, srgb);
-  let opaque = true;
-  for (let i = 3; i < pixels.length && opaque; i += 4) opaque = pixels[i] === 255;
-  const { levels: encoded } = await (await encoderOf(device, format)).encodeMipChainToBytes(levels.map(padToBlockMultiple), { opaque });
-  return encoded.map(({ data }) => data);
-}
-
-function encoderOf(device: GPUDevice, format: BlockFormat): Promise<Encoder> {
-  let made = encoders.get(device);
-  if (!made) encoders.set(device, (made = new Map()));
-  let encoder = made.get(format);
-  if (!encoder) {
-    encoder = import("gputex").then(({ BC7Encoder, ASTC4x4Encoder }) => (format === "bc7" ? new BC7Encoder({ device }) : new ASTC4x4Encoder({ device })));
-    made.set(format, encoder);
+  constructor(renderer: WebGPURenderer) {
+    const device: unknown = Reflect.get(renderer.backend, "device");
+    if (!isDevice(device)) throw new Error("CachedMergedMeshLoader: textures encode on a WebGPURenderer's device; initialise one with WebGPU");
+    this.device = device;
   }
-  return encoder;
+
+  /** The blocks of every mip level of a `size`² RGBA8 image in `format`. */
+  async encode(format: BlockFormat, pixels: Uint8Array, size: number, srgb: boolean): Promise<Uint8Array[]> {
+    let encoder = this.encoders.get(format);
+    if (!encoder)
+      this.encoders.set(format, (encoder = format === "bc7" ? new BC7Encoder({ device: this.device }) : new ASTC4x4Encoder({ device: this.device })));
+    let opaque = true;
+    for (let i = 3; i < pixels.length && opaque; i += 4) opaque = pixels[i] === 255;
+    const { levels } = await encoder.encodeMipChainToBytes(mipChain(pixels, size, srgb).map(padToBlockMultiple), { opaque });
+    return levels.map(({ data }) => data);
+  }
+
+  destroy(): void {
+    for (const encoder of this.encoders.values()) encoder.destroy();
+    this.encoders.clear();
+  }
 }
+
+const isDevice = (value: unknown): value is GPUDevice => typeof value === "object" && value !== null && "queue" in value && "createComputePipeline" in value;
 
 /**
  * Every mip level of a `size`² RGBA8 image, each texel the mean of four above it; sRGB colour is averaged as linear

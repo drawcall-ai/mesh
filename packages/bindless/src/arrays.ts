@@ -2,7 +2,7 @@ import { Fn, If, dFdx, dFdy, texture as textureNode, vec4 } from "three/tsl";
 import { ExternalTexture, type Node, type Renderer, type Texture, type TextureNode } from "three/webgpu";
 import { Blitter } from "./blit.js";
 import { bytesOf, deviceOf, extentOf, gpuTextureOf, isCompressed, mipLevels } from "./gpu.js";
-import type { Storage } from "./storage.js";
+import type { BindlessTextures } from "./bindless.js";
 
 // The polyfill: textures of one format, size and sampler share a texture array, a bucket, and a handle names a bucket
 // and a layer. Sampling branches on the bucket, so each pixel reads one texture.
@@ -27,7 +27,7 @@ interface Bucket {
   used: boolean[];
 }
 
-export class Arrays implements Storage {
+export class Arrays implements BindlessTextures {
   readonly tables = false;
   private readonly device: GPUDevice;
   private readonly blitter: Blitter;
@@ -37,6 +37,7 @@ export class Arrays implements Storage {
     private readonly renderer: Renderer,
     /** The buckets a shader may sample, each one texture and one sampler. */
     private readonly maxBuckets: number,
+    private readonly onDispose: () => void,
   ) {
     this.device = deviceOf(renderer);
     this.blitter = new Blitter(this.device);
@@ -108,6 +109,7 @@ export class Arrays implements Storage {
       bucket.node.value.dispose();
     }
     this.buckets.length = 0;
+    this.onDispose();
   }
 
   private bucketFor(key: string, texture: Texture, format: GPUTextureFormat, width: number, height: number, levels: number): number {
@@ -174,7 +176,12 @@ export class Arrays implements Storage {
   private wrap(gpu: GPUTexture, like: Texture): ExternalTexture {
     const wrapper = new ExternalTexture(gpu);
     wrapper.isArrayTexture = true;
-    for (const key of ["wrapS", "wrapT", "magFilter", "minFilter", "anisotropy", "colorSpace"] as const) Reflect.set(wrapper, key, like[key]);
+    wrapper.wrapS = like.wrapS;
+    wrapper.wrapT = like.wrapT;
+    wrapper.magFilter = like.magFilter;
+    wrapper.minFilter = like.minFilter;
+    wrapper.anisotropy = like.anisotropy;
+    wrapper.colorSpace = like.colorSpace;
     return wrapper;
   }
 }

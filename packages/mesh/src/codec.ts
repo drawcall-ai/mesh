@@ -22,11 +22,12 @@ export async function encode(merged: Merged): Promise<Uint8Array> {
   const files: Uint8Array[] = [];
   const batches = merged.batches.map((batch) => {
     const { material, castShadow, receiveShadow } = batch;
-    const arrays = ARRAYS.filter((name) => batch[name]);
-    for (const name of arrays) {
+    const arrays = ARRAYS.flatMap((name) => {
       const array = batch[name];
-      if (array) files.push(new Uint8Array(array.buffer, array.byteOffset, array.byteLength));
-    }
+      if (!array) return [];
+      files.push(new Uint8Array(array.buffer, array.byteOffset, array.byteLength));
+      return [name];
+    });
     return { material, castShadow, receiveShadow, arrays };
   });
   const textures = merged.textures.map(({ levels, ...texture }) => {
@@ -59,8 +60,8 @@ export async function decode(bytes: Uint8Array): Promise<Merged> {
   if (offset !== raw.length) throw new Error("CachedMergedMeshLoader: a stored scene is truncated or has trailing bytes");
   let next = 0;
   const take = () => files[next++];
-  const view = <T>(Type: { new (buffer: ArrayBuffer, offset: number, length: number): T; BYTES_PER_ELEMENT: number }, file: Uint8Array) =>
-    new Type(file.buffer as ArrayBuffer, file.byteOffset, file.byteLength / Type.BYTES_PER_ELEMENT);
+  const view = <T>(Type: { new (buffer: ArrayBuffer, offset: number, length: number): T; BYTES_PER_ELEMENT: number }, file: Uint8Array<ArrayBuffer>) =>
+    new Type(file.buffer, file.byteOffset, file.byteLength / Type.BYTES_PER_ELEMENT);
   const batches = header.batches.map(({ arrays, ...batch }): BatchData => {
     const has = new Set(arrays);
     const float = (name: ArrayName) => (has.has(name) ? view(Float32Array, take()) : null);
@@ -84,6 +85,6 @@ function own(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   return bytes.buffer instanceof ArrayBuffer ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : bytes.slice();
 }
 
-async function transform(input: Blob, stream: CompressionStream | DecompressionStream): Promise<Uint8Array> {
+async function transform(input: Blob, stream: CompressionStream | DecompressionStream): Promise<Uint8Array<ArrayBuffer>> {
   return new Uint8Array(await new Response(input.stream().pipeThrough(stream)).arrayBuffer());
 }

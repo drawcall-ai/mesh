@@ -1,7 +1,7 @@
-import type { Material, MaterialJSON, Object3D, WebGPURenderer } from "three/webgpu";
+import { Texture, type Material, type MaterialJSON, type Object3D, type WebGPURenderer } from "three/webgpu";
 import type { BlockFormat, Merged, TextureData } from "../merged.js";
 import { bake } from "./bake.js";
-import { encodeBlocks } from "./blocks.js";
+import { BlockEncoder } from "./blocks.js";
 import { BatchBuilder } from "./geometry.js";
 import { Table, isTable, stateOf } from "./materials.js";
 import { partsOf } from "./parts.js";
@@ -37,18 +37,17 @@ export async function build(object: Object3D, renderer: WebGPURenderer, formats:
     }
   }
   table.fillDefaults();
-  const device = Reflect.get(renderer.backend, "device") as GPUDevice;
   const textures = formats.map((): TextureData[] => []);
-  // One texture's texels at a time: a 4K one takes 64 MB.
-  for (const recipe of table.recipes) {
-    const pixels = await bake(renderer, recipe);
-    for (const [i, format] of formats.entries())
-      textures[i].push({
-        srgb: recipe.srgb,
-        size: recipe.size,
-        sampler: recipe.sampler,
-        levels: await encodeBlocks(device, format, pixels, recipe.size, recipe.srgb),
-      });
+  const encoder = new BlockEncoder(renderer);
+  try {
+    // One texture's texels at a time: a 4K one takes 64 MB.
+    for (const recipe of table.recipes) {
+      const pixels = await bake(renderer, recipe);
+      const { srgb, size, sampler } = recipe;
+      for (const [i, format] of formats.entries()) textures[i].push({ srgb, size, sampler, levels: await encoder.encode(format, pixels, size, srgb) });
+    }
+  } finally {
+    encoder.destroy();
   }
   const merged = [...batches.values()].map((builder) => builder.build());
   return formats.map((format, i) => ({ format, materials: table.materials, textures: textures[i], batches: merged }));
@@ -57,9 +56,8 @@ export async function build(object: Object3D, renderer: WebGPURenderer, formats:
 /** A material the table cannot hold, kept as its JSON: one without textures or nodes, which JSON holds whole. */
 function keptJSON(material: Material, mesh: string): MaterialJSON {
   const name = material.name || material.type;
-  const record = material as Material & Record<string, unknown>;
-  if (record.isNodeMaterial) throw new Error(`CachedMergedMeshLoader: "${mesh}" draws with node material "${name}", which is neither standard nor JSON`);
-  const textures = Object.keys(record).filter((key) => (record[key] as { isTexture?: boolean } | null)?.isTexture);
+  if ("isNodeMaterial" in material) throw new Error(`CachedMergedMeshLoader: "${mesh}" draws with node material "${name}", which is neither standard nor JSON`);
+  const textures = Object.entries(material).flatMap(([key, value]) => (value instanceof Texture ? [key] : []));
   if (textures.length)
     throw new Error(
       `CachedMergedMeshLoader: material "${name}" of "${mesh}" is not a standard material but has ${textures.join(", ")}; only standard materials keep textures`,
