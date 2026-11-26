@@ -51,7 +51,11 @@ export class CachedMergedMeshLoader {
 
   private entryOf(source: MergedMeshRequest["source"], format: BlockFormat): CacheEntry {
     // Bump the version when the build or the stored layout changes.
-    return new CacheEntry({ version: "mesh-merge@1", basePath: this.options.basePath, dependencies: { source: { value: source }, format: { value: format } } });
+    return new CacheEntry({
+      version: "@drawcall/mesh/merge@1",
+      basePath: this.options.basePath,
+      dependencies: { source: { value: source }, format: { value: format } },
+    });
   }
 }
 

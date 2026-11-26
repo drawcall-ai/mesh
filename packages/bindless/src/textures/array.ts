@@ -1,4 +1,4 @@
-import { Fn, If, dFdx, dFdy, texture as textureNode, vec4 } from "three/tsl";
+import { Fn, If, dFdx, dFdy, texture as textureNode, vec2, vec4 } from "three/tsl";
 import { ExternalTexture, type Node, type Renderer, type Texture, type TextureNode } from "three/webgpu";
 import { Blitter } from "../blit.js";
 import { bytesOf, destroyLater, deviceOf, extentOf, gpuTextureOf, isCompressed, mipLevels, samplerOf } from "../gpu.js";
@@ -92,10 +92,12 @@ export class ArrayTextures implements BindlessTextures {
       if (!this.buckets.length) throw new Error("@drawcall/bindless: sampling before any texture was registered");
       for (const bucket of this.buckets) if (bucket.used.length < bucket.texture.depthOrArrayLayers) this.resize(bucket, Math.max(1, bucket.used.length));
       const layer = handle.bitAnd(0xffff);
-      // Branches pick the bucket per pixel, where implicit derivatives are undefined: every sample takes the gradients
-      // of `uv`, as the hardware would, from outside them.
-      const dx = dFdx(uv),
-        dy = dFdy(uv);
+      // Branches pick the bucket per pixel, where derivatives are undefined: every sample takes the gradients of `uv`,
+      // as the hardware would, computed into variables before them, since TSL would otherwise inline them in each branch.
+      const dx = vec2(0).toVar(),
+        dy = vec2(0).toVar();
+      dx.assign(dFdx(uv));
+      dy.assign(dFdy(uv));
       const read = (bucket: Bucket) => bucket.node.sample(uv).depth(layer).grad(dx, dy);
       if (this.buckets.length === 1) return read(this.buckets[0]);
       const bucket = handle.shiftRight(16);

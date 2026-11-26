@@ -88,13 +88,17 @@ test("refuses what it cannot merge, naming it", async () => {
   await expect(load(() => new Group().add(new SkinnedMesh(new BoxGeometry(), basic)), "skinned")).rejects.toThrow(/skinned or morphed/);
   await expect(load(() => new Group().add(new BatchedMesh(1, 24, 36, basic)), "batched")).rejects.toThrow(/BatchedMesh/);
   await expect(load(() => new Group().add(new Line(new BoxGeometry(), basic)), "line")).rejects.toThrow(/is a Line; only meshes merge/);
-  // With one material three draws a geometry whole, whatever its groups.
-  const grouped = new BoxGeometry();
-  grouped.clearGroups();
-  grouped.addGroup(0, 6, 0);
-  const whole = await load(() => new Group().add(new Mesh(grouped, new MeshStandardMaterial())), "grouped");
-  expect(whole.children.map((child) => (child instanceof Mesh ? triangles(child.geometry) : 0))).toEqual([12]);
   await expect(load(() => new Group().add(new LOD().addLevel(new Mesh(new BoxGeometry(), basic))), "lod")).rejects.toThrow(/is a LOD/);
   const tagged = new MeshStandardMaterial({ name: "tagged", userData: { at: new Vector3() } });
   await expect(load(() => new Group().add(new Mesh(new BoxGeometry(), tagged)), "userData")).rejects.toThrow(/"tagged" has userData that is not plain JSON/);
+});
+
+test("merges a mesh of one material whole, whatever its geometry's groups, as three draws it", async () => {
+  const grouped = new BoxGeometry();
+  grouped.clearGroups();
+  grouped.addGroup(0, 6, 0);
+  const merged = await new CachedMergedMeshLoader().loadAsync({
+    source: inline(() => new Group().add(new Mesh(grouped, new MeshStandardMaterial())), "grouped"),
+  });
+  expect(merged.children.map((child) => (child instanceof Mesh ? triangles(child.geometry) : 0))).toEqual([12]);
 });

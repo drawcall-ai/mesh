@@ -19,7 +19,7 @@ await renderer.init();
 const textures = bindless(renderer);
 ```
 
-Call `bindless(renderer)` outside a render, before any material that samples it compiles, such as right after `renderer.init()`: with resource tables it sets up the passes three begins from then on, so a first call during a render, such as from a material being compiled, fails, and three reports it as an error building that material. Without the feature, or with `bindless(renderer, { tables: false })`, textures share texture arrays. Handles, sampling and results are the same either way, and `textures.tables` says which is in use. Draws with resource tables cannot run in render bundles.
+Call `bindless(renderer)` outside a render, before any material that samples it compiles, such as right after `renderer.init()`: with resource tables it sets up the passes three begins from then on, so a first call during a render, such as from a material being compiled, fails, and three reports it as an error building that material. Without the feature, or with `bindless(renderer, { tables: false })`, textures share texture arrays. Handles and sampling are the same either way, results nearly so (texture arrays stretch textures, as below), and `textures.tables` says which is in use. Draws with resource tables cannot run in render bundles.
 
 ## Register, then compile
 

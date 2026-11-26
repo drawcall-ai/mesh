@@ -9,6 +9,7 @@ import {
   Scene,
   NearestFilter,
   LinearFilter,
+  LinearMipmapNearestFilter,
   NoColorSpace,
   QuadMesh,
   RGBAFormat,
@@ -37,12 +38,13 @@ function image(width: number, height: number, color: RGBA, texels?: RGBA[]): Dat
   return texture;
 }
 
-/** A BC1 texture of one opaque colour of 5:6:5 bits, `size`² with every mip level. */
-function bc1(size: number, color565: number): CompressedTexture {
+/** A BC1 texture `size`² with every mip level, each of one opaque colour of 5:6:5 bits: `colors[level]`, or the last. */
+function bc1(size: number, ...colors: number[]): CompressedTexture {
   const mipmaps = [];
-  for (let side = size; side >= 1; side >>= 1) {
+  for (let side = size, level = 0; side >= 1; side >>= 1, level++) {
     const blocks = Math.ceil(side / 4) ** 2;
     const data = new Uint8Array(blocks * 8);
+    const color565 = colors[Math.min(level, colors.length - 1)];
     // colour 0 above colour 1 (black), every index 0: each texel is colour 0
     for (let b = 0; b < blocks; b++) data.set([color565 & 0xff, color565 >> 8, 0, 0, 0, 0, 0, 0], b * 8);
     mipmaps.push({ data, width: side, height: side });
@@ -169,6 +171,27 @@ for (const tables of [false, true]) {
       // Each pixel at the centre of an even, blue texel.
       const centres = vec2(screenCoordinate.x.div(2).add(1 / 128), 0.5);
       near(await draw(made, sampling(made, options, [stripes, stripes], centres), 2), [blue, blue]);
+      await end(made);
+    });
+
+    test("reads each texture at the mip level its own size gives, when the handle varies per pixel", async () => {
+      const made = await renderer();
+      const textures = bindless(made, options);
+      // Level 0 red, level 1 green, the rest blue: a texel of the 16² texture per pixel reads level 0 of it and level 1 of
+      // the 32² one.
+      const levels = (size: number) => {
+        const texture = bc1(size, 0xf800, 0x07e0, 0x001f);
+        texture.minFilter = LinearMipmapNearestFilter;
+        texture.magFilter = LinearFilter;
+        return textures.register(texture);
+      };
+      const [small, large] = [levels(16), levels(32)];
+      const handles = Array.from({ length: 8 }, (_, i) => (i % 2 ? large : small));
+      const pixels = await draw(made, sampling(made, options, handles, screenCoordinate.xy.div(16)), handles.length);
+      near(
+        pixels,
+        handles.map((handle): RGBA => (handle === small ? [255, 0, 0, 255] : [0, 255, 0, 255])),
+      );
       await end(made);
     });
 

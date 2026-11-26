@@ -11,6 +11,7 @@ import {
   Mesh,
   NodeMaterial,
   PCFShadowMap,
+  PMREMGenerator,
   PerspectiveCamera,
   QuadMesh,
   RenderTarget,
@@ -22,6 +23,7 @@ import {
   type Object3D,
 } from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { house, weather } from "./house.ts";
 
 const $ = (id: string) => {
@@ -64,6 +66,9 @@ try {
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
+  // Image-based light, which the house's rooms take less of than its outside.
+  scene.environment = new PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.5;
 
   let started = performance.now();
   const merged = await new CachedMergedMeshLoader().loadAsync({

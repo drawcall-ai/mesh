@@ -39,6 +39,8 @@ function outliers(a: Uint8Array, b: Uint8Array): number {
 for (const tables of [false, true])
   test.skipIf(tables && noTables)(`draws like its source, sampling through ${tables ? "resource tables" : "texture arrays"}`, async () => {
     const device = await bindlessDevice();
+    const errors: string[] = [];
+    device.addEventListener("uncapturederror", (event) => errors.push(event.error.message));
     const renderer = new WebGPURenderer({ device });
     await renderer.init();
     renderer.shadowMap.enabled = true;
@@ -54,6 +56,8 @@ for (const tables of [false, true])
       after.dispose();
     }
     bindless(renderer).dispose();
+    await device.queue.onSubmittedWorkDone();
+    expect(errors).toEqual([]);
     await renderer.dispose();
     device.destroy();
   });

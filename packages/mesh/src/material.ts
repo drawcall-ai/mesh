@@ -132,8 +132,8 @@ export class MergedMaterial extends MeshStandardNodeMaterial {
     this.opacityNode = base.w;
     if (alphaTested) {
       this.alphaTestNode = flags.x;
-      // Shadow passes test alpha only through this.
-      this.maskShadowNode = map.w.mul(base.w).greaterThan(flags.x);
+      // Shadow passes test alpha only through this, and three tests the map's alpha alone there.
+      this.maskShadowNode = map.w.greaterThan(flags.x);
     }
     this.emissiveNode = light.xyz.mul(has("emissiveMap") ? table.texel("emissiveMap").xyz : vec3(1));
     this.roughnessNode = light.w.mul(orm.y);

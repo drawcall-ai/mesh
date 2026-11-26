@@ -82,8 +82,9 @@ export class TableBuilder {
   }
 
   /**
-   * Point every material without a texture in a slot that another uses at a default one, sized and sampled as a
-   * texture of the slot's colour space, which so shares its texture array: white, or a flat normal.
+   * Point every material without a texture in a slot that another uses at a default one of a single colour, white or a
+   * flat normal, 4² since one texel holds it: texture arrays then hold the defaults of a colour space in an array of
+   * their own.
    */
   fillDefaults(): void {
     for (const slot of SLOTS) {
@@ -91,7 +92,7 @@ export class TableBuilder {
       if (!used) continue;
       const like = this.recipes[used.texture];
       const channels: Recipe["channels"] = slot === "normalMap" ? [128 / 255, 128 / 255, 1, 1] : [1, 1, 1, 1];
-      const recipe: Recipe = { srgb: SRGB[slot], size: like.size, sampler: like.sampler, channels };
+      const recipe: Recipe = { srgb: SRGB[slot], size: 4, sampler: like.sampler, channels };
       for (const material of this.materials) material.maps[slot] ??= { texture: this.add(recipe), transform: [1, 0, 0, 0, 1, 0] };
     }
   }
