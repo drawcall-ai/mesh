@@ -27,9 +27,10 @@ export function checker(size: number, cell: number, a: number[], b: number[], sr
 }
 
 /**
- * A small static scene of what merges: textured boxes of different texture sizes, one map tiled; a double-sided leaf
- * cut out by alpha testing; vertex colours; instances; a plain material; a ground that receives the shadows the others
- * cast; a transparent physical material, which stays as it is; and a hidden mesh, which goes.
+ * A small static scene of what merges: textured boxes of different texture sizes, one map tiled; a box with every map;
+ * a double-sided leaf cut out by alpha testing; vertex colours; instances; a plain material; a ground that receives the
+ * shadows the others cast, and a slab that does not; a transparent physical material, which stays as it is; and a
+ * hidden mesh, which goes.
  */
 export function scene(): Group {
   const group = new Group();
@@ -68,12 +69,34 @@ export function scene(): Group {
     new MeshPhysicalMaterial({ name: "glass", color: "#88aacc", transparent: true, opacity: 0.4, roughness: 0.05 }),
   );
   glass.position.set(1, 0.25, 0.9);
+  // Every map a table holds, each of high contrast: normals tilted both ways, rough and smooth, metal and not,
+  // occluded and open, glowing and dark.
+  // A sphere, so that the sun's highlight, which roughness spreads, lands on it.
+  const panel = new Mesh(
+    new SphereGeometry(0.35, 32, 16),
+    new MeshStandardMaterial({
+      name: "panel",
+      color: "#c8b28a",
+      normalMap: checker(32, 4, [200, 128, 230, 255], [56, 128, 230, 255], false),
+      roughnessMap: checker(32, 8, [0, 20, 0, 255], [0, 255, 0, 255], false),
+      metalnessMap: checker(32, 16, [0, 0, 255, 255], [0, 0, 0, 255], false),
+      aoMap: checker(32, 2, [60, 0, 0, 255], [255, 0, 0, 255], false),
+      emissiveMap: checker(32, 4, [255, 120, 0, 255], [0, 0, 0, 255], true),
+      emissive: "#ffffff",
+      emissiveIntensity: 0.6,
+      metalness: 1,
+    }),
+  );
+  panel.position.set(0.9, 0.35, -0.7);
+  // A slab in the brick box's shadow that receives none.
+  const slab = new Mesh(new BoxGeometry(0.7, 0.04, 0.7), new MeshStandardMaterial({ name: "slab", color: "#e8e8e8" }));
+  slab.position.set(-1.6, 0.02, -0.55);
   const ground = new Mesh(new PlaneGeometry(5, 5).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "ground", color: "#b0a58f" }));
   ground.receiveShadow = true;
-  for (const caster of [box, other, plane, balls]) caster.castShadow = true;
+  for (const caster of [box, other, plane, balls, panel]) caster.castShadow = true;
   const hidden = new Mesh(new BoxGeometry(), brick);
   hidden.visible = false;
-  group.add(box, other, plane, tinted, balls, ground, glass, hidden);
+  group.add(box, other, plane, tinted, balls, panel, slab, ground, glass, hidden);
   return group;
 }
 

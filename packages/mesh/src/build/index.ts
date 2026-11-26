@@ -46,7 +46,7 @@ export async function build(object: Object3D, renderer: WebGPURenderer, formats:
   } finally {
     encoder.destroy();
   }
-  const merged = [...batches.values()].map((builder) => builder.build());
+  const merged = [...batches.values()].map((builder) => builder.build(table.recipes.length > 0));
   return formats.map((format, i) => ({ format, materials: table.materials, textures: textures[i], batches: merged }));
 }
 

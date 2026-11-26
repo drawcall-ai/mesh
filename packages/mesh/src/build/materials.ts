@@ -35,6 +35,8 @@ const STATE = [
   "fog",
   "toneMapped",
   "blendAlpha",
+  // A uniform of three's environment lighting, which no node of the material sets.
+  "envMapIntensity",
 ] as const;
 
 /** Maps a table material cannot hold. */
@@ -123,9 +125,9 @@ export class TableBuilder {
     const first = aoMap ?? roughnessMap ?? metalnessMap;
     if (first) {
       const transform = transformOf(first),
-        sampler = JSON.stringify(samplerOf(first));
+        sampler = JSON.stringify(samplerDataOf(first));
       for (const texture of [aoMap, roughnessMap, metalnessMap])
-        if (texture && (transformOf(texture).some((v, i) => Math.abs(v - transform[i]) > 1e-6) || JSON.stringify(samplerOf(texture)) !== sampler))
+        if (texture && (transformOf(texture).some((v, i) => Math.abs(v - transform[i]) > 1e-6) || JSON.stringify(samplerDataOf(texture)) !== sampler))
           throw fail("transforms or samples its occlusion, roughness and metalness maps differently, which do not pack into one texture");
       const channel = (texture: Texture | null, component: 0 | 1 | 2): Channel => (texture ? { texture: checked(texture, fail), component } : 1);
       map("ormMap", first, [channel(aoMap, 0), channel(roughnessMap, 1), channel(metalnessMap, 2), 1]);
@@ -150,7 +152,7 @@ export class TableBuilder {
 
   private recipe(srgb: boolean, like: Texture, channels: Recipe["channels"]): Recipe {
     const sides = channels.flatMap((channel) => (typeof channel === "number" ? [] : [sizeOf(channel.texture)]));
-    return { srgb, size: 2 ** Math.ceil(Math.log2(Math.max(...sides))), sampler: samplerOf(like), channels };
+    return { srgb, size: 2 ** Math.ceil(Math.log2(Math.max(...sides))), sampler: samplerDataOf(like), channels };
   }
 
   private add(recipe: Recipe): number {
@@ -193,7 +195,7 @@ function transformOf(texture: Texture): MapData["transform"] {
   return [e[0], e[3], e[6], e[1], e[4], e[7]];
 }
 
-const samplerOf = ({ wrapS, wrapT, magFilter, minFilter, anisotropy }: Texture): SamplerData => ({ wrapS, wrapT, magFilter, minFilter, anisotropy });
+const samplerDataOf = ({ wrapS, wrapT, magFilter, minFilter, anisotropy }: Texture): SamplerData => ({ wrapS, wrapT, magFilter, minFilter, anisotropy });
 
 /** `value` as JSON keeps it, which `userData` must be to go into the table. */
 function json(value: Record<string, unknown>, fail: (reason: string) => Error): Record<string, unknown> {

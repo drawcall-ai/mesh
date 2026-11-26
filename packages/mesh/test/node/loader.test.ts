@@ -45,12 +45,12 @@ test("merges the table's materials into a draw per pipeline state and keeps a tr
   expect(leaf.material.alphaTestNode).not.toBeNull();
   expect(glass.material.type).toBe("MeshPhysicalMaterial");
   expect(glass.material.transparent).toBe(true);
-  // Two boxes of 12 triangles, a box of vertex colours, three instanced spheres of 168 triangles, the ground; the
-  // hidden box goes. The double-sided leaf is added both ways.
-  expect(triangles(table.geometry)).toBe(12 + 12 + 12 + 3 * 168 + 2);
+  // Two boxes of 12 triangles, a box of vertex colours, three instanced spheres of 168 triangles, the panel's sphere of 960, the slab,
+  // the ground; the hidden box goes. The double-sided leaf is added both ways.
+  expect(triangles(table.geometry)).toBe(12 + 12 + 12 + 3 * 168 + 960 + 12 + 2);
   expect(triangles(leaf.geometry)).toBe(2 * 2);
   expect(triangles(glass.geometry)).toBe(12);
-  expect(merged.materials.map(({ name }) => name).sort()).toEqual(["brick", "ground", "leaf", "metal", "tiles", "tinted"]);
+  expect(merged.materials.map(({ name }) => name).sort()).toEqual(["brick", "ground", "leaf", "metal", "panel", "slab", "tiles", "tinted"]);
   expect(merged.materials.find(({ name }) => name === "tiles")?.userData).toEqual({ weather: 0.5 });
   // Geometry is in world space: its top is the top of the tinted box, raised to 1.3.
   table.geometry.computeBoundingBox();

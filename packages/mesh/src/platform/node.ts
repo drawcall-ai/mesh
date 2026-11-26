@@ -35,7 +35,7 @@ export function session<T>(build: (renderer: WebGPURenderer) => Promise<T>): Pro
       await renderer.init();
       return await build(renderer);
     } finally {
-      renderer.dispose();
+      await renderer.dispose();
       await canvas.dispose();
     }
   });

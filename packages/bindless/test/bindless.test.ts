@@ -70,7 +70,7 @@ async function end(made: WebGPURenderer): Promise<void> {
   const used = devices.get(made);
   await used?.device.queue.onSubmittedWorkDone();
   bindless(made).dispose();
-  made.dispose();
+  await made.dispose();
   used?.device.destroy();
   expect(used?.errors).toEqual([]);
 }
@@ -108,12 +108,14 @@ const near = (actual: RGBA[], expected: RGBA[]) => {
   );
 };
 
-// Resource tables on SwiftShader lose the device at the first draw in Chrome 159, even without three.
+// Resource tables need Chrome's experimental feature, and on SwiftShader lose the device at the first draw in Chrome 159,
+// even without three.
 const adapter = await navigator.gpu.requestAdapter();
 const swiftShader = adapter?.info.architecture === "swiftshader";
+const noTables = swiftShader || !adapter?.features.has("chromium-experimental-sampling-resource-table");
 
 for (const tables of [false, true]) {
-  describe.skipIf(tables && swiftShader)(tables ? "resource tables" : "texture arrays", () => {
+  describe.skipIf(tables && noTables)(tables ? "resource tables" : "texture arrays", () => {
     const options = { tables };
 
     test("samples textures of different sizes, shapes and formats by a handle that varies per pixel", async () => {
@@ -249,7 +251,7 @@ test("a renderer has one set of bindless textures", async () => {
   await end(made);
 });
 
-test.skipIf(swiftShader)("resource tables refuse to start during a render, whose passes they cannot reach", async () => {
+test.skipIf(noTables)("resource tables refuse to start during a render, whose passes they cannot reach", async () => {
   const made = await renderer();
   const material = new NodeMaterial();
   material.fragmentNode = Fn(() => {
@@ -265,6 +267,6 @@ test.skipIf(swiftShader)("resource tables refuse to start during a render, whose
   expect(reported.mock.calls.flat().join(" ")).toMatch(/call bindless\(renderer\) outside a render/);
   reported.mockRestore();
   target.dispose();
-  made.dispose();
+  await made.dispose();
   devices.get(made)?.device.destroy();
 });

@@ -8,8 +8,8 @@ import { MergedMesh } from "../../src/mesh.js";
 import { inline, scene } from "../scene.js";
 
 const adapter = await navigator.gpu.requestAdapter();
-// Resource tables on SwiftShader lose the device at the first draw in Chrome 159.
-const swiftShader = adapter?.info.architecture === "swiftshader";
+// Resource tables need Chrome's experimental feature, and on SwiftShader lose the device at the first draw in Chrome 159.
+const noTables = adapter?.info.architecture === "swiftshader" || !adapter?.features.has("chromium-experimental-sampling-resource-table");
 
 /** `object` lit, with shadows, and drawn from a fixed camera, as RGBA8 bytes. */
 async function draw(renderer: WebGPURenderer, object: Object3D): Promise<Uint8Array> {
@@ -37,7 +37,7 @@ function outliers(a: Uint8Array, b: Uint8Array): number {
 }
 
 for (const tables of [false, true])
-  test.skipIf(tables && swiftShader)(`draws like its source, sampling through ${tables ? "resource tables" : "texture arrays"}`, async () => {
+  test.skipIf(tables && noTables)(`draws like its source, sampling through ${tables ? "resource tables" : "texture arrays"}`, async () => {
     const device = await bindlessDevice();
     const renderer = new WebGPURenderer({ device });
     await renderer.init();
@@ -48,12 +48,12 @@ for (const tables of [false, true])
     const built = await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "scene") });
     const [merged] = await build(scene(), renderer, [device.features.has("texture-compression-bc") ? "bc7" : "astc"]);
     const stored = new MergedMesh(await decode(await encode(merged)));
-    // A wrong texture, transform, factor or shadow moves whole areas, such as the leaf's cut-out shadow (over 1%).
+    // A wrong texture, transform, factor or shadow flag moves whole areas, such as the leaf's cut-out shadow (over 1%).
     for (const after of [built, stored]) {
       expect(outliers(before, await draw(renderer, after))).toBeLessThan(0.002);
       after.dispose();
     }
     bindless(renderer).dispose();
-    renderer.dispose();
+    await renderer.dispose();
     device.destroy();
   });

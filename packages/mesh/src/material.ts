@@ -87,7 +87,13 @@ export class MaterialTable {
       return this.registered.textures;
     }
     const textures = bindless(renderer);
-    const handles = this.textures.map((texture) => textures.register(texture));
+    const handles: number[] = [];
+    try {
+      for (const texture of this.textures) handles.push(textures.register(texture));
+    } catch (error) {
+      for (const handle of handles) textures.release(handle);
+      throw error;
+    }
     for (const texture of this.textures) {
       texture.dispose();
       texture.mipmaps = [];

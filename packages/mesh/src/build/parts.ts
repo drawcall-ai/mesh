@@ -45,7 +45,6 @@ export function partsOf(object: Object3D): Part[] {
         ? Array.from({ length: node.count }, (_, i) => node.getMatrixAt(i, new Matrix4()).premultiply(node.matrixWorld))
         : [node.matrixWorld.clone()];
     const geometry = node.geometry;
-    // Groups, or the whole geometry, within its draw range, as three draws them.
     const total = geometry.index?.count ?? geometry.getAttribute("position").count;
     const first = geometry.drawRange.start,
       end = Math.min(total, first + geometry.drawRange.count);
