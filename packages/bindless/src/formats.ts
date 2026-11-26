@@ -30,17 +30,22 @@ export const mipLevels = (size: number): number => Math.floor(Math.log2(size)) +
 
 /** Bytes of one array layer or texture of `format`, `width`×`height`, with `levels` mip levels. */
 export function bytesOf(format: GPUTextureFormat, width: number, height: number, levels: number): number {
-  const block = isCompressed(format) ? (/^(bc1|bc4|etc2-rgb8|eac-r11)/.test(format) ? 8 : 16) : 0;
-  const texel = TEXEL_BYTES.get(format);
-  if (!block && texel === undefined) throw new Error(`@drawcall/bindless: no texel size for ${format}`);
   let bytes = 0;
   for (let level = 0; level < levels; level++) {
     const w = Math.max(1, width >> level),
       h = Math.max(1, height >> level);
-    bytes += block ? Math.ceil(w / 4) * Math.ceil(h / 4) * block : w * h * (texel ?? 0);
+    bytes += isCompressed(format) ? Math.ceil(w / 4) * Math.ceil(h / 4) * blockBytes(format) : w * h * texelBytes(format);
   }
   return bytes;
 }
 
-/** Whether `format` is an uncompressed format these filter, blit and render to on every device. */
-export const isFilterable = (format: GPUTextureFormat): boolean => TEXEL_BYTES.has(format);
+const blockBytes = (format: GPUTextureFormat): number => (/^(bc1|bc4|etc2-rgb8|eac-r11)/.test(format) ? 8 : 16);
+
+function texelBytes(format: GPUTextureFormat): number {
+  const bytes = TEXEL_BYTES.get(format);
+  if (bytes === undefined) throw new Error(`@drawcall/bindless: no texel size for ${format}`);
+  return bytes;
+}
+
+/** Whether `format` is an uncompressed format these sample, blit and render to on every device. */
+export const isBlittable = (format: GPUTextureFormat): boolean => TEXEL_BYTES.has(format);

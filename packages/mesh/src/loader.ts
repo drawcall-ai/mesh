@@ -1,6 +1,6 @@
 import { CacheEntry } from "@drawcall/cache";
 import { drawnFormat, session, storedFormats } from "#platform";
-import { Mesh, Texture, type Object3D } from "three/webgpu";
+import type { Object3D } from "three/webgpu";
 import { decode, encode } from "./codec.js";
 import type { BlockFormat } from "./data.js";
 import { MergedMesh } from "./mesh.js";
@@ -8,8 +8,7 @@ import { MergedMesh } from "./mesh.js";
 export interface MergedMeshRequest {
   /**
    * Creates the static scene to merge, its textures loaded. Write it inline in the load: the cache plugin warms it from
-   * its source in Node, so it may use only globals, its own declarations and what it imports dynamically. The merge
-   * disposes the geometries, materials and textures of what it returns, so return objects nothing else draws.
+   * its source in Node, so it may use only globals, its own declarations and what it imports dynamically.
    */
   source: () => Object3D | Promise<Object3D>;
 }
@@ -37,14 +36,7 @@ export class CachedMergedMeshLoader {
     const bytes = stored[at];
     if (bytes && stored.every((entry) => entry)) return new MergedMesh(await decode(bytes));
     const { build } = await import("./build/index.js");
-    const built = await session(async (renderer) => {
-      const object = await source();
-      try {
-        return await build(object, renderer, formats);
-      } finally {
-        free(object);
-      }
-    });
+    const built = await session(async (renderer) => build(await source(), renderer, formats));
     for (const [i, entry] of entries.entries()) if (stored[i] === undefined) await entry.save(await encode(built[i]));
     return new MergedMesh(built[at]);
   }
@@ -57,16 +49,4 @@ export class CachedMergedMeshLoader {
       dependencies: { source: { value: source }, format: { value: format } },
     });
   }
-}
-
-/** Free what the source made, which the merged mesh holds none of. */
-function free(object: Object3D): void {
-  object.traverse((node) => {
-    if (!(node instanceof Mesh)) return;
-    node.geometry.dispose();
-    for (const material of [node.material].flat()) {
-      for (const value of Object.values(material)) if (value instanceof Texture) value.dispose();
-      material.dispose();
-    }
-  });
 }

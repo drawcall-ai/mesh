@@ -1,4 +1,4 @@
-import { isCompressed, isFilterable } from "./formats.js";
+import { isCompressed, isBlittable } from "./formats.js";
 import {
   ClampToEdgeWrapping,
   LinearFilter,
@@ -32,7 +32,7 @@ export function gpuTextureOf(renderer: Renderer, texture: Texture): GPUTexture {
   const uploaded: unknown = typeof data === "object" && data !== null ? Reflect.get(data, "texture") : undefined;
   if (!isTexture(uploaded)) throw new Error(`${name} was not uploaded by three`);
   if (uploaded.dimension !== "2d" || uploaded.depthOrArrayLayers !== 1) throw new Error(`${name} is not a single 2D image`);
-  if (!(isCompressed(uploaded.format) || isFilterable(uploaded.format)))
+  if (!(isCompressed(uploaded.format) || isBlittable(uploaded.format)))
     throw new Error(`${name} is ${uploaded.format}; registered textures are filterable 8-bit or 16-bit float colour, or compressed in 4x4 blocks`);
   return uploaded;
 }

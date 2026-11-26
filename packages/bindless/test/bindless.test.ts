@@ -9,6 +9,7 @@ import {
   Scene,
   NearestFilter,
   LinearFilter,
+  LinearMipmapLinearFilter,
   LinearMipmapNearestFilter,
   NoColorSpace,
   QuadMesh,
@@ -174,6 +175,15 @@ for (const tables of [false, true]) {
       // Each pixel at the centre of an even, blue texel.
       const centres = vec2(screenCoordinate.x.div(2).add(1 / 128), 0.5);
       near(await draw(made, sampling(made, options, [stripes, stripes], centres), 2), [blue, blue]);
+      // With them, it reads their average, which texture arrays filter down from the first level themselves.
+      const averaged = row(
+        Array.from({ length: 64 }, (_, i): RGBA => (i % 2 ? red : blue)),
+        (t) => ((t.minFilter = LinearMipmapLinearFilter), (t.magFilter = LinearFilter), (t.generateMipmaps = true)),
+      );
+      near(await draw(made, sampling(made, options, [averaged, averaged], centres), 2), [
+        [128, 0, 128, 255],
+        [128, 0, 128, 255],
+      ]);
       await end(made);
     });
 

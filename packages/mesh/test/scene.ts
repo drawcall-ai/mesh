@@ -4,6 +4,7 @@ import {
   DoubleSide,
   Group,
   InstancedMesh,
+  LinearMipmapLinearFilter,
   Matrix4,
   Mesh,
   MeshPhysicalMaterial,
@@ -42,8 +43,13 @@ export function scene(): Group {
     roughness: 0.9,
     metalness: 0.1,
   });
-  brick.map?.repeat.set(2, 2);
-  if (brick.map) brick.map.rotation = 0.4;
+  if (brick.map) {
+    brick.map.repeat.set(2, 2);
+    brick.map.rotation = 0.4;
+    // Drawn smaller than its texels, through every mip level.
+    brick.map.minFilter = LinearMipmapLinearFilter;
+    brick.map.generateMipmaps = true;
+  }
   const tiles = new MeshStandardMaterial({ name: "tiles", map: checker(16, 2, [40, 90, 200, 255], [230, 230, 230, 255], true), userData: { weather: 0.5 } });
   const box = new Mesh(new BoxGeometry(1, 1, 1), brick);
   box.position.set(-1.2, 0.5, 0);
@@ -115,7 +121,12 @@ export function scene(): Group {
   // A slab in the tiles box's shadow that receives none.
   const slab = new Mesh(new BoxGeometry(0.6, 0.04, 0.6), new MeshStandardMaterial({ name: "slab", color: "#e8e8e8" }));
   slab.position.set(1.0, 0.02, 0.3);
-  const ground = new Mesh(new PlaneGeometry(5, 5).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "ground", color: "#b0a58f" }));
+  // Stripes a texel wide, tiled, which the ground's far side reads from its smallest mip levels, as their averages.
+  const stripes = checker(64, 1, [240, 220, 160, 255], [60, 50, 40, 255], true);
+  stripes.repeat.set(8, 8);
+  stripes.minFilter = LinearMipmapLinearFilter;
+  stripes.generateMipmaps = true;
+  const ground = new Mesh(new PlaneGeometry(5, 5).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "ground", color: "#ffffff", map: stripes }));
   ground.receiveShadow = true;
   for (const caster of [box, other, plane, tangentLeaf, balls, panel]) caster.castShadow = true;
   const hidden = new Mesh(new BoxGeometry(), brick);

@@ -35,8 +35,6 @@ const STATE = [
   "fog",
   "toneMapped",
   "blendAlpha",
-  // A uniform of three's environment lighting, which no node of the material sets.
-  "envMapIntensity",
 ] as const;
 
 /** Maps a table material cannot hold. */

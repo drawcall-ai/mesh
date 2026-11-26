@@ -39,14 +39,14 @@ export class BatchBuilder {
     return side === BackSide ? [-1] : [-1, 1];
   }
 
-  /** The batch's arrays; where the table `samples` textures, every vertex of a table batch has a uv. */
-  build(samples: boolean): BatchData {
+  /** The batch's arrays; where the table has textures, every vertex of a table batch has a uv. */
+  build(tableTextured: boolean): BatchData {
     return {
       material: this.material,
       position: new Float32Array(this.position),
       normal: new Float32Array(this.normal),
       tangent: this.tangents ? new Float32Array(this.tangent) : null,
-      uv: this.textured || (samples && this.table) ? new Float32Array(this.uv) : null,
+      uv: this.textured || (tableTextured && this.table) ? new Float32Array(this.uv) : null,
       color: this.colored ? new Float32Array(this.color) : null,
       materialId: this.table ? new Uint16Array(this.materialId) : null,
       index: new Uint32Array(this.index),
@@ -64,9 +64,6 @@ export class BatchBuilder {
     const tangent = this.tangents ? geometry.getAttribute("tangent") : undefined;
     const normalMatrix = new Matrix3().getNormalMatrix(matrix);
     const linear = new Matrix3().setFromMatrix4(matrix);
-    // three takes the bitangent as normal × tangent times the tangent's w, which turns with a mirroring placement as the
-    // source's does. On a back face it turns tangent and bitangent around with the normal, as a back side added turned
-    // around has them.
     // A mirroring placement turns the triangles inside out; so does adding a back side.
     const flip = matrix.determinant() < 0 !== facing < 0;
     const base = this.position.length / 3;
@@ -80,6 +77,9 @@ export class BatchBuilder {
       remap.set(source, target);
       this.position.push(...v.fromBufferAttribute(position, source).applyMatrix4(matrix).toArray());
       this.normal.push(...(normal ? v.fromBufferAttribute(normal, source).applyMatrix3(normalMatrix).normalize().multiplyScalar(facing).toArray() : [0, 0, 1]));
+      // three takes the bitangent as normal × tangent times the tangent's w, which turns with a mirroring placement as
+      // the source's does. On a back face it turns tangent and bitangent around with the normal, as a back side added
+      // turned around has them.
       if (tangent)
         this.tangent.push(
           ...v.fromBufferAttribute(tangent, source).applyMatrix3(linear).normalize().multiplyScalar(facing).toArray(),

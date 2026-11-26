@@ -66,7 +66,7 @@ try {
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
-  // Image-based light, which the house's rooms take less of than its outside.
+  // Image-based light, as a scene's environment, which merged materials take as their sources did.
   scene.environment = new PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environmentIntensity = 0.5;
 
