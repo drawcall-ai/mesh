@@ -123,6 +123,7 @@ export class MergedMaterial extends MeshStandardNodeMaterial {
   /** The table's colour and opacity, which vertex colours multiply after. */
   declare colorNode: Node<"vec4">;
 
+  /** Made by a `MergedMesh`. */
   constructor(table: MaterialTable, state: Record<string, number | boolean>, vertexColors: boolean) {
     super();
     const { alphaTested, ...values } = state;

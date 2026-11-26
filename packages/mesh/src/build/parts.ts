@@ -35,6 +35,7 @@ export function partsOf(object: Object3D): Part[] {
     if (node instanceof Line || node instanceof Points || node instanceof Sprite)
       throw new Error(`@drawcall/mesh: "${name}" is a ${node.type}; only meshes merge`);
     if (node instanceof LOD) throw new Error(`@drawcall/mesh: "${name}" is a LOD, whose levels would all merge; add the level to draw`);
+    if ("isLight" in node || "isCamera" in node) throw new Error(`@drawcall/mesh: "${name}" is a ${node.type}; add lights and cameras beside the merged mesh`);
     if (!(node instanceof Mesh)) return;
     if (node instanceof SkinnedMesh || node.morphTargetInfluences?.length)
       throw new Error(`@drawcall/mesh: "${name}" is skinned or morphed; only static meshes merge`);

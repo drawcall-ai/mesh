@@ -36,21 +36,23 @@ const saved = async () => {
 };
 const triangles = (geometry: BufferGeometry) => (geometry.index?.count ?? 0) / 3;
 
-test("merges the table's materials into a draw per pipeline state and keeps a transparent physical material", async () => {
+test("merges the table's materials into a draw per pipeline state and tangents, and keeps a transparent physical material", async () => {
   const merged = await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "scene") });
   const meshes = merged.children.filter((child) => child instanceof Mesh);
-  expect(meshes).toHaveLength(3);
-  const [table, leaf, glass] = meshes;
+  expect(meshes).toHaveLength(5);
+  const [table, leaf, tangentLeaf, panel, glass] = meshes;
   expect(table.material).toBeInstanceOf(MergedMaterial);
-  expect(leaf.material.alphaTestNode).not.toBeNull();
+  for (const alphaTested of [leaf, tangentLeaf]) expect(alphaTested.material.alphaTestNode).not.toBeNull();
+  for (const tangents of [tangentLeaf, panel]) expect(tangents.geometry.getAttribute("tangent")).toBeDefined();
   expect(glass.material.type).toBe("MeshPhysicalMaterial");
   expect(glass.material.transparent).toBe(true);
-  // Two boxes of 12 triangles, a box of vertex colours, three instanced spheres of 168 triangles, the panel's sphere of 960, the slab,
-  // the ground; the hidden box goes. The double-sided leaf is added both ways.
-  expect(triangles(table.geometry)).toBe(12 + 12 + 12 + 3 * 168 + 960 + 12 + 2);
-  expect(triangles(leaf.geometry)).toBe(2 * 2);
+  // Two boxes of 12 triangles, a box of vertex colours, three instanced spheres of 168 triangles, the slab, the
+  // ground; the hidden box goes. The double-sided leaves are added both ways; the panel's sphere has 960.
+  expect(triangles(table.geometry)).toBe(12 + 12 + 12 + 3 * 168 + 12 + 2);
+  expect([leaf, tangentLeaf].map(({ geometry }) => triangles(geometry))).toEqual([4, 4]);
+  expect(triangles(panel.geometry)).toBe(960);
   expect(triangles(glass.geometry)).toBe(12);
-  // The normal-mapped leaf's back faces read their normal map with an entry of their own.
+  // The back faces of the normal-mapped leaf without tangents read their normal map with an entry of their own.
   expect(merged.materials.map(({ name }) => name).sort()).toEqual(["brick", "ground", "leaf", "leaf", "metal", "panel", "slab", "tiles", "tinted"]);
   expect(merged.materials.find(({ name }) => name === "tiles")?.userData).toEqual({ weather: 0.5 });
   expect([table.castShadow, table.receiveShadow]).toEqual([true, true]);

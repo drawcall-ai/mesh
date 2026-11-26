@@ -4,10 +4,10 @@ import type { BatchData, MergedData } from "./merged.js";
 // multiple of 8 bytes, so decode views them in place: every batch's arrays, then every texture's mip levels. Browsers
 // check the gzip trailer's CRC when they inflate, so a corrupt entry fails to decode instead of decoding wrong.
 
-const ARRAYS = ["position", "normal", "uv", "color", "materialId", "index"] as const;
+const ARRAYS = ["position", "normal", "tangent", "uv", "color", "materialId", "index"] as const;
 type ArrayName = (typeof ARRAYS)[number];
 /** The arrays a batch may lack. */
-type Optional = "uv" | "color" | "materialId";
+type Optional = "tangent" | "uv" | "color" | "materialId";
 
 interface Header {
   format: MergedData["format"];
@@ -28,7 +28,7 @@ export async function encode(merged: MergedData): Promise<Uint8Array> {
       const array = batch[name];
       if (!array) continue;
       files.push(new Uint8Array(array.buffer, array.byteOffset, array.byteLength));
-      if (name === "uv" || name === "color" || name === "materialId") arrays.push(name);
+      if (name !== "position" && name !== "normal" && name !== "index") arrays.push(name);
     }
     return { material: batch.material, arrays };
   });
@@ -38,7 +38,9 @@ export async function encode(merged: MergedData): Promise<Uint8Array> {
   });
   const header: Header = { format: merged.format, materials: merged.materials, textures, batches, files: files.map((file) => file.byteLength) };
   const json = new TextEncoder().encode(JSON.stringify(header));
-  const parts: Uint8Array<ArrayBuffer>[] = [new Uint8Array(new Uint32Array([json.length]).buffer), json];
+  const length32 = new Uint8Array(4);
+  new DataView(length32.buffer).setUint32(0, json.length, true);
+  const parts: Uint8Array<ArrayBuffer>[] = [length32, json];
   let length = 4 + json.length;
   for (const file of files) {
     const padding = align(length) - length;
@@ -69,11 +71,12 @@ export async function decode(bytes: Uint8Array): Promise<MergedData> {
     const float = (name: Optional) => (has.has(name) ? view(Float32Array, take()) : null);
     const position = view(Float32Array, take()),
       normal = view(Float32Array, take()),
+      tangent = float("tangent"),
       uv = float("uv"),
       color = float("color"),
       materialId = has.has("materialId") ? view(Uint16Array, take()) : null,
       index = view(Uint32Array, take());
-    return { ...batch, position, normal, uv, color, materialId, index };
+    return { ...batch, position, normal, tangent, uv, color, materialId, index };
   });
   const textures = header.textures.map((texture) => ({ ...texture, levels: Array.from({ length: Math.log2(texture.size) + 1 }, take) }));
   return { format: header.format, materials: header.materials, textures, batches };

@@ -68,19 +68,21 @@ export class TableBuilder {
   private readonly recipeKeys = new Map<string, number>();
 
   /**
-   * The material ID of `material` drawn with these shadow flags, on a face's `side`, added at its first use. A back
-   * face is added turned around, which turns its tangent frame around, where three turns only the normal: a normal map
-   * reads its tilt the other way round there, so back faces of a normal-mapped material have an entry of their own.
+   * The material ID of `material` drawn with these shadow flags, on a face's `side`, added at its first use. Without
+   * tangent attributes, a normal map is lit with tangents from screen-space derivatives; a back face, added turned
+   * around, turns that whole frame where three turns only the normal, so it reads the normal map's tilt the other way
+   * round, which an entry of its own with the tilt turned back undoes.
    */
-  idOf(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean, side: 1 | -1): number {
-    const back = side < 0 && material.normalMap !== null;
-    const key = `${material.uuid} ${castShadow} ${receiveShadow} ${back}`;
+  idOf(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean, side: 1 | -1, tangents: boolean): number {
+    const turned = material.normalMap !== null && side < 0 && !tangents;
+    const tilt = turned ? -1 : 1;
+    const key = `${material.uuid} ${castShadow} ${receiveShadow} ${tilt}`;
     let id = this.entries.get(key);
     if (id === undefined) {
       id = this.materials.length;
       if (id > 0xffff)
         throw new Error("@drawcall/mesh: a scene has more than 65536 materials and shadow flags, which material IDs of 16 bits cannot tell apart");
-      this.materials.push(this.entry(material, castShadow, receiveShadow, back ? -1 : 1));
+      this.materials.push(this.entry(material, castShadow, receiveShadow, tilt));
       this.entries.set(key, id);
     }
     return id;
@@ -88,16 +90,14 @@ export class TableBuilder {
 
   /**
    * Point every material without a texture in a slot that another uses at a default one of a single colour, white or a
-   * flat normal, 4² since one texel holds it: texture arrays then hold the defaults of a colour space in an array of
-   * their own.
+   * flat normal, 4² with one sampler, since one texel holds it: texture arrays then hold the defaults of a colour space
+   * in an array of their own.
    */
   fillDefaults(): void {
     for (const slot of SLOTS) {
-      const used = this.materials.find((material) => material.maps[slot])?.maps[slot];
-      if (!used) continue;
-      const like = this.recipes[used.texture];
+      if (!this.materials.some((material) => material.maps[slot])) continue;
       const channels: Recipe["channels"] = slot === "normalMap" ? [128 / 255, 128 / 255, 1, 1] : [1, 1, 1, 1];
-      const recipe: Recipe = { srgb: SRGB[slot], size: 4, sampler: like.sampler, channels };
+      const recipe: Recipe = { srgb: SRGB[slot], size: 4, sampler: samplerDataOf(new Texture()), channels };
       for (const material of this.materials) material.maps[slot] ??= { texture: this.add(recipe), transform: [1, 0, 0, 0, 1, 0] };
     }
   }

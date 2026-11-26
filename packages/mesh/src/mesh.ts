@@ -31,6 +31,7 @@ export class MergedMesh extends Group {
   readonly materials: MaterialInfo[];
   private readonly table: MaterialTable;
 
+  /** Made by `CachedMergedMeshLoader`. */
   constructor(merged: MergedData) {
     super();
     this.table = new MaterialTable(
@@ -78,6 +79,7 @@ function geometryOf(batch: BatchData): BufferGeometry {
     .setAttribute("position", new BufferAttribute(batch.position, 3))
     .setAttribute("normal", new BufferAttribute(batch.normal, 3))
     .setIndex(new BufferAttribute(batch.index, 1));
+  if (batch.tangent) geometry.setAttribute("tangent", new BufferAttribute(batch.tangent, 4));
   if (batch.uv) geometry.setAttribute("uv", new BufferAttribute(batch.uv, 2));
   if (batch.color) geometry.setAttribute("color", new BufferAttribute(batch.color, 4));
   if (batch.materialId) geometry.setAttribute("materialId", new BufferAttribute(batch.materialId, 1));

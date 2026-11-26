@@ -27,8 +27,8 @@ export function checker(size: number, cell: number, a: number[], b: number[], sr
 }
 
 /**
- * A small static scene of what merges: textured boxes of different texture sizes, one map tiled; a box with every map;
- * a double-sided leaf cut out by alpha testing; vertex colours; instances; a plain material; a ground that receives the
+ * A small static scene of what merges: textured boxes of different texture sizes, one map tiled; a sphere with every
+ * map and tangents of its own; a double-sided leaf cut out by alpha testing and normal-mapped, with tangents and without; vertex colours; instances; a plain material; a ground that receives the
  * shadows the others cast, and a slab that does not; a transparent physical material, which stays as it is; and a
  * hidden mesh, which goes.
  */
@@ -57,6 +57,11 @@ export function scene(): Group {
   );
   plane.position.set(1.4, 0.6, -0.2);
   plane.rotation.y = 1.1 + Math.PI;
+  // The same leaf with tangents of its own, as glTF models often have, which three lights its normal map with.
+  const tangentLeaf = plane.clone();
+  tangentLeaf.geometry = plane.geometry.clone();
+  tangentLeaf.geometry.computeTangents();
+  tangentLeaf.position.set(-0.9, 0.6, 1.2);
   const colored = new BoxGeometry(0.4, 0.4, 0.4);
   const position = colored.getAttribute("position");
   colored.setAttribute("color", position.clone());
@@ -99,15 +104,17 @@ export function scene(): Group {
     }),
   );
   panel.position.set(0.6, 0.5, -1.0);
+  // Tangents of its own, as glTF models often have, which three lights its normal map with.
+  panel.geometry.computeTangents();
   // A slab in the tiles box's shadow that receives none.
   const slab = new Mesh(new BoxGeometry(0.6, 0.04, 0.6), new MeshStandardMaterial({ name: "slab", color: "#e8e8e8" }));
   slab.position.set(1.0, 0.02, 0.3);
   const ground = new Mesh(new PlaneGeometry(5, 5).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "ground", color: "#b0a58f" }));
   ground.receiveShadow = true;
-  for (const caster of [box, other, plane, balls, panel]) caster.castShadow = true;
+  for (const caster of [box, other, plane, tangentLeaf, balls, panel]) caster.castShadow = true;
   const hidden = new Mesh(new BoxGeometry(), brick);
   hidden.visible = false;
-  group.add(box, other, plane, tinted, balls, panel, slab, ground, glass, hidden);
+  group.add(box, other, plane, tangentLeaf, tinted, balls, panel, slab, ground, glass, hidden);
   return group;
 }
 

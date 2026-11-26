@@ -25,12 +25,12 @@ Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: i
 
 ## Build the source
 
-Return the scene with its textures loaded: await the loaders, since the merge reads every texture once, and return objects nothing else draws, since the merge disposes them. In Node the source runs with the browser globals three's loaders need, but relative URLs resolve against no page; load public files through a `LoadingManager` whose URL modifier applies `publicURL` from `@drawcall/cache` to their paths. World transforms and draw ranges are baked in, and instanced meshes give a copy per instance. Hidden objects and materials are left out. Anything but plain static meshes, such as lines, LODs or skinned meshes, is refused with an error that names it.
+Return the scene with its textures loaded: await the loaders, since the merge reads every texture once, and return objects nothing else draws, since the merge disposes them. In Node the source runs with the browser globals three's loaders need, but relative URLs resolve against no page; load public files through a `LoadingManager` whose URL modifier applies `publicURL` from `@drawcall/cache` to their paths. World transforms and draw ranges are baked in, and instanced meshes give a copy per instance. Hidden objects and materials are left out. Anything but plain static meshes, such as lines, LODs, skinned meshes, lights or cameras, is refused with an error that names it: add lights and cameras beside the merged mesh.
 
 What a material is decides its draw:
 
 - `MeshStandardMaterial`, or `MeshStandardNodeMaterial` without nodes of its own, goes into the table with its colour, opacity, roughness, metalness, emission, normal scale and occlusion intensity, and with `map`, `normalMap` (tangent space), `emissiveMap`, `aoMap`, `roughnessMap` and `metalnessMap`. Occlusion, roughness and metalness pack into one texture, so those three maps must share one transform and sampler. Each map keeps its own offset, repeat and rotation, its wrapping, filtering and anisotropy. Anything else on a material, such as other maps, maps on other uv sets, or custom nodes, is refused with an error that names it.
-- Table materials that agree on pipeline state, such as transparency, blending, depth and alpha testing, and on `envMapIntensity`, share one draw. Side and shadow flags never split a draw: double-sided faces are added both ways, and each material casts and receives as the meshes that used it did. Prefer opaque materials, and keep alpha testing to the materials that need it, since each distinct state costs a draw. Transparent table materials of one state merge into one draw whose triangles blend in source order, without three's sorting of objects back to front, so keep transparent objects that overlap as ordinary meshes beside the merged mesh.
+- Table materials that agree on pipeline state, such as transparency, blending, depth and alpha testing, and on `envMapIntensity`, share one draw, except that normal-mapped meshes with tangent attributes, as some glTF models have, draw apart, keeping their tangents. Side and shadow flags never split a draw: double-sided faces are added both ways, and each material casts and receives as the meshes that used it did. Prefer opaque materials, and keep alpha testing to the materials that need it, since each distinct state costs a draw. Transparent table materials of one state merge into one draw whose triangles blend in source order, without three's sorting of objects back to front, so keep transparent objects that overlap as ordinary meshes beside the merged mesh.
 - Any other material without textures, such as a transparent `MeshPhysicalMaterial` for glass, is kept as it is in a draw of its own. Other materials with textures, and node and shader materials, are refused.
 
 Textures are stretched to the smallest power-of-two square that holds them, never shrunk, so a 2048×1024 map stores as 2048². Where the browser has no resource tables, each combination of size, colour space and sampler needs a texture array of its own, and a shader samples only a few, as the bindless skill explains: keep a scene's textures to a few sizes and samplers, or the first draw fails.
@@ -55,7 +55,7 @@ merged.traverse((node) => {
 });
 ```
 
-Positions are in world space. Nodes that read `positionGeometry` see world positions, which match the source only where its meshes sat at the origin. Normal maps are lit with tangents from screen-space derivatives, since tangent attributes of the source are not kept.
+Positions are in world space. Nodes that read `positionGeometry` see world positions, which match the source only where its meshes sat at the origin.
 
 ## Draw it
 

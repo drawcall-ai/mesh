@@ -26,11 +26,13 @@ export async function build(object: Object3D, renderer: WebGPURenderer, formats:
     const options = { side: material.side, colors: material.vertexColors };
     if (inTable(material)) {
       const state = stateOf(material);
-      const id = (side: 1 | -1) => table.idOf(material, castShadow, receiveShadow, side);
-      batch(`table ${JSON.stringify(state)}`, () => new BatchBuilder({ state })).add(part, { ...options, id });
+      // three lights a normal map by a geometry's tangents where it has them: such parts draw in a batch that keeps them.
+      const tangents = material.normalMap !== null && part.geometry.getAttribute("tangent") !== undefined;
+      const id = (side: 1 | -1) => table.idOf(material, castShadow, receiveShadow, side, tangents);
+      batch(`table ${JSON.stringify(state)} ${tangents}`, () => new BatchBuilder({ state }, tangents)).add(part, { ...options, id });
     } else {
       const kept = () => ({ json: keptJSON(material, part.name), castShadow, receiveShadow });
-      batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept())).add(part, { ...options, id: () => 0 });
+      batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept(), false)).add(part, { ...options, id: () => 0 });
     }
   }
   table.fillDefaults();
