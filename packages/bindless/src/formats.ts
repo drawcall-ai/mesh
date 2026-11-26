@@ -22,7 +22,7 @@ const TEXEL_BYTES = new Map<GPUTextureFormat, number>([
 ]);
 
 /** Block-compressed formats of 4x4 blocks, which are copied as they are, since nothing renders to them. */
-export const isCompressed = (format: GPUTextureFormat): boolean => /^(bc[1-7]-|etc2-|eac-|astc-4x4-)/.test(format);
+export const isCompressed = (format: GPUTextureFormat): boolean => /^(bc[1-7]h?-|etc2-|eac-|astc-4x4-)/.test(format);
 
 /** The size of `level` of `texture` as copies take it: whole blocks of a compressed format. */
 export function extentOf(texture: GPUTexture, level: number, depthOrArrayLayers = 1): GPUExtent3DDict {

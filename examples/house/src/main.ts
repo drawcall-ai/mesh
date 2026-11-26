@@ -60,7 +60,7 @@ const mb = (bytes: number) => `${(bytes / 2 ** 20).toFixed(1)} MB`;
 try {
   const renderer = new WebGPURenderer({ canvas, antialias: true, device: await bindlessDevice() });
   await renderer.init();
-  // Before the first render, which resource tables need.
+  // Before a merged material first compiles, which would make them with the default options.
   const textures = bindless(renderer, { tables });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.toneMapping = ACESFilmicToneMapping;

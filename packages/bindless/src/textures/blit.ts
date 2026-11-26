@@ -1,4 +1,4 @@
-import type { Sampler } from "./three.js";
+import type { Sampler } from "../three.js";
 
 // Drawing a texture into an array layer: its first mip level stretched over the layer through the texture's
 // magnification filter and wrapping, which resizes it to the layer's size, then each further level averaged down from

@@ -115,7 +115,7 @@ export class TableTextures implements BindlessTextures {
     try {
       return this.table.insert(resource);
     } catch (error) {
-      throw new Error(`@drawcall/bindless: no free slot for texture "${texture.name}" in the resource table of ${SIZE}`, { cause: error });
+      throw new Error(`@drawcall/bindless: the resource table of ${SIZE} slots did not take texture "${texture.name}"`, { cause: error });
     }
   }
 }

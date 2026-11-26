@@ -39,14 +39,14 @@ export class BatchBuilder {
     return side === BackSide ? [-1] : [-1, 1];
   }
 
-  /** The batch's arrays; `tableSamples` gives a table batch's every vertex a uv, as a table whose materials have textures samples them. */
-  build(tableSamples: boolean): BatchData {
+  /** The batch's arrays; where the table `samples` textures, every vertex of a table batch has a uv. */
+  build(samples: boolean): BatchData {
     return {
       material: this.material,
       position: new Float32Array(this.position),
       normal: new Float32Array(this.normal),
       tangent: this.tangents ? new Float32Array(this.tangent) : null,
-      uv: this.textured || (tableSamples && this.table) ? new Float32Array(this.uv) : null,
+      uv: this.textured || (samples && this.table) ? new Float32Array(this.uv) : null,
       color: this.colored ? new Float32Array(this.color) : null,
       materialId: this.table ? new Uint16Array(this.materialId) : null,
       index: new Uint32Array(this.index),
@@ -56,8 +56,8 @@ export class BatchBuilder {
   private append(part: Part, id: number, side: 1 | -1, colors: boolean): void {
     const { geometry, matrix } = part;
     const position = geometry.getAttribute("position");
-    if (!geometry.getAttribute("normal")) geometry.computeVertexNormals();
     const normal = geometry.getAttribute("normal");
+    if (!normal) throw new Error(`@drawcall/mesh: "${part.name}" has no normals, which three lights as facing up; give it normals`);
     const uv = geometry.getAttribute("uv");
     const color = colors ? geometry.getAttribute("color") : undefined;
     const tangent = this.tangents ? geometry.getAttribute("tangent") : undefined;

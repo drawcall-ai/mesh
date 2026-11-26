@@ -12,7 +12,7 @@ import {
   type Wrapping,
 } from "three/webgpu";
 
-// What both kinds of storage read from three: its device, the GPU texture it uploaded a texture to, the shader stage it
+// What resource tables and texture arrays read from three: its device, the GPU texture it uploaded a texture to, the shader stage it
 // builds, and the sampler a texture asks for.
 
 /** The device a WebGPURenderer draws with on WebGPU, which three's backend types leave out. */
@@ -25,7 +25,7 @@ export function deviceOf(renderer: Renderer): GPUDevice {
 /** The GPU texture three holds `texture` in, uploaded first if it is not yet: a 2D texture of a format these sample. */
 export function gpuTextureOf(renderer: Renderer, texture: Texture): GPUTexture {
   const name = `@drawcall/bindless: texture "${texture.name}"`;
-  if (texture.version === 0) throw new Error(`${name} has no image yet; register it once it has loaded`);
+  if (texture.version === 0) throw new Error(`${name} has no image of its own uploaded; register it once it has loaded`);
   renderer.initTexture(texture);
   // three's backend keeps what it made for an object under the object; its types leave `get` out.
   const data: unknown = Reflect.apply(Reflect.get(renderer.backend, "get"), renderer.backend, [texture]);

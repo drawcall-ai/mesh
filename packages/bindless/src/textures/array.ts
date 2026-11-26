@@ -1,6 +1,6 @@
 import { Fn, If, dFdx, dFdy, texture as textureNode, vec2, vec4 } from "three/tsl";
 import { ExternalTexture, type Node, type Renderer, type Texture, type TextureNode } from "three/webgpu";
-import { Blitter } from "../blit.js";
+import { Blitter } from "./blit.js";
 import { bytesOf, extentOf, isCompressed, mipLevels } from "../formats.js";
 import { destroyLater, deviceOf, gpuTextureOf, inFragment, samplerOf } from "../three.js";
 import type { BindlessTextures } from "../bindless.js";
@@ -15,7 +15,7 @@ import type { BindlessTextures } from "../bindless.js";
 const GROWTH = 2;
 const FIRST_CAPACITY = 4;
 
-interface Layers {
+interface TextureArray {
   key: string;
   format: GPUTextureFormat;
   width: number;
@@ -32,7 +32,7 @@ export class ArrayTextures implements BindlessTextures {
   readonly tables = false;
   private readonly device: GPUDevice;
   private readonly blitter: Blitter;
-  private readonly arrays: Layers[] = [];
+  private readonly arrays: TextureArray[] = [];
 
   constructor(
     private readonly renderer: Renderer,
@@ -104,7 +104,7 @@ export class ArrayTextures implements BindlessTextures {
         dy = vec2(0).toVar();
       dx.assign(dFdx(uv));
       dy.assign(dFdy(uv));
-      const read = (array: Layers) => array.node.sample(uv).depth(layer).grad(dx, dy);
+      const read = (array: TextureArray) => array.node.sample(uv).depth(layer).grad(dx, dy);
       if (this.arrays.length === 1) return read(this.arrays[0]);
       const which = handle.shiftRight(16);
       const color = vec4(0).toVar();
@@ -131,13 +131,13 @@ export class ArrayTextures implements BindlessTextures {
           "give textures fewer distinct formats, sizes and samplers, or lower `reserve`",
       );
     const gpu = this.arrayTexture(format, width, height, levels, FIRST_CAPACITY);
-    const array: Layers = { key, format, width, height, levels, texture: gpu, node: textureNode(this.wrap(gpu, texture)), used: [] };
+    const array: TextureArray = { key, format, width, height, levels, texture: gpu, node: textureNode(this.wrap(gpu, texture)), used: [] };
     this.arrays.push(array);
     return this.arrays.length - 1;
   }
 
   /** A free layer of `array`, which grows the array when it has none. */
-  private layerIn(array: Layers): number {
+  private layerIn(array: TextureArray): number {
     let layer = array.used.indexOf(false);
     if (layer < 0) {
       layer = array.used.length;
@@ -151,7 +151,7 @@ export class ArrayTextures implements BindlessTextures {
   }
 
   /** Move `array` to an array of `layers` layers, copying the layers both have. */
-  private resize(array: Layers, layers: number): void {
+  private resize(array: TextureArray, layers: number): void {
     const old = array.texture;
     const grown = this.arrayTexture(array.format, array.width, array.height, array.levels, layers);
     const encoder = this.device.createCommandEncoder({ label: "@drawcall/bindless resize" });

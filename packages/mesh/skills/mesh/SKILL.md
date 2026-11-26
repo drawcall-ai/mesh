@@ -25,7 +25,7 @@ Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: i
 
 ## Build the source
 
-Return the scene with its textures loaded: await the loaders, since the merge reads every texture once, and return objects nothing else draws, since the merge disposes them. In Node the source runs with the browser globals three's loaders need, but relative URLs resolve against no page; load public files through a `LoadingManager` whose URL modifier applies `publicURL` from `@drawcall/cache` to their paths. World transforms and draw ranges are baked in, and instanced meshes give a copy per instance. Hidden objects and materials are left out. Anything but plain static meshes, such as lines, LODs, skinned meshes, lights or cameras, is refused with an error that names it: add lights and cameras beside the merged mesh.
+Return the scene with its textures loaded: await the loaders, since the merge reads every texture once, and return objects nothing else draws, since the merge disposes them. In Node the source runs with the browser globals three's loaders need, but relative URLs resolve against no page; load public files through a `LoadingManager` whose URL modifier applies `publicURL` from `@drawcall/cache` to their paths. World transforms and draw ranges are baked in, and instanced meshes give a copy per instance. Hidden objects and materials are left out, and render order, layers, and a scene's background and environment do not carry over. Anything but plain static meshes, such as lines, LODs, skinned meshes, lights or cameras, is refused with an error that names it: add lights and cameras beside the merged mesh.
 
 What a material is decides its draw:
 
