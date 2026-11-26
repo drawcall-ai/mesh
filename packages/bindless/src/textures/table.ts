@@ -1,7 +1,7 @@
 import { Fn, wgslFn } from "three/tsl";
 import type { Node, Renderer, Texture } from "three/webgpu";
-import { bytesOf, destroyLater, deviceOf, extentOf, gpuTextureOf, samplerOf } from "./gpu.js";
-import type { BindlessTextures } from "./bindless.js";
+import { bytesOf, destroyLater, deviceOf, extentOf, gpuTextureOf, samplerOf } from "../gpu.js";
+import type { BindlessTextures } from "../bindless.js";
 
 // WebGPU resource tables: every texture and sampler in one table that any shader indexes, so a handle names a table
 // slot of each and sampling is one lookup. Draft API, behind a flag in Chrome.

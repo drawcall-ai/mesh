@@ -8,6 +8,7 @@ import {
   PlaneGeometry,
   Scene,
   NearestFilter,
+  LinearFilter,
   NoColorSpace,
   QuadMesh,
   RGBAFormat,
@@ -19,6 +20,7 @@ import {
   Vector2,
   WebGPURenderer,
   NodeMaterial,
+  type Node,
   type Texture,
 } from "three/webgpu";
 import { describe, expect, test } from "vitest";
@@ -50,31 +52,37 @@ function bc1(size: number, color565: number): CompressedTexture {
   return texture;
 }
 
-const devices = new WeakMap<WebGPURenderer, GPUDevice>();
+const devices = new WeakMap<WebGPURenderer, { device: GPUDevice; errors: string[] }>();
 
+/** A renderer on a device of its own, whose validation errors `end` checks. */
 async function renderer(): Promise<WebGPURenderer> {
   const device = await bindlessDevice();
+  const errors: string[] = [];
+  device.addEventListener("uncapturederror", (event) => errors.push(event.error.message));
   const made = new WebGPURenderer({ device });
   await made.init();
-  devices.set(made, device);
+  devices.set(made, { device, errors });
   return made;
 }
 
-/** Free `made`, its textures and its device, which three does not own. */
-function end(made: WebGPURenderer): void {
+/** Free `made`, its textures and its device, which three does not own, having checked that WebGPU reported no errors. */
+async function end(made: WebGPURenderer): Promise<void> {
+  const used = devices.get(made);
+  await used?.device.queue.onSubmittedWorkDone();
   bindless(made).dispose();
   made.dispose();
-  devices.get(made)?.destroy();
+  used?.device.destroy();
+  expect(used?.errors).toEqual([]);
 }
 
 /**
  * A material that colours one pixel per handle, each sampling its handle at `uv`: the handle varies per pixel, as a
  * material table's does per vertex.
  */
-function sampling(made: WebGPURenderer, options: BindlessOptions, handles: number[], uv: Vector2): NodeMaterial {
+function sampling(made: WebGPURenderer, options: BindlessOptions, handles: number[], uv: Vector2 | Node<"vec2">): NodeMaterial {
   const material = new NodeMaterial();
   const list = uniformArray<"uint">(handles, "uint");
-  material.fragmentNode = vec4(bindless(made, options).sample(list.element(screenCoordinate.x.toUint()), uniform(uv)));
+  material.fragmentNode = vec4(bindless(made, options).sample(list.element(screenCoordinate.x.toUint()), uv instanceof Vector2 ? uniform(uv) : uv));
   return material;
 }
 
@@ -129,33 +137,37 @@ for (const tables of [false, true]) {
         [255, 255, 0, 255],
         [0, 255, 255, 255],
       ]);
-      end(made);
+      await end(made);
     });
 
     test("wraps and filters as each texture's sampler asks", async () => {
       const made = await renderer();
       const textures = bindless(made, options);
-      const checker = (wrap: boolean) => {
-        const texture = image(
-          2,
-          1,
-          [0, 0, 0, 255],
-          [
-            [255, 0, 0, 255],
-            [0, 0, 255, 255],
-          ],
-        );
-        texture.magFilter = texture.minFilter = NearestFilter;
-        if (wrap) texture.wrapS = RepeatWrapping;
+      const row = (texels: RGBA[], set: (texture: DataTexture) => void) => {
+        const texture = image(texels.length, 1, [0, 0, 0, 255], texels);
+        set(texture);
         return textures.register(texture);
       };
-      const handles = [checker(true), checker(false)];
-      // u = 1.25 repeats to the first texel, or clamps to the last
-      near(await drawn(made, options, handles, new Vector2(1.25, 0.5)), [
+      const [red, green, blue]: RGBA[] = [
         [255, 0, 0, 255],
+        [0, 255, 0, 255],
         [0, 0, 255, 255],
-      ]);
-      end(made);
+      ];
+      const nearest = (texture: DataTexture) => (texture.magFilter = texture.minFilter = NearestFilter);
+      // u = 1.25 repeats to the first texel, or clamps to the last.
+      const handles = [row([red, blue], (t) => (nearest(t), (t.wrapS = RepeatWrapping))), row([red, blue], nearest)];
+      near(await drawn(made, options, handles, new Vector2(1.25, 0.5)), [red, blue]);
+      // Three texels stretched to four stay sharp under nearest filtering.
+      near(await drawn(made, options, [row([red, green, blue], nearest)], new Vector2(0.4, 0.5)), [green]);
+      // Without mipmaps a texture drawn 32 times smaller reads its texels, not their average.
+      const stripes = row(
+        Array.from({ length: 64 }, (_, i): RGBA => (i % 2 ? red : blue)),
+        (t) => (t.minFilter = t.magFilter = LinearFilter),
+      );
+      // Each pixel at the centre of an even, blue texel.
+      const centres = vec2(screenCoordinate.x.div(2).add(1 / 128), 0.5);
+      near(await draw(made, sampling(made, options, [stripes, stripes], centres), 2), [blue, blue]);
+      await end(made);
     });
 
     test("reads sRGB textures as linear colour", async () => {
@@ -165,7 +177,7 @@ for (const tables of [false, true]) {
       texture.colorSpace = SRGBColorSpace;
       // sRGB 188 is linear 0.5
       near(await drawn(made, options, [textures.register(texture)], new Vector2(0.5, 0.5)), [[128, 128, 128, 255]]);
-      end(made);
+      await end(made);
     });
 
     test("keeps sampling a material's textures after more are registered and storage grows", async () => {
@@ -181,7 +193,7 @@ for (const tables of [false, true]) {
       near(await drawn(made, options, [...first, ...rest], new Vector2(0.5, 0.5)), colors);
       textures.release(rest[0]);
       expect(() => textures.release(rest[0])).toThrow(/not registered/);
-      end(made);
+      await end(made);
     });
 
     test("draws on after letting go of every texture", async () => {
@@ -190,14 +202,12 @@ for (const tables of [false, true]) {
       near(await drawn(made, options, [textures.register(image(4, 4, [255, 0, 0, 255]))], new Vector2(0.5, 0.5)), [[255, 0, 0, 255]]);
       textures.dispose();
       near(await drawn(made, options, [textures.register(image(4, 4, [0, 255, 0, 255]))], new Vector2(0.5, 0.5)), [[0, 255, 0, 255]]);
-      end(made);
+      await end(made);
     });
 
     test("draws a frame whose later material registers textures as it compiles, after an earlier one drew", async () => {
       const made = await renderer();
       const textures = bindless(made, options);
-      const errors: string[] = [];
-      devices.get(made)?.addEventListener("uncapturederror", (event) => errors.push(event.error.message));
       const first = textures.register(image(8, 8, [255, 0, 0, 255]));
       // As a merged mesh's material does: it registers its textures when the frame first compiles it.
       const late = new NodeMaterial();
@@ -214,8 +224,7 @@ for (const tables of [false, true]) {
         [255, 0, 0, 255],
         [0, 0, 255, 255],
       ]);
-      expect(errors).toEqual([]);
-      end(made);
+      await end(made);
     });
   });
 }
@@ -226,7 +235,7 @@ test("texture arrays refuse a texture that needs more arrays than a shader may s
   textures.register(image(4, 4, [0, 0, 0, 255]));
   textures.register(image(8, 8, [0, 0, 0, 255]));
   expect(() => textures.register(image(16, 16, [0, 0, 0, 255]))).toThrow(/beyond the 2 a shader may sample/);
-  end(made);
+  await end(made);
 });
 
 test("a renderer has one set of bindless textures", async () => {
@@ -234,5 +243,5 @@ test("a renderer has one set of bindless textures", async () => {
   const textures = bindless(made, { tables: false });
   expect(bindless(made)).toBe(textures);
   expect(() => bindless(made, { tables: true })).toThrow(/were made with/);
-  end(made);
+  await end(made);
 });

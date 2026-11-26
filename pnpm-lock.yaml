@@ -78,9 +78,6 @@ importers:
 
   packages/mesh:
     dependencies:
-      '@drawcall/bindless':
-        specifier: workspace:^
-        version: link:../bindless
       '@drawcall/webgpu':
         specifier: ^0.2.1
         version: 0.2.1(@types/node@24.19.4)
@@ -88,6 +85,9 @@ importers:
         specifier: ^0.16.0
         version: 0.16.0(three@0.187.0)
     devDependencies:
+      '@drawcall/bindless':
+        specifier: workspace:^
+        version: link:../bindless
       '@drawcall/cache':
         specifier: ^0.9.0
         version: 0.9.0(vite@8.4.0(@types/node@24.19.4))

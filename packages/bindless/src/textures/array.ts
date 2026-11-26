@@ -1,8 +1,8 @@
 import { Fn, If, dFdx, dFdy, texture as textureNode, vec4 } from "three/tsl";
 import { ExternalTexture, type Node, type Renderer, type Texture, type TextureNode } from "three/webgpu";
-import { Blitter } from "./blit.js";
-import { bytesOf, destroyLater, deviceOf, extentOf, gpuTextureOf, isCompressed, mipLevels } from "./gpu.js";
-import type { BindlessTextures } from "./bindless.js";
+import { Blitter } from "../blit.js";
+import { bytesOf, destroyLater, deviceOf, extentOf, gpuTextureOf, isCompressed, mipLevels, samplerOf } from "../gpu.js";
+import type { BindlessTextures } from "../bindless.js";
 
 // The polyfill: textures of one format, size and sampler share a texture array, a bucket, and a handle names a bucket
 // and a layer. Sampling branches on the bucket, so each pixel reads one texture.
@@ -43,18 +43,20 @@ export class ArrayTextures implements BindlessTextures {
   }
 
   get byteLength(): number {
-    return this.buckets.reduce((sum, b) => sum + bytesOf(b.format, b.width, b.height, b.levels) * b.used.length, 0);
+    return this.buckets.reduce((sum, b) => sum + bytesOf(b.format, b.width, b.height, b.levels) * b.texture.depthOrArrayLayers, 0);
   }
 
   register(texture: Texture): number {
     const source = gpuTextureOf(this.renderer, texture);
     const compressed = isCompressed(source.format);
     // Uncompressed textures are stretched to the smallest power-of-two square that holds them, with every mip level;
-    // nothing renders to compressed ones, so they keep their size and levels and share buckets only of that size.
+    // nothing renders to compressed ones, so they keep their size and levels and share buckets only of that size. A
+    // sampler without mipmaps reads only the first level, so a layer holds only that.
     const size = 2 ** Math.ceil(Math.log2(Math.max(source.width, source.height)));
+    const mipmapped = samplerOf(texture).lodMaxClamp !== 0;
     const width = compressed ? source.width : size,
       height = compressed ? source.height : size,
-      levels = compressed ? source.mipLevelCount : mipLevels(size);
+      levels = !mipmapped ? 1 : compressed ? source.mipLevelCount : mipLevels(size);
     if (Math.max(width, height) > this.device.limits.maxTextureDimension2D)
       throw new Error(`@drawcall/bindless: texture "${texture.name}" needs ${size}² texels, above this device's ${this.device.limits.maxTextureDimension2D}`);
     const sampler = [texture.wrapS, texture.wrapT, texture.magFilter, texture.minFilter, texture.anisotropy].join();
@@ -63,14 +65,14 @@ export class ArrayTextures implements BindlessTextures {
     const bucket = this.buckets[index];
     const layer = this.layerIn(bucket);
     const encoder = this.device.createCommandEncoder({ label: "@drawcall/bindless register" });
-    if (source.width === width && source.height === height && source.mipLevelCount === levels)
+    if (source.width === width && source.height === height && source.mipLevelCount >= levels)
       for (let level = 0; level < levels; level++)
         encoder.copyTextureToTexture(
           { texture: source, mipLevel: level },
           { texture: bucket.texture, mipLevel: level, origin: { x: 0, y: 0, z: layer } },
           extentOf(source, level),
         );
-    else this.blitter.blit(encoder, source, bucket.texture, layer);
+    else this.blitter.blit(encoder, source, samplerOf(texture).magFilter ?? "linear", bucket.texture, layer);
     this.device.queue.submit([encoder.finish()]);
     return (index << 16) | layer;
   }
@@ -178,7 +180,6 @@ export class ArrayTextures implements BindlessTextures {
     wrapper.magFilter = like.magFilter;
     wrapper.minFilter = like.minFilter;
     wrapper.anisotropy = like.anisotropy;
-    wrapper.colorSpace = like.colorSpace;
     return wrapper;
   }
 }

@@ -1,7 +1,7 @@
 import type { Node, Renderer, Texture } from "three/webgpu";
-import { ArrayTextures } from "./array-textures.js";
+import { ArrayTextures } from "./textures/array.js";
 import { deviceOf } from "./gpu.js";
-import { TableTextures, tableExtension } from "./table-textures.js";
+import { TableTextures, tableExtension } from "./textures/table.js";
 
 export interface BindlessOptions {
   /**
@@ -41,27 +41,31 @@ export interface BindlessTextures {
 }
 
 /**
- * A WebGPU device with every feature its adapter has, for `new WebGPURenderer({ device })`: three requests only the
- * features it knows, which resource tables are not yet.
+ * A WebGPU device with every feature its adapter has, and the most textures per shader, for
+ * `new WebGPURenderer({ device })`: three requests only the features it knows, which resource tables are not yet.
  */
 export async function bindlessDevice(options?: GPURequestAdapterOptions): Promise<GPUDevice> {
   const adapter = await navigator.gpu?.requestAdapter(options);
   if (!adapter) throw new Error("@drawcall/bindless: this browser has no WebGPU adapter");
   // The adapter's features are feature names, which @webgpu/types types as strings.
-  return adapter.requestDevice({ requiredFeatures: [...adapter.features] as GPUFeatureName[] });
+  const requiredFeatures = [...adapter.features] as GPUFeatureName[];
+  // All the textures and samplers the adapter lets a shader bind, which texture arrays spend one each of.
+  const { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } = adapter.limits;
+  return adapter.requestDevice({ requiredFeatures, requiredLimits: { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } });
 }
 
-const made = new WeakMap<GPUDevice, { textures: BindlessTextures; options: Required<BindlessOptions> }>();
+const made = new WeakMap<GPUDevice, { renderer: Renderer; textures: BindlessTextures; options: Required<BindlessOptions> }>();
 
 /**
  * The bindless textures of `renderer`, a WebGPURenderer initialised on WebGPU; made at the first call, which `options`
- * configure. Renderers on one device share them, since a pass binds one resource table.
+ * configure. A device has them for one renderer, since a pass binds one resource table.
  */
 export function bindless(renderer: Renderer, options: BindlessOptions = {}): BindlessTextures {
   const wanted = { reserve: options.reserve ?? 4, tables: options.tables ?? true };
   const device = deviceOf(renderer);
   const existing = made.get(device);
   if (existing) {
+    if (existing.renderer !== renderer) throw new Error("@drawcall/bindless: this device's bindless textures belong to another renderer");
     const differ =
       (options.reserve ?? existing.options.reserve) !== existing.options.reserve || (options.tables ?? existing.options.tables) !== existing.options.tables;
     if (differ)
@@ -73,6 +77,6 @@ export function bindless(renderer: Renderer, options: BindlessOptions = {}): Bin
   const textures = extension
     ? new TableTextures(renderer, extension)
     : new ArrayTextures(renderer, Math.min(maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage) - wanted.reserve);
-  made.set(device, { textures, options: wanted });
+  made.set(device, { renderer, textures, options: wanted });
   return textures;
 }

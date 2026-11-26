@@ -71,7 +71,7 @@ function geometryOf(batch: BatchData): BufferGeometry {
     .setAttribute("normal", new BufferAttribute(batch.normal, 3))
     .setIndex(new BufferAttribute(batch.index, 1));
   if (batch.uv) geometry.setAttribute("uv", new BufferAttribute(batch.uv, 2));
-  if (batch.color) geometry.setAttribute("color", new BufferAttribute(batch.color, 3));
+  if (batch.color) geometry.setAttribute("color", new BufferAttribute(batch.color, 4));
   if (batch.materialId) geometry.setAttribute("materialId", new BufferAttribute(batch.materialId, 1));
   geometry.computeBoundingSphere();
   return geometry;

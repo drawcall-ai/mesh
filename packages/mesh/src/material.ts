@@ -109,6 +109,9 @@ export class MaterialTable {
  * A `MergedMesh` makes it; add nodes of your own to it, such as to its `colorNode`.
  */
 export class MergedMaterial extends MeshStandardNodeMaterial {
+  /** The table's colour and opacity, which vertex colours multiply after. */
+  declare colorNode: Node<"vec4">;
+
   constructor(table: MaterialTable, state: Record<string, number | boolean>, vertexColors: boolean) {
     super();
     const { alphaTested, ...values } = state;

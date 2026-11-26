@@ -34,7 +34,7 @@ const STATE = [
   "dithering",
   "fog",
   "toneMapped",
-  "forceSinglePass",
+  "blendAlpha",
 ] as const;
 
 /** Maps a table material cannot hold. */
@@ -50,7 +50,7 @@ export function inTable(material: Material): material is MeshStandardMaterial {
 
 /** The pipeline state of a table material, which keys its batch. */
 export function stateOf(material: MeshStandardMaterial): Record<string, number | boolean> {
-  const state: Record<string, number | boolean> = { alphaTested: material.alphaTest > 0 };
+  const state: Record<string, number | boolean> = { alphaTested: material.alphaTest > 0, blendColor: material.blendColor.getHex() };
   for (const key of STATE) {
     const value: unknown = material[key];
     if (typeof value === "number" || typeof value === "boolean") state[key] = value;

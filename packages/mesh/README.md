@@ -3,7 +3,7 @@
 Merge a static three.js scene into as few draw calls as possible. Meshes are baked into world space and appended to one geometry; every standard material becomes a row of a material table, which each vertex indexes, and its textures are sampled by handle through [@drawcall/bindless](https://github.com/drawcall-ai/mesh/tree/main/packages/bindless). A scene of dozens of opaque PBR materials draws in one call, with its textures as BC7 or ASTC blocks of a byte per texel. The merge runs once and is cached. `WebGPURenderer` only.
 
 ```sh
-npm install @drawcall/mesh three @drawcall/cache
+npm install @drawcall/mesh @drawcall/bindless three @drawcall/cache
 ```
 
 ```ts

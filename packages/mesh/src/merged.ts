@@ -79,6 +79,7 @@ export interface BatchData {
   position: Float32Array;
   normal: Float32Array;
   uv: Float32Array | null;
+  /** RGBA vertex colours. */
   color: Float32Array | null;
   /** Each vertex's material ID, for table batches. */
   materialId: Uint16Array | null;

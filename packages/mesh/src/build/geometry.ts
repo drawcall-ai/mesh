@@ -63,7 +63,8 @@ export class BatchBuilder {
       this.position.push(...v.fromBufferAttribute(position, source).applyMatrix4(matrix).toArray());
       this.normal.push(...v.fromBufferAttribute(normal, source).applyMatrix3(normalMatrix).normalize().multiplyScalar(side).toArray());
       this.uv.push(uv ? uv.getX(source) : 0, uv ? uv.getY(source) : 0);
-      this.color.push(color ? color.getX(source) : 1, color ? color.getY(source) : 1, color ? color.getZ(source) : 1);
+      // three multiplies colour and opacity by a vertex colour's four components, or by its three and 1.
+      this.color.push(color?.getX(source) ?? 1, color?.getY(source) ?? 1, color?.getZ(source) ?? 1, color && color.itemSize === 4 ? color.getW(source) : 1);
       this.materialId.push(id);
       return target;
     };

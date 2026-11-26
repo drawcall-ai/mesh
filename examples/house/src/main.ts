@@ -81,7 +81,7 @@ try {
   const strengths = merged.materials.map((material) => Number(material.userData.weather ?? 0));
   const grime = vec4(weather(uniformArray<"float">(strengths, "float").element(materialId)), 1);
   merged.traverse((node) => {
-    if (node instanceof Mesh && node.material instanceof MergedMaterial) node.material.colorNode = (node.material.colorNode as Node<"vec4">).mul(grime);
+    if (node instanceof Mesh && node.material instanceof MergedMaterial) node.material.colorNode = node.material.colorNode.mul(grime);
   });
   scene.add(original, merged);
 
@@ -188,8 +188,6 @@ try {
   $("textures").innerHTML =
     `Sampled by handle through ${textures.tables ? "WebGPU resource tables" : "texture arrays, the polyfill"}. ` +
     `<a href="${other}">Use ${textures.tables ? "texture arrays" : "resource tables where available"}</a>.`;
-  // For scripts that compare the two: draw calls, triangles and memory of each, and the difference in a view.
-  Object.assign(window, { comparison: { before, after, originalTextureBytes, mergedTextureBytes: textures.byteLength, tables: textures.tables }, parity });
 
   const choices = $("show");
   const pick = (next: typeof mode) => {

@@ -35,6 +35,8 @@ export function partsOf(object: Object3D): Part[] {
     const total = geometry.index?.count ?? geometry.getAttribute("position").count;
     const first = geometry.drawRange.start,
       end = Math.min(total, first + geometry.drawRange.count);
+    // three draws nothing of a mesh with several materials and no groups.
+    if (Array.isArray(node.material) && !geometry.groups.length) return;
     const ranges = geometry.groups.length ? geometry.groups : [{ start: 0, count: total, materialIndex: 0 }];
     for (const matrix of matrices)
       for (const range of ranges) {
