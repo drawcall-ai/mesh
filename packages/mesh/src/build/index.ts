@@ -60,7 +60,7 @@ function keptJSON(material: Material, mesh: string): MaterialJSON {
   const textures = Object.entries(material).flatMap(([key, value]) => (value instanceof Texture ? [key] : []));
   if (textures.length)
     throw new Error(
-      `@drawcall/mesh: material "${name}" of "${mesh}" is not a standard material but has ${textures.join(", ")}; only standard materials keep textures`,
+      `@drawcall/mesh: material "${name}" of "${mesh}" is not a plain standard material, which the table holds, but has ${textures.join(", ")}; only table materials keep textures`,
     );
   return material.toJSON();
 }

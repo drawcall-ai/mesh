@@ -27,10 +27,11 @@ export function checker(size: number, cell: number, a: number[], b: number[], sr
 }
 
 /**
- * A small static scene of what merges: textured boxes of different texture sizes, one map tiled; a sphere with every
- * map and tangents of its own; a double-sided leaf cut out by alpha testing and normal-mapped, with tangents and without; vertex colours; instances; a plain material; a ground that receives the
- * shadows the others cast, and a slab that does not; a transparent physical material, which stays as it is; and a
- * hidden mesh, which goes.
+ * A small static scene of what merges: textured boxes of different texture sizes, one map tiled and turned; a mirrored
+ * sphere with every map and tangents of its own; a double-sided leaf cut out by alpha testing and normal-mapped, with
+ * tangents and without; vertex colours; instances; a plain material; a transparent standard material; a ground that
+ * receives the shadows the others cast, and a slab that does not; a transparent physical material, which stays as it
+ * is; and a hidden mesh, which goes.
  */
 export function scene(): Group {
   const group = new Group();
@@ -94,7 +95,7 @@ export function scene(): Group {
     new MeshStandardMaterial({
       name: "panel",
       color: "#c8b28a",
-      normalMap: checker(32, 8, [250, 128, 180, 255], [6, 128, 180, 255], false),
+      normalMap: checker(32, 8, [250, 250, 180, 255], [6, 6, 180, 255], false),
       roughnessMap: checker(32, 8, [0, 100, 0, 255], [0, 255, 0, 255], false),
       metalnessMap: checker(32, 16, [0, 0, 255, 255], [0, 0, 0, 255], false),
       aoMap: checker(32, 8, [0, 0, 0, 255], [255, 0, 0, 255], false),
@@ -105,8 +106,9 @@ export function scene(): Group {
     }),
   );
   panel.position.set(0.6, 0.5, -1.0);
-  // Tangents of its own, as glTF models often have, which three lights its normal map with.
+  // Tangents of its own, as glTF models often have, which three lights its normal map with; mirrored, as a model may be.
   panel.geometry.computeTangents();
+  panel.scale.x = -1;
   // A box of frosted glass, a transparent standard material, which draws apart from the opaque ones.
   const frost = new Mesh(new BoxGeometry(0.5, 0.5, 0.5), new MeshStandardMaterial({ name: "frost", color: "#d04040", transparent: true, opacity: 0.5 }));
   frost.position.set(-0.9, 0.25, 0.4);

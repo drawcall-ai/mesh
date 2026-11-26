@@ -1,21 +1,13 @@
 // The GPU texture formats registered textures come in, and their sizes.
 
-/** Uncompressed formats these filter, blit and render to on every device. */
-export const FILTERABLE = new Set<GPUTextureFormat>([
-  "r8unorm",
-  "rg8unorm",
-  "rgba8unorm",
-  "rgba8unorm-srgb",
-  "bgra8unorm",
-  "bgra8unorm-srgb",
-  "r16float",
-  "rg16float",
-  "rgba16float",
-]);
-
+/** Uncompressed formats these filter, blit and render to on every device, and the bytes of their texels. */
 const TEXEL_BYTES = new Map<GPUTextureFormat, number>([
   ["r8unorm", 1],
   ["rg8unorm", 2],
+  ["rgba8unorm", 4],
+  ["rgba8unorm-srgb", 4],
+  ["bgra8unorm", 4],
+  ["bgra8unorm-srgb", 4],
   ["r16float", 2],
   ["rg16float", 4],
   ["rgba16float", 8],
@@ -39,7 +31,7 @@ export const mipLevels = (size: number): number => Math.floor(Math.log2(size)) +
 /** Bytes of one array layer or texture of `format`, `width`×`height`, with `levels` mip levels. */
 export function bytesOf(format: GPUTextureFormat, width: number, height: number, levels: number): number {
   const block = isCompressed(format) ? (/^(bc1|bc4|etc2-rgb8|eac-r11)/.test(format) ? 8 : 16) : 0;
-  const texel = TEXEL_BYTES.get(format) ?? 4;
+  const texel = TEXEL_BYTES.get(format) ?? 0;
   let bytes = 0;
   for (let level = 0; level < levels; level++) {
     const w = Math.max(1, width >> level),
@@ -48,3 +40,6 @@ export function bytesOf(format: GPUTextureFormat, width: number, height: number,
   }
   return bytes;
 }
+
+/** Whether `format` is an uncompressed format these filter, blit and render to on every device. */
+export const isFilterable = (format: GPUTextureFormat): boolean => TEXEL_BYTES.has(format);

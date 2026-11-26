@@ -22,7 +22,7 @@ interface TextureArray {
   height: number;
   levels: number;
   texture: GPUTexture;
-  /** The array as three binds it, swapped for a new one when the array grows. */
+  /** The array as three binds it, swapped for a new one when the array is resized. */
   node: TextureNode;
   /** Whether each layer holds a texture. */
   used: boolean[];
@@ -153,20 +153,20 @@ export class ArrayTextures implements BindlessTextures {
   /** Move `array` to an array of `layers` layers, copying the layers both have. */
   private resize(array: TextureArray, layers: number): void {
     const old = array.texture;
-    const grown = this.arrayTexture(array.format, array.width, array.height, array.levels, layers);
+    const resized = this.arrayTexture(array.format, array.width, array.height, array.levels, layers);
     const encoder = this.device.createCommandEncoder({ label: "@drawcall/bindless resize" });
     for (let level = 0; level < array.levels; level++)
       encoder.copyTextureToTexture(
         { texture: old, mipLevel: level },
-        { texture: grown, mipLevel: level },
+        { texture: resized, mipLevel: level },
         extentOf(old, level, Math.min(layers, old.depthOrArrayLayers)),
       );
     this.device.queue.submit([encoder.finish()]);
     destroyLater(old);
     const wrapper = array.node.value;
-    array.node.value = this.wrap(grown, wrapper);
+    array.node.value = this.wrap(resized, wrapper);
     wrapper.dispose();
-    array.texture = grown;
+    array.texture = resized;
   }
 
   private arrayTexture(format: GPUTextureFormat, width: number, height: number, levels: number, layers: number): GPUTexture {

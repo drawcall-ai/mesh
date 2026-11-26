@@ -48,6 +48,7 @@ export async function encode(merged: MergedData): Promise<Uint8Array> {
 export async function decode(bytes: Uint8Array): Promise<MergedData> {
   const raw = await transform(new Blob([own(bytes)]), new DecompressionStream("gzip"));
   const end = 4 + new DataView(raw.buffer).getUint32(0, true);
+  // The entry's version names this layout, so the header is one `encode` wrote.
   const header: Header = JSON.parse(new TextDecoder().decode(raw.subarray(4, end)));
   let offset = end;
   const files = header.files.map((length) => {

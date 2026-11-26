@@ -69,7 +69,8 @@ export class TableTextures implements BindlessTextures {
     try {
       slot = this.insert(copy, texture);
     } catch (error) {
-      destroyLater(copy);
+      // Nothing has bound it.
+      copy.destroy();
       throw error;
     }
     this.textures.set(slot, copy);

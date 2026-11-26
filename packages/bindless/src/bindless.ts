@@ -44,7 +44,8 @@ export interface BindlessTextures {
 /**
  * A WebGPU device with every feature its adapter has, and the most textures per shader, for
  * `new WebGPURenderer({ device })`: three requests only the features it knows, which resource tables are not yet.
- * Where the adapter has resource tables, the device gets one, which its bindless textures then use.
+ * Where the adapter has resource tables, the device gets one, which its bindless textures then use, and every pipeline
+ * it makes needs: render bundles, which take no table, cannot draw on it, with or without bindless textures.
  */
 export async function bindlessDevice(options?: GPURequestAdapterOptions): Promise<GPUDevice> {
   const adapter = await navigator.gpu?.requestAdapter(options);

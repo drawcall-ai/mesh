@@ -63,9 +63,10 @@ export class BatchBuilder {
     const tangent = this.tangents ? geometry.getAttribute("tangent") : undefined;
     const normalMatrix = new Matrix3().getNormalMatrix(matrix);
     const linear = new Matrix3().setFromMatrix4(matrix);
-    // three takes the bitangent as normal × tangent times the tangent's w, which a mirroring placement turns around. On
-    // a back face it turns tangent and bitangent around with the normal, as a back side added turned around has them.
-    const handedness = (matrix.determinant() < 0 ? -1 : 1) * side;
+    // three takes the bitangent as normal × tangent times the tangent's w, which turns with a mirroring placement as the
+    // source's does. On a back face it turns tangent and bitangent around with the normal, as a back side added turned
+    // around has them.
+    const handedness = side;
     // A mirroring placement turns the triangles inside out; so does adding a back side.
     const flip = matrix.determinant() < 0 !== side < 0;
     const base = this.position.length / 3;

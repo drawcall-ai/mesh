@@ -19,7 +19,7 @@ await renderer.init();
 const textures = bindless(renderer);
 ```
 
-A device has bindless textures for one renderer, for as long as it lives. On any other device, or with `bindless(renderer, { tables: false })`, textures share texture arrays. Handles and sampling are the same either way, and results nearly so, since texture arrays stretch textures, as below. Draws with resource tables cannot run in render bundles.
+A device has bindless textures for one renderer, for as long as it lives. On any other device, or with `bindless(renderer, { tables: false })`, textures share texture arrays. Handles and sampling are the same either way, and results nearly so, since texture arrays stretch textures, as below. On a device from `bindlessDevice()` that has resource tables, three's `BundleGroup` cannot draw at all, whatever `tables` says.
 
 ## Register, then compile
 
