@@ -95,11 +95,13 @@ export class ArrayTextures implements BindlessTextures {
       // Each array shrinks to its last layer in use; an array stays, and counts toward the limit, until `dispose`.
       for (const array of this.arrays) {
         array.used.length = array.used.lastIndexOf(true) + 1;
-        if (array.used.length < array.texture.depthOrArrayLayers) this.resize(array, Math.max(1, array.used.length));
+        const layers = Math.max(1, array.used.length);
+        if (layers < array.texture.depthOrArrayLayers) this.resize(array, layers);
       }
       const layer = handle.bitAnd(0xffff);
       // Branches pick the array per pixel, where derivatives are undefined: every sample takes the gradients of `uv`,
-      // as the hardware would, computed into variables before them, since TSL would otherwise inline them in each branch.
+      // as the hardware would, computed into variables before them, since TSL would otherwise inline them in each
+      // branch.
       const dx = vec2(0).toVar(),
         dy = vec2(0).toVar();
       dx.assign(dFdx(uv));

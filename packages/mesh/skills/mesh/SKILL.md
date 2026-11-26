@@ -59,4 +59,4 @@ Positions are in world space. Nodes that read `positionGeometry` see world posit
 
 ## Draw it
 
-The merged materials register their textures with the bindless textures of the renderer that first draws them, which must be the only renderer drawing them, and the only renderer of its device. To sample through WebGPU resource tables where the browser has them, create the renderer on a device from `bindlessDevice()`, as the bindless skill describes; elsewhere it samples through texture arrays. Dispose a merged mesh before the renderer's bindless textures.
+The merged materials register their textures with the bindless textures of the renderer that first draws them, which must be the only renderer drawing them, and the only renderer of its device. To sample through WebGPU resource tables where the browser has them, create the renderer on a device from `bindlessDevice()`, as the bindless skill describes; elsewhere it samples through texture arrays. A renderer on a device of your own needs the texture compression its adapter has, BC or else ASTC, as three requests by itself. Dispose a merged mesh before the renderer's bindless textures.

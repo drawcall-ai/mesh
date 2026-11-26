@@ -9,12 +9,13 @@ import { MergedMesh } from "../../src/mesh.js";
 import { inline, scene } from "../scene.js";
 
 const adapter = await navigator.gpu.requestAdapter();
-// Resource tables need Chrome's experimental feature, and on SwiftShader lose the device at the first draw in Chrome 159.
+// Resource tables need Chrome's experimental feature, and on SwiftShader lose the device at the first draw in Chrome
+// 159.
 const noTables = adapter?.info.architecture === "swiftshader" || !adapter?.features.has("chromium-experimental-sampling-resource-table");
 
 /**
- * `object` lit and drawn from a fixed camera, as RGBA8 bytes: a sun from the side casts shadows the camera sees, a light
- * from behind it puts highlights in view.
+ * `object` lit and drawn from a fixed camera, as RGBA8 bytes: a sun from the side casts shadows the camera sees, a
+ * light from behind it puts highlights in view.
  */
 async function draw(renderer: WebGPURenderer, object: Object3D): Promise<Uint8Array> {
   const sun = new DirectionalLight("#ffffff", 2);

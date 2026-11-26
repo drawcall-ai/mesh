@@ -68,7 +68,11 @@ test("stores a merged mesh once per block format and reads back the draws it bui
   const built = await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "stored") });
   const entries = await saved();
   expect(entries).toHaveLength(before + 2);
-  const read = await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "stored") });
+  // Under the same identity, the cache key; reading it must not run the source.
+  const unrun = () => {
+    throw new Error("the stored mesh was built again");
+  };
+  const read = await new CachedMergedMeshLoader().loadAsync({ source: inline(unrun, "stored") });
   expect(await saved()).toEqual(entries);
   const shape = (merged: typeof built) => ({
     materials: merged.materials,

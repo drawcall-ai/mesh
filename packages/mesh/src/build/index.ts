@@ -26,12 +26,13 @@ export async function build(object: Object3D, renderer: WebGPURenderer, formats:
     const options = { side: material.side, colors: material.vertexColors };
     if (inTable(material)) {
       const state = stateOf(material);
-      // three lights a normal map by a geometry's tangents where it has them: such parts draw in a batch that keeps them.
+      // three lights a normal map by a geometry's tangents where it has them: such parts draw in a batch that keeps
+      // them.
       const tangents = material.normalMap !== null && part.geometry.getAttribute("tangent") !== undefined;
       const id = (facing: 1 | -1) => table.idOf(material, castShadow, receiveShadow, facing, tangents);
       batch(`table ${JSON.stringify(state)} ${tangents}`, () => new BatchBuilder({ state }, tangents)).add(part, { ...options, id });
     } else {
-      const kept = () => ({ json: keptJSON(material, part.name), castShadow, receiveShadow });
+      const kept = () => ({ kept: keptJSON(material, part.name), castShadow, receiveShadow });
       batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept(), false)).add(part, { ...options, id: () => 0 });
     }
   }
@@ -45,7 +46,8 @@ export async function build(object: Object3D, renderer: WebGPURenderer, formats:
       // A sampler without mipmaps reads the first level only, which is all a texture for it keeps.
       const mipmapped = sampler.minFilter !== NearestFilter && sampler.minFilter !== LinearFilter;
       const chain = mipChain(await bake(renderer, recipe), size, srgb, mipmapped);
-      for (const [i, format] of formats.entries()) textures[i].push({ srgb, size, sampler, levels: await encoder.encode(format, chain) });
+      const name = recipe.channels.flatMap((channel) => (typeof channel === "number" ? [] : [channel.texture.name])).join(", ") || "a default";
+      for (const [i, format] of formats.entries()) textures[i].push({ name, srgb, size, sampler, levels: await encoder.encode(format, chain) });
     }
   } finally {
     encoder.destroy();

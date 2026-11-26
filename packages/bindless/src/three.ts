@@ -12,8 +12,8 @@ import {
   type Wrapping,
 } from "three/webgpu";
 
-// What resource tables and texture arrays read from three: its device, the GPU texture it uploaded a texture to, the shader stage it
-// builds, and the sampler a texture asks for.
+// What resource tables and texture arrays read from three: its device, the GPU texture it uploaded a texture to, the
+// shader stage it builds, and the sampler a texture asks for.
 
 /** The device a WebGPURenderer draws with on WebGPU, which three's backend types leave out. */
 export function deviceOf(renderer: Renderer): GPUDevice {

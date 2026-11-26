@@ -114,8 +114,8 @@ const near = (actual: number[][], expected: RGBA[]) => {
   );
 };
 
-// Resource tables need Chrome's experimental feature, and on SwiftShader lose the device at the first draw in Chrome 159,
-// even without three.
+// Resource tables need Chrome's experimental feature, and on SwiftShader lose the device at the first draw in Chrome
+// 159, even without three.
 const adapter = await navigator.gpu.requestAdapter();
 const swiftShader = adapter?.info.architecture === "swiftshader";
 const noTables = swiftShader || !adapter?.features.has("chromium-experimental-sampling-resource-table");
@@ -197,8 +197,8 @@ for (const { name, tables, tableDevice } of setups) {
     test("reads each texture at the mip level its own size gives, when the handle varies per pixel", async () => {
       const made = await renderer(tableDevice);
       const textures = bindless(made, options);
-      // Level 0 red, level 1 green, the rest blue: a texel of the 16² texture per pixel reads level 0 of it and level 1 of
-      // the 32² one.
+      // Level 0 red, level 1 green, the rest blue: a texel of the 16² texture per pixel reads level 0 of it and level 1
+      // of the 32² one.
       const levels = (size: number) => {
         const texture = bc1(size, 0xf800, 0x07e0, 0x001f);
         texture.minFilter = LinearMipmapNearestFilter;
@@ -236,8 +236,8 @@ for (const { name, tables, tableDevice } of setups) {
       // The material compiled before the arrays grew samples them as they are now.
       near(await draw(made, material, 2), colors.slice(0, 2));
       near(await drawn(made, options, [...first, ...rest], new Vector2(0.5, 0.5)), colors);
-      // Released textures go; the material compiled first, and the arrays it samples, which a new material compacts, keep
-      // the rest.
+      // Released textures go; the material compiled first, and the arrays it samples, which a new material compacts,
+      // keep the rest.
       for (const handle of rest) textures.release(handle);
       expect(() => textures.release(rest[0])).toThrow(/not registered/);
       near(await drawn(made, options, first, new Vector2(0.5, 0.5)), colors.slice(0, 2));
@@ -302,6 +302,8 @@ test("a renderer has one set of bindless textures", async () => {
   const made = await renderer();
   const textures = bindless(made, { tables: false });
   expect(bindless(made)).toBe(textures);
-  expect(() => bindless(made, { tables: true })).toThrow(/were made with/);
+  // Asking for tables on a device without them asks for what it has.
+  expect(bindless(made, { tables: true })).toBe(textures);
+  expect(() => bindless(made, { reserve: 2 })).toThrow(/were made with/);
   await end(made);
 });

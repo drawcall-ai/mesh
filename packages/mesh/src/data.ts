@@ -64,10 +64,12 @@ export interface SamplerData {
 
 /** A table texture, `size`² in rows from v = 0, sRGB-encoded colour or linear data. */
 export interface TextureData {
+  /** A source texture's name, for errors. */
+  name: string;
   srgb: boolean;
   size: number;
   sampler: SamplerData;
-  /** The blocks of every mip level, from `size`² down to 1². */
+  /** The blocks of its mip levels: the first alone, or for a sampler with mipmaps every level down to 1². */
   levels: Uint8Array[];
 }
 
@@ -75,7 +77,7 @@ export interface TextureData {
  * What one draw draws with: the table, under pipeline state of its own, or a material kept as it was, as its JSON,
  * with whether its meshes cast and receive shadows; table materials carry those per material.
  */
-export type BatchMaterial = { state: Record<string, number | boolean> } | { json: MaterialJSON; castShadow: boolean; receiveShadow: boolean };
+export type BatchMaterial = { state: Record<string, number | boolean> } | { kept: MaterialJSON; castShadow: boolean; receiveShadow: boolean };
 
 export interface BatchData {
   material: BatchMaterial;

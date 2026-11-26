@@ -7,7 +7,8 @@ import type { Recipe } from "./table.js";
  * texel's centre, through its own sampler, and stretched over the square. Constants are values as three samples them.
  */
 export async function bake(renderer: WebGPURenderer, { size, srgb, channels }: Recipe): Promise<Uint8Array> {
-  // Rows of a render target run from its top, which fragment coordinates count from, as v counts from a texture's first row.
+  // Rows of a render target run from its top, which fragment coordinates count from, as v counts from a texture's first
+  // row.
   const uv = screenCoordinate.xy.div(size);
   const reads = new Map<Texture, Node<"vec4">>();
   const read = (channel: Recipe["channels"][number]): Node<"float"> => {

@@ -20,8 +20,8 @@ export interface MaterialInfo {
 }
 
 /**
- * A merged mesh: a group of a mesh per batch, each one draw. Table batches draw with a `MergedMaterial`, which reads each
- * vertex's material from the table by its `materialId`.
+ * A merged mesh: a group of a mesh per batch, each one draw. Table batches draw with a `MergedMaterial`, which reads
+ * each vertex's material from the table by its `materialId`.
  */
 export class MergedMesh extends Group {
   /**
@@ -51,7 +51,7 @@ export class MergedMesh extends Group {
         mesh.receiveShadow = merged.materials.some((m, id) => ids.has(id) && m.receiveShadow);
         this.add(mesh);
       } else {
-        const mesh = new Mesh(geometryOf(batch), loader.parse(material.json));
+        const mesh = new Mesh(geometryOf(batch), loader.parse(material.kept));
         mesh.castShadow = material.castShadow;
         mesh.receiveShadow = material.receiveShadow;
         this.add(mesh);
@@ -88,9 +88,10 @@ function geometryOf(batch: BatchData): BufferGeometry {
   return geometry;
 }
 
-function textureOf(format: BlockFormat, { srgb, size, sampler, levels }: TextureData): CompressedTexture {
+function textureOf(format: BlockFormat, { name, srgb, size, sampler, levels }: TextureData): CompressedTexture {
   const mipmaps = levels.map((data, level) => ({ data, width: Math.max(1, size >> level), height: Math.max(1, size >> level) }));
   const texture = new CompressedTexture(mipmaps, size, size, format === "bc7" ? RGBA_BPTC_Format : RGBA_ASTC_4x4_Format);
+  texture.name = name;
   texture.colorSpace = srgb ? SRGBColorSpace : NoColorSpace;
   Object.assign(texture, sampler);
   texture.needsUpdate = true;

@@ -66,10 +66,10 @@ export class TableBuilder {
   private readonly recipeKeys = new Map<string, number>();
 
   /**
-   * The material ID of `material` drawn with these shadow flags, on a face added `facing` front or back, added at its first use. Without
-   * tangent attributes, a normal map is lit with tangents from screen-space derivatives; a back face, added turned
-   * around, turns that whole frame where three turns only the normal, so it reads the normal map's tilt the other way
-   * round, which a row of its own with the tilt turned back undoes.
+   * The material ID of `material` drawn with these shadow flags, on a face added `facing` front or back, added at its
+   * first use. Without tangent attributes, a normal map is lit with tangents from screen-space derivatives; a back
+   * face, added turned around, turns that whole frame where three turns only the normal, so it reads the normal map's
+   * tilt the other way round, which a row of its own with the tilt turned back undoes.
    */
   idOf(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean, facing: 1 | -1, tangents: boolean): number {
     const turned = material.normalMap !== null && facing < 0 && !tangents;
@@ -167,7 +167,8 @@ export class TableBuilder {
       recipe.srgb,
       recipe.size,
       recipe.sampler,
-      // Clones of a texture, such as glTF's per transform, share its image and so its texels; the transform stays per material.
+      // Clones of a texture, such as glTF's per transform, share its image and so its texels; the transform stays per
+      // material.
       recipe.channels.map((channel) => {
         if (typeof channel === "number") return channel;
         const { source, colorSpace, flipY, premultiplyAlpha } = channel.texture;

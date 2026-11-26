@@ -112,7 +112,8 @@ export function scene(): Group {
     }),
   );
   panel.position.set(0.6, 0.5, -1.0);
-  // Tangents of its own, as glTF models often have, which three lights its normal map with; mirrored, as a model may be.
+  // Tangents of its own, as glTF models often have, which three lights its normal map with; mirrored, as a model may
+  // be.
   panel.geometry.computeTangents();
   panel.scale.x = -1;
   // A box of frosted glass, a transparent standard material, which draws apart from the opaque ones.

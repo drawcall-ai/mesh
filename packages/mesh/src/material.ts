@@ -20,9 +20,9 @@ export class MaterialTable {
   /** The slots any material has a texture in, which every material of the table then samples. */
   readonly slots: Slot[];
   /** Per material the handle of its texture in each slot, once registered. */
-  private readonly handleArray: Uint32Array;
-  private readonly handles: StorageBufferAttribute;
-  private readonly factors: StorageBufferAttribute;
+  private readonly handles: Uint32Array;
+  private readonly handleBuffer: StorageBufferAttribute;
+  private readonly factorBuffer: StorageBufferAttribute;
   /** The table as the shader reads it, a node per buffer, which every read shares as one binding. */
   private readonly factorNode: StorageBufferNode<"vec4">;
   private readonly handleNode: StorageBufferNode<"uint">;
@@ -33,7 +33,7 @@ export class MaterialTable {
     private textures: CompressedTexture[],
   ) {
     this.slots = SLOTS.filter((slot) => materials.some((material) => material.maps[slot]));
-    this.handleArray = new Uint32Array(materials.length * SLOTS.length);
+    this.handles = new Uint32Array(materials.length * SLOTS.length);
     const factors = new Float32Array(materials.length * STRIDE * 4);
     materials.forEach((m, i) => {
       const at = i * STRIDE * 4;
@@ -46,10 +46,10 @@ export class MaterialTable {
         factors.set([t[0], t[1], t[2], 0, t[3], t[4], t[5], 0], at + (4 + 2 * s) * 4);
       });
     });
-    this.handles = new StorageBufferAttribute(this.handleArray, 1);
-    this.factors = new StorageBufferAttribute(factors, 4);
-    this.factorNode = storage(this.factors, "vec4", materials.length * STRIDE).toReadOnly();
-    this.handleNode = storage(this.handles, "uint", this.handleArray.length).toReadOnly();
+    this.handleBuffer = new StorageBufferAttribute(this.handles, 1);
+    this.factorBuffer = new StorageBufferAttribute(factors, 4);
+    this.factorNode = storage(this.factorBuffer, "vec4", materials.length * STRIDE).toReadOnly();
+    this.handleNode = storage(this.handleBuffer, "uint", this.handles.length).toReadOnly();
   }
 
   /** Factor vec4 `k` of the material each vertex was drawn with. */
@@ -72,8 +72,8 @@ export class MaterialTable {
 
   /** Free the table's textures and buffers. */
   dispose(): void {
-    this.factors.dispose();
-    this.handles.dispose();
+    this.factorBuffer.dispose();
+    this.handleBuffer.dispose();
     if (this.registered) for (const handle of this.registered.byTexture) this.registered.textures.release(handle);
     for (const texture of this.textures) texture.dispose();
     this.textures = [];
@@ -90,25 +90,26 @@ export class MaterialTable {
       return this.registered.textures;
     }
     const textures = bindless(renderer);
-    const handles: number[] = [];
+    const byTexture: number[] = [];
     try {
-      for (const texture of this.textures) handles.push(textures.register(texture));
+      for (const texture of this.textures) byTexture.push(textures.register(texture));
     } catch (error) {
-      for (const handle of handles) textures.release(handle);
+      for (const handle of byTexture) textures.release(handle);
       throw error;
     }
     for (const texture of this.textures) {
       texture.dispose();
       texture.mipmaps = [];
     }
+    this.textures = [];
     this.materials.forEach((material, i) =>
       SLOTS.forEach((slot, s) => {
         const map = material.maps[slot];
-        if (map) this.handleArray[i * SLOTS.length + s] = handles[map.texture];
+        if (map) this.handles[i * SLOTS.length + s] = byTexture[map.texture];
       }),
     );
-    this.handles.needsUpdate = true;
-    this.registered = { renderer, textures, byTexture: handles };
+    this.handleBuffer.needsUpdate = true;
+    this.registered = { renderer, textures, byTexture };
     return textures;
   }
 }

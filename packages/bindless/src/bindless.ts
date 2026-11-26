@@ -9,7 +9,10 @@ export interface BindlessOptions {
    * which texture arrays leave free. Defaults to 4.
    */
   reserve?: number;
-  /** Whether to use the resource table of a device from `bindlessDevice`, where it has one. Defaults to true; false always uses texture arrays. */
+  /**
+   * Whether to use the resource table of a device from `bindlessDevice`, where it has one. Defaults to true; false
+   * always uses texture arrays.
+   */
   tables?: boolean;
 }
 
@@ -21,8 +24,9 @@ export interface BindlessTextures {
   readonly byteLength: number;
   /**
    * Copy `texture` into GPU memory of these textures and return its handle. The texture must have loaded, as a 2D image
-   * of filterable 8-bit or 16-bit float colour, or compressed in 4x4 blocks; it may be disposed afterwards. Texture arrays stretch an uncompressed texture to the smallest power-of-two square that holds it,
-   * with every mip level if three gave it some and its sampler reads them, and keep a compressed one's size and levels.
+   * of filterable 8-bit or 16-bit float colour, or compressed in 4x4 blocks; it may be disposed afterwards. Texture
+   * arrays stretch an uncompressed texture to the smallest power-of-two square that holds it, with every mip level if
+   * three gave it some and its sampler reads them, and keep a compressed one's size and levels.
    */
   register(texture: Texture): number;
   /**
@@ -71,7 +75,11 @@ export function bindless(renderer: Renderer, options: BindlessOptions = {}): Bin
   const existing = perDevice.get(device);
   if (existing) {
     if (existing.renderer !== renderer) throw new Error("@drawcall/bindless: this device's bindless textures belong to another renderer");
-    const differ = (["reserve", "tables"] as const).some((key) => options[key] !== undefined && options[key] !== existing.options[key]);
+    // Tables are asked for where the device has them, so asking for them on a device without matches arrays.
+    const tablesFor = (want: boolean) => want && tableOf(device) !== undefined;
+    const differ =
+      (options.reserve !== undefined && options.reserve !== existing.options.reserve) ||
+      (options.tables !== undefined && tablesFor(options.tables) !== existing.textures.tables);
     if (differ)
       throw new Error(`@drawcall/bindless: this renderer's textures were made with ${JSON.stringify(existing.options)}, not ${JSON.stringify(options)}`);
     return existing.textures;
