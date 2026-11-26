@@ -1,11 +1,10 @@
 import { bindless, bindlessDevice, deviceOf } from "@drawcall/bindless";
-import { CachedMergedMeshLoader } from "@drawcall/mesh";
+import { CachedMergedMeshLoader, MergedMesh } from "@drawcall/mesh";
 import { DirectionalLight, HemisphereLight, PerspectiveCamera, RenderTarget, Scene, WebGPURenderer, type Object3D } from "three/webgpu";
 import { expect, test } from "vitest";
 import { build } from "../../src/build/index.js";
 import { decode, encode } from "../../src/codec.js";
 import { BLOCK_FORMATS } from "../../src/data.js";
-import { MergedMesh } from "../../src/mesh.js";
 import { inline, scene } from "../scene.js";
 
 const adapter = await navigator.gpu.requestAdapter();

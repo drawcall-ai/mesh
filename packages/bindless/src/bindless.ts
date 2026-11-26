@@ -76,10 +76,9 @@ export function bindless(renderer: Renderer, options: BindlessOptions = {}): Bin
   if (existing) {
     if (existing.renderer !== renderer) throw new Error("@drawcall/bindless: this device's bindless textures belong to another renderer");
     // Tables are asked for where the device has them, so asking for them on a device without matches arrays.
-    const tablesFor = (want: boolean) => want && tableOf(device) !== undefined;
     const differ =
       (options.reserve !== undefined && options.reserve !== existing.options.reserve) ||
-      (options.tables !== undefined && tablesFor(options.tables) !== existing.textures.tables);
+      (options.tables !== undefined && (options.tables && tableOf(device) !== undefined) !== existing.options.tables);
     if (differ)
       throw new Error(`@drawcall/bindless: this renderer's textures were made with ${JSON.stringify(existing.options)}, not ${JSON.stringify(options)}`);
     return existing.textures;
@@ -89,6 +88,6 @@ export function bindless(renderer: Renderer, options: BindlessOptions = {}): Bin
   const textures = table
     ? new ResourceTableTextures(renderer, table)
     : new ArrayTextures(renderer, Math.min(maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage) - wanted.reserve);
-  perDevice.set(device, { renderer, textures, options: wanted });
+  perDevice.set(device, { renderer, textures, options: { reserve: wanted.reserve, tables: textures.tables } });
   return textures;
 }

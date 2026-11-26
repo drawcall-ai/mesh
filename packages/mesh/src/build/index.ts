@@ -1,4 +1,5 @@
 import { Texture, type Material, type MaterialJSON, type Object3D, type WebGPURenderer } from "three/webgpu";
+import { deviceOf } from "@drawcall/bindless";
 import type { BlockFormat, MergedData, TextureData } from "../data.js";
 import { bake } from "./bake.js";
 import { BlockEncoder, mipChain } from "./blocks.js";
@@ -12,6 +13,22 @@ import { partsOf } from "./parts.js";
  * and encodes them, once per format of `formats`, whose merged meshes it returns in that order.
  */
 export async function build(object: Object3D, renderer: WebGPURenderer, formats: readonly BlockFormat[]): Promise<MergedData[]> {
+  // A GPU error is only logged otherwise, and the merge stored with what it broke.
+  const device = deviceOf(renderer);
+  device.pushErrorScope("out-of-memory");
+  device.pushErrorScope("validation");
+  try {
+    return await merge(object, renderer, formats);
+  } finally {
+    await device.queue.onSubmittedWorkDone();
+    const invalid = await device.popErrorScope();
+    const outOfMemory = await device.popErrorScope();
+    const failure = invalid ?? outOfMemory;
+    if (failure) throw new Error(`@drawcall/mesh: the GPU failed while merging: ${failure.message}`);
+  }
+}
+
+async function merge(object: Object3D, renderer: WebGPURenderer, formats: readonly BlockFormat[]): Promise<MergedData[]> {
   const parts = partsOf(object);
   if (!parts.length) throw new Error("@drawcall/mesh: the source has no visible meshes");
   const table = new TableBuilder();

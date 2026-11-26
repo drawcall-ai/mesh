@@ -1,6 +1,6 @@
 import { bindless, type BindlessTextures } from "@drawcall/bindless";
 import { Fn, attribute, float, mix, normalMap, positionLocal, storage, uv, vec2, vec3, vec4 } from "three/tsl";
-import { MeshStandardNodeMaterial, Renderer, StorageBufferAttribute, type CompressedTexture, type Node, type StorageBufferNode } from "three/webgpu";
+import { MeshStandardNodeMaterial, StorageBufferAttribute, type Renderer, type CompressedTexture, type Node, type StorageBufferNode } from "three/webgpu";
 import { SLOTS, type MaterialData, type Slot } from "./data.js";
 
 /** Each vertex's index into the material table: the source material it was drawn with, for nodes of your own. */
@@ -60,10 +60,8 @@ export class MaterialTable {
   /** The texel of `slot` of each fragment's material, at its uv as that material transforms it. */
   texel(slot: Slot): Node<"vec4"> {
     const s = SLOTS.indexOf(slot);
-    return Fn((builder: unknown) => {
-      const renderer: unknown = typeof builder === "object" && builder !== null ? Reflect.get(builder, "renderer") : undefined;
-      if (!(renderer instanceof Renderer)) throw new Error("@drawcall/mesh: a merged material compiles with a WebGPURenderer");
-      const textures = this.register(renderer);
+    return Fn((builder) => {
+      const textures = this.register(builder.renderer);
       const point = vec3(uv(), 1);
       const at = vec2(this.factor(4 + 2 * s).xyz.dot(point), this.factor(5 + 2 * s).xyz.dot(point));
       return textures.sample(this.handleNode.element(materialId.mul(SLOTS.length).add(s)), at);
