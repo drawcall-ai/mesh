@@ -53,7 +53,7 @@ test("merges the table's materials into a draw per pipeline state and tangents, 
   expect([leaf, tangentLeaf].map(({ geometry }) => triangles(geometry))).toEqual([4, 4]);
   expect(triangles(panel.geometry)).toBe(960);
   expect([frost, glass].map(({ geometry }) => triangles(geometry))).toEqual([12, 12]);
-  // The back faces of the normal-mapped leaf without tangents read their normal map with an entry of their own.
+  // The back faces of the normal-mapped leaf without tangents read their normal map with a row of their own.
   expect(merged.materials.map(({ name }) => name).sort()).toEqual(["brick", "frost", "ground", "leaf", "leaf", "metal", "panel", "slab", "tiles", "tinted"]);
   expect(merged.materials.find(({ name }) => name === "tiles")?.userData).toEqual({ weather: 0.5 });
   expect([table.castShadow, table.receiveShadow]).toEqual([true, true]);

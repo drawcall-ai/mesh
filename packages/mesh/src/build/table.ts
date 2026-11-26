@@ -58,30 +58,30 @@ export function stateOf(material: MeshStandardMaterial): Record<string, number |
   return state;
 }
 
-/** Collects table entries and the recipes of their textures, each recipe once. */
+/** Collects table rows and the recipes of their textures, each recipe once. */
 export class TableBuilder {
   readonly materials: MaterialData[] = [];
   readonly recipes: Recipe[] = [];
-  private readonly entries = new Map<string, number>();
+  private readonly rows = new Map<string, number>();
   private readonly recipeKeys = new Map<string, number>();
 
   /**
    * The material ID of `material` drawn with these shadow flags, on a face added `facing` front or back, added at its first use. Without
    * tangent attributes, a normal map is lit with tangents from screen-space derivatives; a back face, added turned
    * around, turns that whole frame where three turns only the normal, so it reads the normal map's tilt the other way
-   * round, which an entry of its own with the tilt turned back undoes.
+   * round, which a row of its own with the tilt turned back undoes.
    */
   idOf(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean, facing: 1 | -1, tangents: boolean): number {
     const turned = material.normalMap !== null && facing < 0 && !tangents;
     const tilt = turned ? -1 : 1;
     const key = `${material.uuid} ${castShadow} ${receiveShadow} ${tilt}`;
-    let id = this.entries.get(key);
+    let id = this.rows.get(key);
     if (id === undefined) {
       id = this.materials.length;
       if (id > 0xffff)
         throw new Error("@drawcall/mesh: a scene has more than 65536 materials and shadow flags, which material IDs of 16 bits cannot tell apart");
-      this.materials.push(this.entry(material, castShadow, receiveShadow, tilt));
-      this.entries.set(key, id);
+      this.materials.push(this.row(material, castShadow, receiveShadow, tilt));
+      this.rows.set(key, id);
     }
     return id;
   }
@@ -100,14 +100,15 @@ export class TableBuilder {
     }
   }
 
-  private entry(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean, tilt: 1 | -1): MaterialData {
+  private row(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean, tilt: 1 | -1): MaterialData {
     const name = material.name || material.type;
     const fail = (reason: string) => new Error(`@drawcall/mesh: material "${name}" ${reason}`);
     const nodes = Object.entries(material).flatMap(([key, value]) => (key.endsWith("Node") && value != null ? [key] : []));
     if (nodes.length) throw fail(`sets ${nodes.join(", ")}, which a table cannot hold; give it as userData and add the nodes to the merged material`);
     const unsupported = UNSUPPORTED.filter((key) => material[key]);
     if (unsupported.length) throw fail(`has ${unsupported.join(", ")}, which a table cannot hold`);
-    if (material.flatShading || material.wireframe) throw fail("uses flat shading or wireframe, which a table cannot hold");
+    if (material.flatShading || material.wireframe || ("isNodeMaterial" in material && material.lights === false))
+      throw fail("uses flat shading, wireframe or no lights, which a table cannot hold");
     if (material.normalMap && material.normalMapType !== TangentSpaceNormalMap) throw fail("has an object-space normal map; only tangent-space ones merge");
     if (material.alphaHash || material.clippingPlanes?.length || material.stencilWrite || material.shadowSide !== null)
       throw fail("uses alpha hashing, clipping planes, stencil writes or a shadow side, which a table cannot hold");
@@ -145,7 +146,8 @@ export class TableBuilder {
       roughness: material.roughness,
       metalness: material.metalness,
       emissive: [material.emissive.r * intensity, material.emissive.g * intensity, material.emissive.b * intensity],
-      normalScale: [material.normalScale.x * tilt, material.normalScale.y * tilt],
+      // Without a normal map of its own, the flat default tilts nothing, as three has no normal map to read.
+      normalScale: material.normalMap ? [material.normalScale.x * tilt, material.normalScale.y * tilt] : [0, 0],
       aoMapIntensity: material.aoMapIntensity,
       alphaTest: material.alphaTest,
       castShadow,

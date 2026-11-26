@@ -120,7 +120,7 @@ export class MaterialTable {
  * its `castShadowPositionNode`, which a `positionNode` of your own does not change.
  */
 export class MergedMaterial extends MeshStandardNodeMaterial {
-  /** The table's colour and opacity, which vertex colours multiply after. */
+  /** The table's colour times its map, with the map's alpha; vertex colours multiply after, and opacity is `opacityNode`. */
   declare colorNode: Node<"vec4">;
 
   /** Made by a `MergedMesh`. */

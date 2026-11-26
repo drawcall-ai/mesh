@@ -25,7 +25,7 @@ export interface MaterialInfo {
  */
 export class MergedMesh extends Group {
   /**
-   * The source materials of the table, by material ID: one entry per material and the shadow flags of the meshes that
+   * The source materials of the table, by material ID: one row per material and the shadow flags of the meshes that
    * used it, and another for the back faces of a normal-mapped one without tangents, so a material can appear more than
    * once.
    */

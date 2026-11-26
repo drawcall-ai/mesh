@@ -14,7 +14,7 @@ const EXTENSION = "chromium_experimental_resource_table";
 /** Slots in the table: textures and samplers, each texture once, each distinct sampler once. */
 const SIZE = 4096;
 
-const tables = new WeakMap<GPUDevice, GPUResourceTable>();
+const tableOfDevice = new WeakMap<GPUDevice, GPUResourceTable>();
 
 /**
  * Give `device` a resource table, which every pipeline and pass it makes from then on uses, if it samples them: before
@@ -25,11 +25,11 @@ export function attachTable(device: GPUDevice): void {
   const table = device.createResourceTable?.({ size: SIZE, label: "@drawcall/bindless" });
   if (!table) throw new Error("@drawcall/bindless: this browser has the resource table feature but not createResourceTable");
   attach(device, table);
-  tables.set(device, table);
+  tableOfDevice.set(device, table);
 }
 
 /** The resource table `attachTable` gave `device`, if any. */
-export const tableOf = (device: GPUDevice): GPUResourceTable | undefined => tables.get(device);
+export const tableOf = (device: GPUDevice): GPUResourceTable | undefined => tableOfDevice.get(device);
 
 export class ResourceTableTextures implements BindlessTextures {
   readonly tables = true;
