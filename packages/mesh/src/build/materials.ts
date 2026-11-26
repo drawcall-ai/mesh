@@ -1,7 +1,7 @@
 import { TangentSpaceNormalMap, Texture, type Material, type MeshStandardMaterial } from "three/webgpu";
 import { SLOTS, SRGB, type MapData, type MaterialData, type SamplerData, type Slot } from "../data.js";
 
-/** A table texture to bake: each channel read from a component of a source texture, or a constant byte value. */
+/** A table texture to bake: each channel read from a component of a source texture, or a constant value. */
 export interface Recipe {
   srgb: boolean;
   /** The side of the power-of-two square it is baked to, the smallest that holds its sources. */

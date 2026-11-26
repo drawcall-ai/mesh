@@ -18,5 +18,5 @@ interface GPURenderPassDescriptor {
 }
 
 interface GPUComputePassEncoder {
-  setResourceTable?(table: GPUResourceTable | null): void;
+  setResourceTable(table: GPUResourceTable | null): void;
 }

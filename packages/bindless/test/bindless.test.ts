@@ -219,8 +219,14 @@ for (const tables of [false, true]) {
       // The material compiled before the arrays grew samples them as they are now.
       near(await draw(made, material, 2), colors.slice(0, 2));
       near(await drawn(made, options, [...first, ...rest], new Vector2(0.5, 0.5)), colors);
-      textures.release(rest[0]);
+      // Released textures go; the material compiled first, and the arrays it samples, which a new material compacts, keep
+      // the rest.
+      for (const handle of rest) textures.release(handle);
       expect(() => textures.release(rest[0])).toThrow(/not registered/);
+      near(await drawn(made, options, first, new Vector2(0.5, 0.5)), colors.slice(0, 2));
+      near(await draw(made, material, 2), colors.slice(0, 2));
+      const again = textures.register(image(8, 8, colors[8]));
+      near(await drawn(made, options, [...first, again], new Vector2(0.5, 0.5)), [...colors.slice(0, 2), colors[8]]);
       await end(made);
     });
 

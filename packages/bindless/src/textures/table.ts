@@ -137,7 +137,7 @@ function attach(device: GPUDevice, table: GPUResourceTable): void {
     const beginComputePass = encoder.beginComputePass.bind(encoder);
     encoder.beginComputePass = (pass) => {
       const compute = beginComputePass(pass);
-      compute.setResourceTable?.(table);
+      compute.setResourceTable(table);
       return compute;
     };
     return encoder;

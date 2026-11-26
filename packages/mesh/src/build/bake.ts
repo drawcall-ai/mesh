@@ -4,16 +4,9 @@ import type { Recipe } from "./materials.js";
 
 /**
  * The texels of `recipe` as RGBA8 bytes, `size`² in rows from v = 0: each source sampled where three samples it at the
- * texel's centre, through its own sampler, and stretched over the square. Constants are bytes over 255.
+ * texel's centre, through its own sampler, and stretched over the square. Constants are values as three samples them.
  */
 export async function bake(renderer: WebGPURenderer, { size, srgb, channels }: Recipe): Promise<Uint8Array> {
-  const constants = channels.filter((channel) => typeof channel === "number");
-  if (constants.length === channels.length) {
-    const texel = constants.map((value) => Math.round(value * 255));
-    const pixels = new Uint8Array(size * size * 4);
-    for (let i = 0; i < pixels.length; i += 4) pixels.set(texel, i);
-    return pixels;
-  }
   // Rows of a render target run from its top, which fragment coordinates count from, as v counts from a texture's first row.
   const uv = screenCoordinate.xy.div(size);
   const reads = new Map<Texture, Node<"vec4">>();

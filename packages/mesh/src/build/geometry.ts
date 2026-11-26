@@ -39,14 +39,14 @@ export class BatchBuilder {
     return side === BackSide ? [-1] : [-1, 1];
   }
 
-  /** The batch's arrays; `textured` gives a table batch's every vertex a uv, as a table whose materials have textures samples them. */
-  build(textured: boolean): BatchData {
+  /** The batch's arrays; `tableSamples` gives a table batch's every vertex a uv, as a table whose materials have textures samples them. */
+  build(tableSamples: boolean): BatchData {
     return {
       material: this.material,
       position: new Float32Array(this.position),
       normal: new Float32Array(this.normal),
       tangent: this.tangents ? new Float32Array(this.tangent) : null,
-      uv: this.textured || (textured && this.table) ? new Float32Array(this.uv) : null,
+      uv: this.textured || (tableSamples && this.table) ? new Float32Array(this.uv) : null,
       color: this.colored ? new Float32Array(this.color) : null,
       materialId: this.table ? new Uint16Array(this.materialId) : null,
       index: new Uint32Array(this.index),

@@ -23,10 +23,8 @@ A device has bindless textures for one renderer, for as long as it lives. Call `
 
 ## Register, then compile
 
-Register a texture once it has loaded; the copy is independent of it, so dispose it afterwards unless something else draws it. Treat handles as opaque and keep them only while registered: `release` frees a texture, and its handle may name another one later.
-
-A material samples the storage that exists when it compiles. With texture arrays, a texture of a new format, size or sampler opens a new array, which materials compiled earlier do not see until they compile again (`material.needsUpdate = true`). So register every texture before the first draw where you can, which also keeps arrays free of unused layers.
+Treat handles as opaque and keep them only while registered, since a released handle may name another texture later. Register every texture before the first draw where you can: with texture arrays, a material compiled before a texture opened a new array samples it only once compiled again (`material.needsUpdate = true`).
 
 ## Limits of texture arrays
 
-Each array costs one sampled texture and one sampler of the device's per-shader limits, 16 unless the device asked for more, as `bindlessDevice` does, and textures share an array only when format, size and sampler all match. Raise `reserve` when a material binds more textures of its own than shadow maps and an environment, or its pipeline fails to compile. An array, once opened, counts until `dispose`, even when every texture in it was released. Give a group of textures one size and one sampler to keep them in one array: uncompressed ones are stretched to power-of-two squares, so sizes up to the same power of two share one, while compressed ones share only with identical sizes. Sampling works in fragment shaders only.
+Each array costs one sampled texture and one sampler of the device's per-shader limits, 16 unless the device asked for more, as `bindlessDevice` does, and textures share an array only when format, size and sampler all match. Raise `reserve` when a material binds more textures of its own than shadow maps and an environment, or its pipeline fails to compile. An array, once opened, counts until `dispose`, even when every texture in it was released. Give a group of textures one size and one sampler to keep them in one array; uncompressed sizes up to the same power of two share one.
