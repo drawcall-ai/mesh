@@ -1,5 +1,5 @@
 import { Texture, type Material, type MaterialJSON, type Object3D, type WebGPURenderer } from "three/webgpu";
-import type { BlockFormat, MergedData, TextureData } from "../merged.js";
+import type { BlockFormat, MergedData, TextureData } from "../data.js";
 import { bake } from "./bake.js";
 import { BlockEncoder, mipChain } from "./blocks.js";
 import { BatchBuilder } from "./geometry.js";

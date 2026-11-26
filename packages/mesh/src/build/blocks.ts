@@ -1,7 +1,7 @@
 import { ASTC4x4Encoder, BC7Encoder, padToBlockMultiple, type Encoder, type MipLevel } from "gputex";
 import { deviceOf } from "@drawcall/bindless";
 import type { WebGPURenderer } from "three/webgpu";
-import type { BlockFormat } from "../merged.js";
+import type { BlockFormat } from "../data.js";
 
 // Table textures as GPU blocks, encoded by gputex's compute shaders on the device that baked them. BC7 and ASTC 4x4
 // both take a byte per texel, a quarter of RGBA8.

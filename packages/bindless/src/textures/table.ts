@@ -1,6 +1,7 @@
 import { Fn, wgslFn } from "three/tsl";
 import type { Node, Renderer, Texture } from "three/webgpu";
-import { bytesOf, destroyLater, deviceOf, extentOf, gpuTextureOf, inFragment, samplerOf } from "../gpu.js";
+import { bytesOf, extentOf } from "../formats.js";
+import { destroyLater, deviceOf, gpuTextureOf, inFragment, samplerOf } from "../three.js";
 import type { BindlessTextures } from "../bindless.js";
 
 // WebGPU resource tables: every texture and sampler in one table that any shader indexes, so a handle names a table

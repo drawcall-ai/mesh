@@ -1,6 +1,6 @@
 import { createCanvas, requestAdapter } from "@drawcall/webgpu";
 import { WebGPURenderer } from "three/webgpu";
-import { BLOCK_FORMATS, blockFormatOf, type BlockFormat } from "../merged.js";
+import { BLOCK_FORMATS, blockFormatOf, type BlockFormat } from "../data.js";
 
 // What loading needs in Node, as the cache plugin runs it: every block format, for every page, and a renderer on
 // @drawcall/webgpu, which also gives three's loaders the image decoding and globals of a browser.

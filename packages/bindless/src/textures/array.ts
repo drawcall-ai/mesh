@@ -1,7 +1,8 @@
 import { Fn, If, dFdx, dFdy, texture as textureNode, vec2, vec4 } from "three/tsl";
 import { ExternalTexture, type Node, type Renderer, type Texture, type TextureNode } from "three/webgpu";
 import { Blitter } from "../blit.js";
-import { bytesOf, destroyLater, deviceOf, extentOf, gpuTextureOf, inFragment, isCompressed, mipLevels, samplerOf } from "../gpu.js";
+import { bytesOf, extentOf, isCompressed, mipLevels } from "../formats.js";
+import { destroyLater, deviceOf, gpuTextureOf, inFragment, samplerOf } from "../three.js";
 import type { BindlessTextures } from "../bindless.js";
 
 // The polyfill: textures of one format, size and sampler share a texture array, and a handle names an array and a
@@ -91,7 +92,11 @@ export class ArrayTextures implements BindlessTextures {
     return Fn((builder: unknown) => {
       inFragment(builder);
       if (!this.arrays.length) throw new Error("@drawcall/bindless: sampling before any texture was registered");
-      for (const array of this.arrays) if (array.used.length < array.texture.depthOrArrayLayers) this.resize(array, Math.max(1, array.used.length));
+      // Each array shrinks to its last layer in use; an array stays, and counts toward the limit, until `dispose`.
+      for (const array of this.arrays) {
+        array.used.length = array.used.lastIndexOf(true) + 1;
+        if (array.used.length < array.texture.depthOrArrayLayers) this.resize(array, Math.max(1, array.used.length));
+      }
       const layer = handle.bitAnd(0xffff);
       // Branches pick the array per pixel, where derivatives are undefined: every sample takes the gradients of `uv`,
       // as the hardware would, computed into variables before them, since TSL would otherwise inline them in each branch.

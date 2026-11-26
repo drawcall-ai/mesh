@@ -11,7 +11,7 @@ import {
   SRGBColorSpace,
 } from "three/webgpu";
 import { MaterialTable, MergedMaterial } from "./material.js";
-import type { BatchData, BlockFormat, MergedData, TextureData } from "./merged.js";
+import type { BatchData, BlockFormat, MergedData, TextureData } from "./data.js";
 
 /** The name and `userData` a source material had, by material ID. */
 export interface MaterialInfo {
@@ -26,7 +26,8 @@ export interface MaterialInfo {
 export class MergedMesh extends Group {
   /**
    * The source materials of the table, by material ID: one entry per material and the shadow flags of the meshes that
-   * used it, so a material can appear more than once.
+   * used it, and another for the back faces of a normal-mapped one without tangents, so a material can appear more than
+   * once.
    */
   readonly materials: MaterialInfo[];
   private readonly table: MaterialTable;

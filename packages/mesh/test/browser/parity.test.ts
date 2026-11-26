@@ -4,7 +4,7 @@ import { DirectionalLight, HemisphereLight, PerspectiveCamera, RenderTarget, Sce
 import { expect, test } from "vitest";
 import { build } from "../../src/build/index.js";
 import { decode, encode } from "../../src/codec.js";
-import { BLOCK_FORMATS } from "../../src/merged.js";
+import { BLOCK_FORMATS } from "../../src/data.js";
 import { MergedMesh } from "../../src/mesh.js";
 import { inline, scene } from "../scene.js";
 

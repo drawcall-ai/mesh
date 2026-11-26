@@ -1,4 +1,4 @@
-import type { BatchData, MergedData } from "./merged.js";
+import type { BatchData, MergedData } from "./data.js";
 
 // Layout, gzip-compressed: the byte length of a JSON header (uint32), the header, then files that each start at a
 // multiple of 8 bytes, so decode views them in place: every batch's arrays, then every texture's mip levels. Browsers

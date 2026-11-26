@@ -1,5 +1,5 @@
 import { BackSide, FrontSide, Matrix3, Vector3 } from "three/webgpu";
-import type { BatchData, BatchMaterial } from "../merged.js";
+import type { BatchData, BatchMaterial } from "../data.js";
 import type { Part } from "./parts.js";
 
 /** A batch's geometry as it grows, part by part. */

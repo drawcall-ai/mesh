@@ -1,7 +1,7 @@
 import { bindless, type BindlessTextures } from "@drawcall/bindless";
 import { Fn, attribute, float, mix, normalMap, positionLocal, storage, uv, vec2, vec3, vec4 } from "three/tsl";
 import { MeshStandardNodeMaterial, Renderer, StorageBufferAttribute, type CompressedTexture, type Node, type StorageBufferNode } from "three/webgpu";
-import { SLOTS, type MaterialData, type Slot } from "./merged.js";
+import { SLOTS, type MaterialData, type Slot } from "./data.js";
 
 /** Each vertex's index into the material table: the source material it was drawn with, for nodes of your own. */
 export const materialId: Node<"uint"> = attribute("materialId", "uint");

@@ -2,7 +2,7 @@ import { CacheEntry } from "@drawcall/cache";
 import { drawnFormat, session, storedFormats } from "#platform";
 import { Mesh, Texture, type Object3D } from "three/webgpu";
 import { decode, encode } from "./codec.js";
-import type { BlockFormat } from "./merged.js";
+import type { BlockFormat } from "./data.js";
 import { MergedMesh } from "./mesh.js";
 
 export interface MergedMeshRequest {

@@ -26,7 +26,7 @@ export interface MergedData {
   batches: BatchData[];
 }
 
-/** One table entry: a source material with the shadow flags of the meshes that used it. */
+/** One table entry: a source material with the shadow flags of the meshes that used it, on one side for a normal-mapped one. */
 export interface MaterialData {
   name: string;
   /** The source material's `userData`, which must be JSON. */

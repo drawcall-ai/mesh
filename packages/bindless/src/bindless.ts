@@ -1,6 +1,6 @@
 import type { Node, Renderer, Texture } from "three/webgpu";
 import { ArrayTextures } from "./textures/array.js";
-import { deviceOf } from "./gpu.js";
+import { deviceOf } from "./three.js";
 import { TableTextures, hasTables } from "./textures/table.js";
 
 export interface BindlessOptions {
@@ -27,7 +27,8 @@ export interface BindlessTextures {
   register(texture: Texture): number;
   /**
    * Let go of a registered texture, whose handle must not be sampled afterwards: resource tables free its memory, and
-   * texture arrays keep its layer for the next texture they hold.
+   * texture arrays keep its layer for the next texture they hold, or free it with the layers above it when a material
+   * compiles. A texture array stays until `dispose`.
    */
   release(handle: number): void;
   /**
