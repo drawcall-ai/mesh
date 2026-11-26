@@ -57,7 +57,7 @@ export class MergedMesh extends Group {
     }
   }
 
-  /** MergedData meshes are loaded, not copied: load the scene again for another. */
+  /** A merged mesh cannot be copied: load it again for another. */
   override clone(): this {
     throw new Error("@drawcall/mesh: a merged mesh cannot be cloned; load it again, or add the same one");
   }

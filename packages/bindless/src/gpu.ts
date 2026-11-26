@@ -60,15 +60,25 @@ const TEXEL_BYTES = new Map<GPUTextureFormat, number>([
   ["rgba16float", 8],
 ]);
 
+/** Throw unless `builder`, three's node builder, builds a fragment shader, the only one handles are sampled in. */
+export function inFragment(builder: unknown): void {
+  // three's builder types leave the stage out.
+  if (Reflect.get(Object(builder), "shaderStage") !== "fragment")
+    throw new Error("@drawcall/bindless: textures are sampled by handle in fragment shaders only");
+}
+
 /** Block-compressed formats of 4x4 blocks, which are copied as they are, since nothing renders to them. */
 export const isCompressed = (format: GPUTextureFormat): boolean => /^(bc[1-7]-|etc2-|eac-|astc-4x4-)/.test(format);
 
+/** A WebGPU sampler descriptor with its filters and address modes set. */
+export type Sampler = GPUSamplerDescriptor & Required<Pick<GPUSamplerDescriptor, "addressModeU" | "addressModeV" | "magFilter" | "minFilter" | "mipmapFilter">>;
+
 /** The sampler `texture` asks for, as a WebGPU descriptor. */
-export function samplerOf(texture: Texture): GPUSamplerDescriptor {
+export function samplerOf(texture: Texture): Sampler {
   const nearestMin = texture.minFilter === NearestFilter || texture.minFilter === NearestMipmapNearestFilter || texture.minFilter === NearestMipmapLinearFilter;
   const nearestMip = texture.minFilter === NearestMipmapNearestFilter || texture.minFilter === LinearMipmapNearestFilter;
   const mipmapped = texture.minFilter !== NearestFilter && texture.minFilter !== LinearFilter;
-  const descriptor: GPUSamplerDescriptor = {
+  const descriptor: Sampler = {
     addressModeU: addressOf(texture.wrapS),
     addressModeV: addressOf(texture.wrapT),
     magFilter: texture.magFilter === NearestFilter ? "nearest" : "linear",

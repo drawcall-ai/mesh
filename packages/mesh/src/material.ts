@@ -83,7 +83,7 @@ export class MaterialTable {
 
   /**
    * Register the textures with `renderer`'s bindless textures, at the first compile, and put their handles in the
-   * table. Their copies there are what draws: the textures go, CPU data and all.
+   * table. The bindless textures draw their own copies, so the textures and their CPU data are freed.
    */
   private register(renderer: Renderer): BindlessTextures {
     if (this.registered) {
@@ -116,7 +116,8 @@ export class MaterialTable {
 
 /**
  * The table's materials drawn under one pipeline state: a standard node material whose every input the table gives.
- * A `MergedMesh` makes it; add nodes of your own to it, such as to its `colorNode`.
+ * A `MergedMesh` makes it; add nodes of your own to it, such as to its `colorNode`. Shadow passes place vertices by
+ * its `castShadowPositionNode`, which a `positionNode` of your own does not change.
  */
 export class MergedMaterial extends MeshStandardNodeMaterial {
   /** The table's colour and opacity, which vertex colours multiply after. */

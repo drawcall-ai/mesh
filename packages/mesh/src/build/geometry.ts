@@ -1,4 +1,4 @@
-import { BackSide, DoubleSide, Matrix3, Vector3 } from "three/webgpu";
+import { BackSide, FrontSide, Matrix3, Vector3 } from "three/webgpu";
 import type { BatchData, BatchMaterial } from "../merged.js";
 import type { Part } from "./parts.js";
 
@@ -25,8 +25,13 @@ export class BatchBuilder {
    * a double-sided one both ways, back faces first as three draws them, each side lit from its own normal.
    */
   add(part: Part, options: { id: (side: 1 | -1) => number; side: number; colors: boolean }): void {
-    const sides: (1 | -1)[] = !this.table ? [1] : options.side === BackSide ? [-1] : options.side === DoubleSide ? [-1, 1] : [1];
-    for (const side of sides) this.append(part, options.id(side), side, options.colors);
+    for (const side of this.sidesOf(options.side)) this.append(part, options.id(side), side, options.colors);
+  }
+
+  /** The sides to add of a part of material `side`: a kept material draws its sides itself. */
+  private sidesOf(side: number): (1 | -1)[] {
+    if (!this.table || side === FrontSide) return [1];
+    return side === BackSide ? [-1] : [-1, 1];
   }
 
   /** The batch's arrays; `textured` gives a table batch's every vertex a uv, as a table whose materials have textures samples them. */

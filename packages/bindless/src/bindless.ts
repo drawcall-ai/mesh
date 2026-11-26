@@ -54,7 +54,7 @@ export async function bindlessDevice(options?: GPURequestAdapterOptions): Promis
   return adapter.requestDevice({ requiredFeatures, requiredLimits: { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } });
 }
 
-const made = new WeakMap<GPUDevice, { renderer: Renderer; textures: BindlessTextures; options: Required<BindlessOptions> }>();
+const perDevice = new WeakMap<GPUDevice, { renderer: Renderer; textures: BindlessTextures; options: Required<BindlessOptions> }>();
 
 /**
  * The bindless textures of `renderer`, a WebGPURenderer initialised on WebGPU; made at the first call, which `options`
@@ -63,7 +63,7 @@ const made = new WeakMap<GPUDevice, { renderer: Renderer; textures: BindlessText
 export function bindless(renderer: Renderer, options: BindlessOptions = {}): BindlessTextures {
   const wanted = { reserve: options.reserve ?? 4, tables: options.tables ?? true };
   const device = deviceOf(renderer);
-  const existing = made.get(device);
+  const existing = perDevice.get(device);
   if (existing) {
     if (existing.renderer !== renderer) throw new Error("@drawcall/bindless: this device's bindless textures belong to another renderer");
     const differ =
@@ -82,6 +82,6 @@ export function bindless(renderer: Renderer, options: BindlessOptions = {}): Bin
   const textures = tables
     ? new TableTextures(renderer)
     : new ArrayTextures(renderer, Math.min(maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage) - wanted.reserve);
-  made.set(device, { renderer, textures, options: wanted });
+  perDevice.set(device, { renderer, textures, options: wanted });
   return textures;
 }

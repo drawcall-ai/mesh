@@ -4,6 +4,7 @@ import { DirectionalLight, HemisphereLight, PerspectiveCamera, RenderTarget, Sce
 import { expect, test } from "vitest";
 import { build } from "../../src/build/index.js";
 import { decode, encode } from "../../src/codec.js";
+import { BLOCK_FORMATS } from "../../src/merged.js";
 import { MergedMesh } from "../../src/mesh.js";
 import { inline, scene } from "../scene.js";
 
@@ -54,14 +55,16 @@ for (const tables of [false, true])
     const before = await draw(renderer, scene());
     // A page that misses builds the scene itself; one that hits decodes it as Node stored it.
     const built = await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "scene") });
-    const [merged] = await build(scene(), renderer, [device.features.has("texture-compression-bc") ? "bc7" : "astc"]);
-    const stored = new MergedMesh(await decode(await encode(merged)));
+    // Every block format the device samples, as Node stores them.
+    const formats = BLOCK_FORMATS.filter((format) => device.features.has(format === "bc7" ? "texture-compression-bc" : "texture-compression-astc"));
+    const stored = await Promise.all((await build(scene(), renderer, formats)).map(async (merged) => new MergedMesh(await decode(await encode(merged)))));
     // Losing any map, transform or shadow flag of the scene moves over 0.5% of the pixels; compression moves far fewer.
-    for (const after of [built, stored]) {
+    for (const after of [built, ...stored]) {
       expect(outliers(before, await draw(renderer, after))).toBeLessThan(0.002);
+      // Its textures go, so that the next mesh, of another format, has the texture arrays to itself.
       after.dispose();
+      bindless(renderer).dispose();
     }
-    bindless(renderer).dispose();
     await device.queue.onSubmittedWorkDone();
     expect(errors).toEqual([]);
     await renderer.dispose();

@@ -1,6 +1,6 @@
 import { Fn, wgslFn } from "three/tsl";
 import type { Node, Renderer, Texture } from "three/webgpu";
-import { bytesOf, destroyLater, deviceOf, extentOf, gpuTextureOf, samplerOf } from "../gpu.js";
+import { bytesOf, destroyLater, deviceOf, extentOf, gpuTextureOf, inFragment, samplerOf } from "../gpu.js";
 import type { BindlessTextures } from "../bindless.js";
 
 // WebGPU resource tables: every texture and sampler in one table that any shader indexes, so a handle names a table
@@ -39,6 +39,7 @@ export class TableTextures implements BindlessTextures {
 
   register(texture: Texture): number {
     const source = gpuTextureOf(this.renderer, texture);
+    const sampler = this.samplerSlot(texture);
     // A copy of its own, so that the texture may be disposed once registered, as with texture arrays.
     const copy = this.device.createTexture({
       label: `@drawcall/bindless ${texture.name}`,
@@ -51,7 +52,6 @@ export class TableTextures implements BindlessTextures {
     for (let level = 0; level < source.mipLevelCount; level++)
       encoder.copyTextureToTexture({ texture: source, mipLevel: level }, { texture: copy, mipLevel: level }, extentOf(source, level));
     this.device.queue.submit([encoder.finish()]);
-    const sampler = this.samplerSlot(texture);
     let slot: number;
     try {
       slot = this.insert(copy, texture);
@@ -75,7 +75,7 @@ export class TableTextures implements BindlessTextures {
   sample(handle: Node<"uint">, uv: Node<"vec2">): Node<"vec4"> {
     return Fn((builder: unknown) => {
       if (!isWGSL(builder)) throw new Error("@drawcall/bindless: resource tables need WebGPU's WGSL shaders");
-      if (builder.shaderStage !== "fragment") throw new Error("@drawcall/bindless: textures are sampled by handle in fragment shaders only");
+      inFragment(builder);
       builder.enableDirective(EXTENSION);
       // A WGSL function's result is untyped in @types/three; its declaration above returns vec4f.
       return tableSample({ handle, uv }) as Node<"vec4">;
@@ -115,7 +115,6 @@ fn bindlessTableSample(handle: u32, uv: vec2f) -> vec4f {
 
 /** The parts of three's WGSL node builder a table sample uses, which its types leave out. */
 interface WGSLBuilder {
-  shaderStage: string;
   enableDirective(name: string): void;
 }
 

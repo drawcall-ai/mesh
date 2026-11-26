@@ -1,7 +1,7 @@
 import { Fn, If, dFdx, dFdy, texture as textureNode, vec2, vec4 } from "three/tsl";
 import { ExternalTexture, type Node, type Renderer, type Texture, type TextureNode } from "three/webgpu";
 import { Blitter } from "../blit.js";
-import { bytesOf, destroyLater, deviceOf, extentOf, gpuTextureOf, isCompressed, mipLevels, samplerOf } from "../gpu.js";
+import { bytesOf, destroyLater, deviceOf, extentOf, gpuTextureOf, inFragment, isCompressed, mipLevels, samplerOf } from "../gpu.js";
 import type { BindlessTextures } from "../bindless.js";
 
 // The polyfill: textures of one format, size and sampler share a texture array, and a handle names an array and a
@@ -59,7 +59,9 @@ export class ArrayTextures implements BindlessTextures {
       height = compressed ? source.height : size,
       levels = !mipmapped ? 1 : compressed ? source.mipLevelCount : mipLevels(size);
     if (Math.max(width, height) > this.device.limits.maxTextureDimension2D)
-      throw new Error(`@drawcall/bindless: texture "${texture.name}" needs ${size}² texels, above this device's ${this.device.limits.maxTextureDimension2D}`);
+      throw new Error(
+        `@drawcall/bindless: texture "${texture.name}" needs ${width}x${height} texels, above this device's ${this.device.limits.maxTextureDimension2D}`,
+      );
     const key = `${source.format} ${width}x${height} ${levels} ${JSON.stringify(sampler)}`;
     const index = this.arrayFor(key, texture, source.format, width, height, levels);
     const array = this.arrays[index];
@@ -72,7 +74,7 @@ export class ArrayTextures implements BindlessTextures {
           { texture: array.texture, mipLevel: level, origin: { x: 0, y: 0, z: layer } },
           extentOf(source, level),
         );
-    else this.blitter.blit(encoder, source, sampler.magFilter ?? "linear", array.texture, layer);
+    else this.blitter.blit(encoder, source, sampler, array.texture, layer);
     this.device.queue.submit([encoder.finish()]);
     return (index << 16) | layer;
   }
@@ -85,10 +87,9 @@ export class ArrayTextures implements BindlessTextures {
   }
 
   sample(handle: Node<"uint">, uv: Node<"vec2">): Node<"vec4"> {
-    // Built with the material, which so samples the arrays there are then.
+    // Built when the material compiles, so it samples the arrays that exist then.
     return Fn((builder: unknown) => {
-      if (Reflect.get(Object(builder), "shaderStage") !== "fragment")
-        throw new Error("@drawcall/bindless: textures are sampled by handle in fragment shaders only");
+      inFragment(builder);
       if (!this.arrays.length) throw new Error("@drawcall/bindless: sampling before any texture was registered");
       for (const array of this.arrays) if (array.used.length < array.texture.depthOrArrayLayers) this.resize(array, Math.max(1, array.used.length));
       const layer = handle.bitAnd(0xffff);
