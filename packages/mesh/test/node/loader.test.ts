@@ -84,7 +84,7 @@ test("refuses what it cannot merge, naming it", async () => {
   await expect(load(() => new Group().add(new Mesh(new BoxGeometry(), nodes)), "nodes")).rejects.toThrow(/material "grime" sets colorNode/);
   const basic = new MeshBasicMaterial({ name: "decal", map: checker(4, 1, [0, 0, 0, 255], [255, 255, 255, 255], true) });
   await expect(load(() => new Group().add(new Mesh(new BoxGeometry(), basic)), "basic")).rejects.toThrow(
-    /"decal" .* has map; only standard materials keep textures/,
+    /"decal" .* has map; only table materials keep textures/,
   );
   await expect(load(() => new Group().add(new SkinnedMesh(new BoxGeometry(), basic)), "skinned")).rejects.toThrow(/skinned or morphed/);
   await expect(load(() => new Group().add(new BatchedMesh(1, 24, 36, basic)), "batched")).rejects.toThrow(/BatchedMesh/);
