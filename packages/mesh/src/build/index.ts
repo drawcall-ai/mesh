@@ -40,17 +40,16 @@ async function merge(object: Object3D, renderer: WebGPURenderer, formats: readon
   };
   for (const part of parts) {
     const { material, castShadow, receiveShadow } = part;
-    const options = { side: material.side, colors: material.vertexColors };
     if (inTable(material)) {
       const state = stateOf(material);
       // three lights a normal map by a geometry's tangents where it has them: such parts draw in a batch that keeps
       // them.
       const tangents = material.normalMap !== null && part.geometry.getAttribute("tangent") !== undefined;
       const id = (facing: 1 | -1) => table.idOf(material, castShadow, receiveShadow, facing, tangents);
-      batch(`table ${JSON.stringify(state)} ${tangents}`, () => new BatchBuilder({ state }, tangents)).add(part, { ...options, id });
+      batch(`table ${JSON.stringify(state)} ${tangents}`, () => new BatchBuilder({ state }, tangents)).add(part, id);
     } else {
       const kept = () => ({ kept: keptJSON(material, part.name), castShadow, receiveShadow });
-      batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept(), false)).add(part, { ...options, id: () => 0 });
+      batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept(), false)).add(part, () => 0);
     }
   }
   table.fillDefaults();

@@ -28,8 +28,8 @@ export class BatchBuilder {
    * Add `part` in world space. In the table, which draws front faces only, a back-sided part is added turned around and
    * a double-sided one both ways, back faces first as three draws them, each side lit from its own normal.
    */
-  add(part: Part, options: { id: (facing: 1 | -1) => number; side: number; colors: boolean }): void {
-    for (const facing of this.facingsOf(options.side)) this.append(part, options.id(facing), facing, options.colors);
+  add(part: Part, id: (facing: 1 | -1) => number): void {
+    for (const facing of this.facingsOf(part.material.side)) this.append(part, id(facing), facing);
   }
 
   /** Which way round to add a part of material `side`, front as it is or back turned around; a kept material draws its sides itself. */
@@ -52,14 +52,14 @@ export class BatchBuilder {
     };
   }
 
-  private append(part: Part, id: number, facing: 1 | -1, colors: boolean): void {
+  private append(part: Part, id: number, facing: 1 | -1): void {
     const { geometry, matrix } = part;
     const position = geometry.getAttribute("position");
     // Unlit materials read no normals; lit ones without them three lights as facing up, which merging would not keep.
     const normal = geometry.getAttribute("normal");
     if (!normal && !("isMeshBasicMaterial" in part.material)) throw new Error(`@drawcall/mesh: "${part.name}" is lit but has no normals; give it normals`);
     const uv = geometry.getAttribute("uv");
-    const color = colors ? geometry.getAttribute("color") : undefined;
+    const color = part.material.vertexColors ? geometry.getAttribute("color") : undefined;
     const tangent = this.tangents ? geometry.getAttribute("tangent") : undefined;
     const normalMatrix = new Matrix3().getNormalMatrix(matrix);
     const linear = new Matrix3().setFromMatrix4(matrix);

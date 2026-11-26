@@ -1,5 +1,6 @@
 import {
   BoxGeometry,
+  CompressedTexture,
   DataTexture,
   DoubleSide,
   Group,
@@ -11,6 +12,7 @@ import {
   MeshStandardMaterial,
   NoColorSpace,
   PlaneGeometry,
+  RGBA_S3TC_DXT1_Format,
   RepeatWrapping,
   SRGBColorSpace,
   SphereGeometry,
@@ -23,6 +25,19 @@ export function checker(size: number, cell: number, a: number[], b: number[], sr
   const texture = new DataTexture(data, size, size);
   texture.colorSpace = srgb ? SRGBColorSpace : NoColorSpace;
   texture.wrapS = texture.wrapT = RepeatWrapping;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** A `size`² BC1 texture of one mip level, in stripes a texel wide of two colours of 5:6:5 bits. */
+function compressedStripes(size: number, a565: number, b565: number): CompressedTexture {
+  const data = new Uint8Array((size / 4) ** 2 * 8);
+  // Colour 0 above colour 1 keeps four colours; indices 0 and 1 alternate along each row.
+  for (let block = 0; block < data.length; block += 8) data.set([a565 & 0xff, a565 >> 8, b565 & 0xff, b565 >> 8, 0x44, 0x44, 0x44, 0x44], block);
+  const texture = new CompressedTexture([{ data, width: size, height: size }], size, size, RGBA_S3TC_DXT1_Format);
+  texture.colorSpace = SRGBColorSpace;
+  texture.wrapS = texture.wrapT = RepeatWrapping;
+  texture.minFilter = LinearMipmapLinearFilter;
   texture.needsUpdate = true;
   return texture;
 }
@@ -74,7 +89,10 @@ export function scene(): Group {
   const position = colored.getAttribute("position");
   colored.setAttribute("color", position.clone());
   for (let i = 0; i < position.count; i++) colored.getAttribute("color").setXYZ(i, position.getX(i) + 0.5, 0.5, position.getZ(i) + 0.5);
-  const tinted = new Mesh(colored, new MeshStandardMaterial({ name: "tinted", vertexColors: true }));
+  // A compressed map of one level, as a KTX2 file may be, which three reads that level of alone.
+  const stripes8 = compressedStripes(64, 0xffe0, 0x0010);
+  stripes8.repeat.set(4, 4);
+  const tinted = new Mesh(colored, new MeshStandardMaterial({ name: "tinted", vertexColors: true, map: stripes8 }));
   tinted.position.set(-0.3, 0.9, 1.5);
   const balls = new InstancedMesh(
     new SphereGeometry(0.15, 12, 8),

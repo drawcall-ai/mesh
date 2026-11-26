@@ -63,6 +63,8 @@ for (const tables of [false, true])
       expect(outliers(before, await draw(renderer, after))).toBeLessThan(0.002);
       // Its textures go, so that the next mesh, of another format, has the texture arrays to itself.
       after.dispose();
+      // Resource tables free a released texture at once; texture arrays keep its layer for the next.
+      if (tables) expect(bindless(renderer).byteLength).toBe(0);
       bindless(renderer).dispose();
     }
     await device.queue.onSubmittedWorkDone();

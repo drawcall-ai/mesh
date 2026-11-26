@@ -12,7 +12,7 @@ export interface Recipe {
   channels: [Channel, Channel, Channel, Channel];
 }
 
-export type Channel = { texture: Texture; component: 0 | 1 | 2 | 3 } | number;
+type Channel = { texture: Texture; component: 0 | 1 | 2 | 3 } | number;
 
 /** Pipeline state a table batch takes from its materials: materials that differ in it draw in batches of their own. */
 const STATE = [
@@ -232,5 +232,9 @@ export function json(value: Record<string, unknown>, fail: (reason: string) => E
   return structuredClone(value);
 }
 
-/** Whether three gives `texture` mip levels: where it generates them or has them, which it samples whatever the filter. */
-const mipmappedOf = (texture: Texture): boolean => texture.generateMipmaps || texture.mipmaps.length > 0;
+/**
+ * Whether three gives `texture` more than one mip level, which it samples whatever the filter: levels of its own, or
+ * ones it generates for an uncompressed texture.
+ */
+const mipmappedOf = (texture: Texture): boolean =>
+  texture.mipmaps.length > 0 ? texture.mipmaps.length > 1 : texture.generateMipmaps && !("isCompressedTexture" in texture);
