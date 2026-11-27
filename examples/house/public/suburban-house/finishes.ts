@@ -4,12 +4,10 @@ import * as THREE from "three/webgpu";
 // Materials of the rooms. Colours vary per piece through vertex colours.
 
 /** Painted plaster for walls. */
-export const plaster = (materials: Materials) =>
-  surface(materials, "white_stucco", { vertexColors: true, normalScale: 0.25, roughness: 1.2 });
+export const plaster = (materials: Materials) => surface(materials, "white_stucco", { vertexColors: true, normalScale: 0.25, roughness: 1.2 });
 
 /** Plain white ceilings (a material of their own, so a cutaway can leave them out). */
-export const ceiling = (materials: Materials) =>
-  surface(materials, "white_stucco", { color: "#f4f2ee", normalScale: 0.2, roughness: 1.2 });
+export const ceiling = (materials: Materials) => surface(materials, "white_stucco", { color: "#f4f2ee", normalScale: 0.2, roughness: 1.2 });
 
 export const floorboards = (materials: Materials) => surface(materials, "wood_table_001", { color: "#f2dcb8", normalScale: 0.6 });
 
@@ -58,10 +56,7 @@ export const wood = (materials: Materials) => surface(materials, "wood_table_001
 
 /** Lacquered and ceramic surfaces: kitchen fronts, bath, lamp shades, book covers. */
 export const gloss = (materials: Materials) =>
-  materials.material(
-    "house/finishes.ts:gloss",
-    () => new THREE.MeshStandardMaterial({ name: "gloss", vertexColors: true, roughness: 0.35 }),
-  );
+  materials.material("house/finishes.ts:gloss", () => new THREE.MeshStandardMaterial({ name: "gloss", vertexColors: true, roughness: 0.35 }));
 
 /** A lit lamp shade: the rooms' own light when they are baked into a building's windows. */
 export const shade = (materials: Materials) =>
@@ -72,7 +67,8 @@ export const shade = (materials: Materials) =>
         name: "lamp shade",
         color: "#efe8d8",
         emissive: "#ffd9a8",
-        emissiveIntensity: 0.9,
+        // About 850 cd/m², a 60 cd bulb behind some 0.07 m² of shade, at the house's scale of 2.4 for 10 000 lux.
+        emissiveIntensity: 0.2,
         roughness: 0.6,
         side: THREE.DoubleSide,
       }),

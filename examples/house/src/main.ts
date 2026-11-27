@@ -103,13 +103,19 @@ try {
   // The light on a room's walls: about 5 % of the sky's irradiance gets in through the windows, and a lamp gives its
   // candela over the square of the 2 m to them. The exposure renders this much light as a well-lit room.
   const [skyShare, lampDistance, wellLit] = [0.052, 2, 1.875];
+  // The light outside by day, which the exposure there renders as it is.
+  const outdoors = 4.6;
+  let originalExposure = 1;
   /**
-   * The exposure indoors, as an eye adapts to the light there, at most as for a room under its lamp: dimmed lamps, or
-   * none at night, darken it.
+   * The exposures, as an eye adapts to the light where it stands, at most as for a room under its lamp: dimmed lamps, or
+   * none at night, darken it. The original's rooms take the whole sky, as nothing shades them.
    */
-  const adapt = () =>
-    (places.inside.exposure =
-      wellLit / Math.max(sky.intensity * skyShare + (lampShare * lampIntensity) / lampDistance ** 2, lampIntensity / lampDistance ** 2));
+  const adapt = () => {
+    const [lamp, lit] = [lampIntensity / lampDistance ** 2, (lampShare * lampIntensity) / lampDistance ** 2];
+    places.inside.exposure = wellLit / Math.max(sky.intensity * skyShare + lit, lamp);
+    places.outside.exposure = outdoors / Math.max(sky.intensity + sun.intensity, lamp);
+    originalExposure = wellLit / Math.max(sky.intensity + lit, lamp);
+  };
 
   /** The sun and sky at `hour`, rising in the east at 6 and setting in the west at 21, and the inside's sky light. */
   const daylight = (hour: number) => {
@@ -118,8 +124,8 @@ try {
     sun.position.set(-Math.cos(turn) * 22, 4 + up * 24, 9 + up * 4);
     sun.color.copy(new Color("#ffb070").lerp(new Color("white"), Math.min(1, up * 2.5)));
     sun.intensity = 2.2 * Math.min(1, up * 4);
-    // From a night sky of a few lux.
-    const day = 0.0005 + 0.9995 * Math.min(1, up * 3);
+    // From a moonlit night's fraction of a lux.
+    const day = 0.00002 + 0.99998 * Math.min(1, up * 3);
     sky.intensity = 2.4 * day;
     scene.environmentIntensity = 0.8 * day;
     // The sky as bright as its light, which the exposure indoors at night would otherwise blow out.
@@ -172,7 +178,7 @@ try {
     original.visible = view === "original";
     merged.visible = !original.visible;
     renderer.toneMapping = view === "baked" ? NoToneMapping : ACESFilmicToneMapping;
-    renderer.toneMappingExposure = view === "baked" ? 1 : places[place].exposure;
+    renderer.toneMappingExposure = view === "baked" ? 1 : view === "original" && place === "inside" ? originalExposure : places[place].exposure;
     for (const { mesh, material, baked } of draws) mesh.material = view === "baked" ? baked : material;
   };
   const go = (next: Place) => {
