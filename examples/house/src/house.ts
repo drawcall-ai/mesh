@@ -2,25 +2,32 @@ import { publicURL } from "@drawcall/cache";
 import { Fn, clamp, max, mix, mx_noise_float, positionGeometry, smoothstep, vec3 } from "three/tsl";
 import { LoadingManager, Mesh, MeshStandardMaterial, MeshStandardNodeMaterial, PlaneGeometry, type Group, type Material, type Node } from "three/webgpu";
 import { detailed, house as variant } from "../public/suburban-house/model.ts";
-import { Materials } from "../public/suburban-house/materials.ts";
+import { Materials, surface } from "../public/suburban-house/materials.ts";
+import { picketFence } from "./fence.ts";
+import { garden } from "./garden.ts";
 
-// The Drawcall Market's suburban house, built from its source: a mesh per material, with Poly Haven textures.
+// The Drawcall Market's suburban house, built from its source: a mesh per material, with Poly Haven textures, in a
+// garden of imported models.
 
 /**
- * House variant 0 with its textures loaded, on a lawn. Its weathered surfaces shade grime with nodes; `merge` keeps
- * their strength in `userData.weather` instead, which a material table holds, for `weather` to shade again after
- * merging.
+ * House variant 0 with its textures loaded, on a lawn behind a picket fence, with the garden's and rooms' models. Its
+ * weathered surfaces shade grime with nodes; `merge` keeps their strength in `userData.weather` instead, which a
+ * material table holds, for `weather` to shade again after merging.
  */
 export async function house({ merge }: { merge: boolean }): Promise<Group> {
   const manager = new LoadingManager();
-  // In Node, as the cache plugin runs the source, public files load from public/.
-  manager.setURLModifier((url) => publicURL(new URL(url).pathname));
-  const folder = new URL("/suburban-house/", globalThis.location?.href ?? "http://localhost/");
+  // In Node, as the cache plugin runs the source, public files load from public/. Textures embedded in a model load
+  // from blob: URLs, which stay as they are.
+  manager.setURLModifier((url) => (url.startsWith("blob:") ? url : publicURL(new URL(url).pathname)));
+  const root = globalThis.location?.href ?? "http://localhost/";
+  const folder = new URL("/suburban-house/", root);
   const materials = merge ? new TableMaterials(manager, folder) : new Materials(manager, folder);
   const building = detailed(materials, variant(0));
   const lawn = new Mesh(new PlaneGeometry(36, 36).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "lawn", color: "#6f7d4f", roughness: 1 }));
   lawn.receiveShadow = true;
-  building.add(lawn);
+  const fence = picketFence(surface(materials, "wood_table_001", { color: "#ebe8e0", normalScale: 0.4 }), 14);
+  fence.position.set(-16.8, 0, 13);
+  building.add(lawn, fence, await garden(manager, new URL("/models/", root)));
   await materials.ready();
   return building;
 }

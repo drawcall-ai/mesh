@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Merged House</title>
+    <title>Merged House and Garden</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -191,10 +191,11 @@
       </div>
       <aside class="panel">
         <header>
-          <h1>Merged house with AO</h1>
+          <h1>Merged house and garden with AO</h1>
           <p class="lede">
-            The Drawcall Market's suburban house, a mesh per material with Poly Haven PBR textures, merged into one draw for its opaque materials and one for
-            its glass, with ambient occlusion baked into an AO map. Drag to orbit.
+            The Drawcall Market's suburban house, a mesh per material with Poly Haven PBR textures, in a garden of scanned models: a tree and shrubs with
+            alpha-tested leaves, a car, furniture, a gnome and plants, and a picket fence. Merged into a draw per pipeline state, with ambient occlusion baked
+            into one AO map. Drag to orbit.
           </p>
         </header>
         <div class="group">
@@ -216,6 +217,13 @@
           <p class="lede" id="textures"></p>
         </div>
         <div class="group">
+          <div class="label">Models</div>
+          <p class="lede">
+            Scans from <a href="https://polyhaven.com/models">Poly Haven</a> (CC0), most through the Drawcall Market; the tree's leaves simplified with
+            gltfpack.
+          </p>
+        </div>
+        <div class="group">
           <div class="label">How it is merged</div>
           <ol>
             <li>Every mesh is placed in world space and appended to one geometry, each vertex with the ID of its material.</li>
@@ -225,8 +233,8 @@
             </li>
             <li>The house's weathering, which it shades with nodes, is kept per material and shaded again on the merged material.</li>
             <li>
-              The merged surfaces are unwrapped into one AO map, whose texels are traced among the merged triangles on the GPU; the merged materials apply it to
-              indirect light.
+              AO is traced among the merged triangles on the GPU: large surfaces such as walls and the lawn get texels of their own in an AO map, and the small
+              triangles of the scanned models get their AO at their corners, on a ramp in the same map. The merged materials apply it to indirect light.
             </li>
           </ol>
         </div>

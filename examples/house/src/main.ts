@@ -52,8 +52,8 @@ controls.update();
 const sun = new DirectionalLight("white", 2.2);
 sun.position.set(12, 18, 9);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, near: 1, far: 60 });
+sun.shadow.mapSize.set(4096, 4096);
+Object.assign(sun.shadow.camera, { left: -19, right: 19, top: 19, bottom: -19, near: 1, far: 70 });
 // Sky and bounce light strong enough beside the sun for AO, which darkens only them, to read.
 scene.add(sun, new HemisphereLight("#dbe6f5", "#5b5140", 2.4));
 
@@ -100,19 +100,21 @@ try {
     });
     return vec4(tint, 1);
   })();
-  const draws: [Mesh, MergedMaterial][] = [];
-  merged.traverse((node) => {
-    if (!(node instanceof Mesh && node.material instanceof MergedMaterial)) return;
-    node.material.colorNode = node.material.colorNode.mul(grime);
-    draws.push([node, node.material]);
-  });
-  scene.add(original, merged);
   const { occlusion } = merged;
   if (!occlusion) throw new Error("the house loaded without AO");
-  // AO alone, unlit and shown without tone mapping, its values about as they are stored rather than as linear light,
-  // which the screen brightens.
-  const aoOnly = new MeshBasicNodeMaterial();
-  aoOnly.colorNode = vec3(occlusion.pow(2.2));
+  // Each merged draw, with the material that shows its AO alone: unlit and shown without tone mapping, its values about
+  // as they are stored rather than as linear light, which the screen brightens, and cut out and sided as the draw is.
+  const draws: { mesh: Mesh; material: MergedMaterial; aoOnly: MeshBasicNodeMaterial }[] = [];
+  merged.traverse((mesh) => {
+    if (!(mesh instanceof Mesh && mesh.material instanceof MergedMaterial)) return;
+    const material = mesh.material;
+    material.colorNode = material.colorNode.mul(grime);
+    const aoOnly = new MeshBasicNodeMaterial({ side: material.side });
+    aoOnly.colorNode = vec4(vec3(occlusion.pow(2.2)), material.colorNode.w);
+    aoOnly.alphaTestNode = material.alphaTestNode;
+    draws.push({ mesh, material, aoOnly });
+  });
+  scene.add(original, merged);
 
   type View = "ao" | "merged" | "original" | "occlusion" | "difference";
   /** Show what `view` draws, the original or the merged house, with AO or without. */
@@ -122,7 +124,7 @@ try {
     merged.aoIntensity.value = view === "ao" || view === "occlusion" ? 1 : 0;
     renderer.toneMapping = view === "occlusion" ? NoToneMapping : ACESFilmicToneMapping;
     // The AO view shows the draws that sample the AO map, alone.
-    for (const [mesh, material] of draws) mesh.material = view === "occlusion" ? aoOnly : material;
+    for (const { mesh, material, aoOnly } of draws) mesh.material = view === "occlusion" ? aoOnly : material;
     for (const child of merged.children) child.visible = view !== "occlusion" || (child instanceof Mesh && child.geometry.hasAttribute("aoUv"));
   };
   // three renders a shadow map once per frame and camera: drawn in the same frame, the merged house is drawn through a
