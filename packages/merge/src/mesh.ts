@@ -100,10 +100,13 @@ function depthFirst(state: Record<string, number | boolean>): boolean {
 
 function geometryOf(batch: BatchData): BufferGeometry {
   const geometry = new BufferGeometry().setIndex(new BufferAttribute(batch.index, 1));
-  // Colours, places in the AO map and AO are stored normalized.
+  // Colours and places in the AO map are stored normalized. AO, a byte per vertex, draws as a float: WebGPU has no
+  // vertex format of one byte.
   for (const [name, size] of VERTEX_ARRAYS) {
     const array = batch[name];
-    if (array) geometry.setAttribute(name, new BufferAttribute(array, size, name === "color" || name === "aoUv" || name === "ao"));
+    if (!array) continue;
+    const drawn = name === "ao" ? Float32Array.from(array, (v) => v / 255) : array;
+    geometry.setAttribute(name, new BufferAttribute(drawn, size, name === "color" || name === "aoUv"));
   }
   geometry.computeBoundingSphere();
   return geometry;
