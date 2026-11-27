@@ -10,10 +10,11 @@ const ARRAYS = [
   ["materialId", 1],
 ] as const;
 
-/** Positions closer than 1 / WELD of a unit on every axis are one point. */
-const WELD = 1e5;
-/** The cells, in units, of the grid that finds vertices on edges. */
-const MEND = 0.5;
+/**
+ * Within what share of the AO radius `mend` takes vertices for one point, or for lying on an edge: a tenth of a
+ * millimetre in metres.
+ */
+const MENDED = 1e-4;
 
 /**
  * `batches` with every triangle longer than two cells cut into the cells of a grid `cell` wide, so that the parts of a
@@ -28,9 +29,12 @@ export function cut(batches: BatchData[], cell: number): BatchData[] {
   return batches.map((batch) => new Cutter(batch, cell).cut(large));
 }
 
-/** `batches` with T-junctions split and triangles thinner than `tolerance` left out, as `Cutter.mend` does. */
-export function mend(batches: BatchData[], tolerance: number): BatchData[] {
-  return batches.map((batch) => new Cutter(batch, 1).mend(tolerance));
+/**
+ * `batches` with T-junctions split and triangles thinner than a share of `radius` left out, as `Cutter.mend` does, in
+ * the scene's units, as the radius is.
+ */
+export function mend(batches: BatchData[], radius: number): BatchData[] {
+  return batches.map((batch) => new Cutter(batch, radius).mend(radius * MENDED));
 }
 
 /** A polygon's corner: a vertex, and the original edges of its triangle that it lies on. */
@@ -106,14 +110,14 @@ class Cutter {
   mend(tolerance: number): BatchData {
     const { index } = this.batch;
     const p = this.arrays[0].values;
-    // Distinct positions in a grid of cells MEND wide, by their first vertex.
+    // Distinct positions in a grid of cells as wide as the Cutter's, by their first vertex. A cell's key hashes its
+    // indices, so that cells of any index fit; cells sharing a key only add candidates, which are tested anyway.
     const cells = new Map<number, number[]>();
     const seen = new Set<string>();
-    // A cell's key packs its three indices, each within 2^16 cells of 0.
-    const key = (x: number, y: number, z: number) => ((x + 65536) * 131072 + (y + 65536)) * 131072 + (z + 65536);
-    const cellOf = (x: number, y: number, z: number) => key(Math.floor(x / MEND), Math.floor(y / MEND), Math.floor(z / MEND));
+    const key = (x: number, y: number, z: number) => Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791);
+    const cellOf = (x: number, y: number, z: number) => key(Math.floor(x / this.cell), Math.floor(y / this.cell), Math.floor(z / this.cell));
     for (let v = 0; v < p.length / 3; v++) {
-      const position = [0, 1, 2].map((k) => Math.round(p[3 * v + k] * WELD)).join();
+      const position = [0, 1, 2].map((k) => Math.round(p[3 * v + k] / tolerance)).join();
       if (seen.has(position)) continue;
       seen.add(position);
       const cell = cellOf(p[3 * v], p[3 * v + 1], p[3 * v + 2]);
@@ -127,7 +131,8 @@ class Cutter {
       const [dx, dy, dz] = [p[3 * b] - ax, p[3 * b + 1] - ay, p[3 * b + 2] - az];
       const length = Math.hypot(dx, dy, dz);
       if (length < 2 * tolerance) return null;
-      const cell = (from: number, to: number, side: -1 | 1) => Math.floor(((side < 0 ? Math.min(from, to) : Math.max(from, to)) + side * tolerance) / MEND);
+      const cell = (from: number, to: number, side: -1 | 1) =>
+        Math.floor(((side < 0 ? Math.min(from, to) : Math.max(from, to)) + side * tolerance) / this.cell);
       for (let x = cell(ax, ax + dx, -1); x <= cell(ax, ax + dx, 1); x++)
         for (let y = cell(ay, ay + dy, -1); y <= cell(ay, ay + dy, 1); y++)
           for (let z = cell(az, az + dz, -1); z <= cell(az, az + dz, 1); z++)

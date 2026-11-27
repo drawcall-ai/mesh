@@ -9,8 +9,6 @@ import { LEVELS, WHITE, unwrap } from "./unwrap.ts";
 
 /** The share of a texel's rays meeting a back face first past which it lies inside a solid, hidden. */
 const HIDDEN = 0.5;
-/** Within what share of the radius vertices lie on edges they meet at a T-junction, a tenth of a millimetre in metres. */
-const MENDED = 1e-4;
 /** Texels traced per call, which bounds the GPU buffers of a call. */
 const CHUNK = 1 << 20;
 
@@ -29,7 +27,7 @@ export async function bakeAO(
 ): Promise<{ batches: BatchData[]; aoMap: AOMapData }> {
   const opaque = batches.filter((batch) => !transparent(batch));
   const receivers = opaque.filter((batch) => batch.materialId);
-  const pieces = mend(cut(receivers, 2 * radius), radius * MENDED);
+  const pieces = mend(cut(receivers, 2 * radius), radius);
   const open = openTriangles(pieces, opaque, radius);
   const unwrapped = await unwrap(pieces, (b, t) => open[b].has(t), density);
   const { width, height, white } = unwrapped;

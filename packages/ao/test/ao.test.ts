@@ -1,7 +1,7 @@
 import { bakeAO } from "@drawcall/ao";
 import { resolveAO } from "@drawcall/ao/options";
 import type { AOMapData, BatchData } from "@drawcall/merge";
-import { BoxGeometry, PlaneGeometry, type BufferGeometry } from "three";
+import { BoxGeometry, BufferGeometry, Float32BufferAttribute, PlaneGeometry } from "three";
 import { expect, test } from "vitest";
 
 /** A table batch of `geometry`, every vertex of material `id`. */
@@ -91,4 +91,30 @@ test("gives the parts of a large surface that nothing comes near no texels of th
   expect(aoMap.width * aoMap.height).toBeLessThan(200_000);
   expect(aoAtPoint(aoMap, batches[0], 15, -12)).toBe(1);
   expect(aoAtPoint(aoMap, batches[0], 0.22, 0)).toBeLessThan(0.6);
+});
+
+test("bakes a scene in centimetres as it does in metres, joining the sides of a T-junction", async () => {
+  /** A 2 m wall on a floor, the wall's left triangle meeting a vertex of the two on its right inside its long edge. */
+  const scene = (scale: number) => {
+    const wall = new BufferGeometry();
+    wall.setAttribute("position", new Float32BufferAttribute([0, 0, 0, 2, 0, 0, 0, 1, 0, 2, 1, 0, 1, 0.5, 0], 3));
+    wall.setAttribute(
+      "normal",
+      new Float32BufferAttribute(
+        Array.from({ length: 15 }, (_, i) => (i % 3 === 2 ? 1 : 0)),
+        3,
+      ),
+    );
+    wall.setAttribute("uv", new Float32BufferAttribute(new Array(10).fill(0), 2));
+    wall.setIndex([0, 1, 2, 1, 3, 4, 4, 3, 2]);
+    const floor = new PlaneGeometry(4, 4).rotateX(-Math.PI / 2);
+    return [batchOf(floor.scale(scale, scale, scale), 0), batchOf(wall.scale(scale, scale, scale), 1)];
+  };
+  const metres = await bakeAO(scene(1), device, resolveAO({}));
+  const centimetres = await bakeAO(scene(100), device, resolveAO({ radius: 100, density: 0.5 }));
+  for (const { batches } of [metres, centimetres]) expect(batches[1].index.length / 3).toBe(4);
+  // The floor in front of the wall, as dark at either scale.
+  const [near, far] = [aoAtPoint(metres.aoMap, metres.batches[0], 1, 0.15), aoAtPoint(centimetres.aoMap, centimetres.batches[0], 100, 15)];
+  expect(near).toBeLessThan(0.8);
+  expect(Math.abs(near - far)).toBeLessThan(0.05);
 });
