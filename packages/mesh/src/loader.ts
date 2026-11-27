@@ -16,7 +16,7 @@ export interface MeshRequest {
    */
   source: (context: { manager: LoadingManager }) => Object3D | Promise<Object3D>;
   /**
-   * Bake ambient occlusion into an AO map over the merged mesh, which its materials apply to indirect light: `true`, or
+   * Bake ambient occlusion over the merged mesh, into an AO map and its vertices, which its materials apply to indirect light: `true`, or
    * options. Materials kept as they are, and transparent ones, receive none.
    */
   ao?: boolean | AOOptions;

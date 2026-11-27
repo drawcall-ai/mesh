@@ -4,7 +4,10 @@ export interface AOOptions {
    * toward its normal, that no occluder blocks within this distance. Defaults to 1, for scenes in metres.
    */
   radius?: number;
-  /** AO texels per unit of surface, which sets how sharp contact shadows are. Defaults to 50, 2 cm texels in metres. */
+  /**
+   * AO texels per unit of large surfaces, which sets how sharp contact shadows are on them; triangles no longer than a
+   * few texels take their AO at their corners instead. Defaults to 50, 2 cm texels in metres.
+   */
   density?: number;
 }
 

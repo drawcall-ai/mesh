@@ -1,6 +1,6 @@
 # @drawcall/mesh
 
-Merge a static three.js scene into as few draw calls as possible, and optionally bake ambient occlusion into an AO map over it. Meshes are baked into world space and appended to one geometry per draw; every standard material becomes a row of a material table, which each vertex indexes, and its textures are sampled by handle, bindlessly. A scene of dozens of opaque PBR materials draws in one call, with its textures compressed for the GPU. The merge runs once and is cached. `WebGPURenderer` only.
+Merge a static three.js scene into as few draw calls as possible, and optionally bake ambient occlusion over it. Meshes are baked into world space and appended to one geometry per draw; every standard material becomes a row of a material table, which each vertex indexes, and its textures are sampled by handle, bindlessly. A scene of dozens of opaque PBR materials draws in one call, with its textures compressed for the GPU. The merge runs once and is cached. `WebGPURenderer` only.
 
 ```sh
 npm install @drawcall/mesh three @drawcall/cache
@@ -23,4 +23,4 @@ Add the [@drawcall/cache](https://github.com/drawcall-ai/cache) Vite plugin to t
 
 The [mesh skill](https://github.com/drawcall-ai/mesh/blob/main/packages/mesh/skills/mesh/SKILL.md) covers what a source may contain, what merges into one draw, baking AO, and shading merged materials further. It also ships with the package at `skills/mesh/SKILL.md`.
 
-The [house example](https://github.com/drawcall-ai/mesh/tree/main/examples/house) merges the Drawcall Market's suburban house with AO and compares it with the original; run it with `pnpm dev`.
+The [house example](https://github.com/drawcall-ai/mesh/tree/main/examples/house) merges the Drawcall Market's suburban house in a garden of scanned glTF models with AO and compares it with the original; run it with `pnpm dev`.
