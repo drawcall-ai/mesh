@@ -17,6 +17,7 @@ function batchOf(geometry: BufferGeometry, id: number, transparent = false, side
     color: null,
     materialId: new Uint16Array(count).fill(id),
     bakedUv: null,
+    bakedBackUv: null,
     baked: null,
     origin: [0, 0, 0],
     index: Uint32Array.from(geometry.index?.array ?? []),
@@ -36,9 +37,9 @@ const bake = (batches: BatchData[], options: AOOptions = {}) =>
   );
 
 /** The AO, from 0 to 1, of side `side` (0 the front, 1 the back) at vertex `v` of `batch`: the map's there times the vertex's own. */
-const aoAt = ({ width, height, levels }: BakedMap, batch: BatchData, v: number, side = 0) => {
-  const texels = levels[side][0];
-  const { bakedUv, baked } = batch;
+const aoAt = ({ width, height, levels: [texels] }: BakedMap, batch: BatchData, v: number, side = 0) => {
+  const { baked } = batch;
+  const bakedUv = (side ? batch.bakedBackUv : null) ?? batch.bakedUv;
   if (!bakedUv || !baked) throw new Error("the batch has no AO");
   const [x, y] = [width, height].map((side, k) => Math.min(side - 1, Math.floor((bakedUv[2 * v + k] / 65535) * side)));
   return (texels[y * width + x] / 255) * (baked[4 * v + side] / 255);
@@ -47,9 +48,9 @@ const vertices = (batch: BatchData) =>
   Array.from({ length: batch.position.length / 3 }, (_, v) => ({ x: batch.position[3 * v], y: batch.position[3 * v + 1], z: batch.position[3 * v + 2], v }));
 
 /** The AO, from 0 to 1, of side `side` at the point (x, z) of a horizontal `batch`, interpolated as the GPU does. */
-const aoAtPoint = ({ width, height, levels }: BakedMap, batch: BatchData, x: number, z: number, side = 0) => {
-  const texels = levels[side][0];
-  const { position: p, index, bakedUv, baked } = batch;
+const aoAtPoint = ({ width, height, levels: [texels] }: BakedMap, batch: BatchData, x: number, z: number, side = 0) => {
+  const { position: p, index, baked } = batch;
+  const bakedUv = (side ? batch.bakedBackUv : null) ?? batch.bakedUv;
   if (!bakedUv || !baked) throw new Error("the batch has no AO");
   for (let t = 0; t < index.length; t += 3) {
     const [a, b, c] = [index[t], index[t + 1], index[t + 2]];

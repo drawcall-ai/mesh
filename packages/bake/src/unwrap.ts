@@ -48,10 +48,14 @@ interface Unwrapped {
   index: Uint32Array;
 }
 
-/** A batch unwrapped: with `bakedUv` and `baked`, and per triangle its chart, or -1 for the triangles that take their signal at their corners. */
+/**
+ * A batch unwrapped: with `bakedUv` and `baked`, and per triangle its chart, or -1 for the triangles that take their
+ * signal at their corners; a double-sided one's backs also with `bakedBackUv` and their charts.
+ */
 export interface UnwrappedBatch {
   batch: BatchData;
   charts: Int32Array;
+  backCharts: Int32Array | null;
 }
 
 /** The AO a triangle takes at each of its corners, front and back side by side: corner q's side s at 2q + s. */
@@ -60,14 +64,16 @@ export type Corners = number[];
 /**
  * `batches` unwrapped into one AO map of `density` texels per unit, or less where the map would outgrow LARGEST a
  * side: xatlas cuts their surfaces into charts and packs them into a map as small as they fit, splitting vertices on
- * chart seams. The triangles that `cornered` gives the AO of at their corners take no charts: their corners point at
- * a white block below the charts and carry their AO as `baked`, front and back, vertices of the same AO shared; charted ones' carry 1.
- * Each batch comes back with its arrays following its new vertices, their place in the map as `bakedUv` and their AO,
- * and the map with the density it holds.
+ * chart seams; the charted triangles of the batches `twoSided` gives are unwrapped a second time, for their backs. The
+ * triangles that `cornered` gives the AO of at their corners take no charts: their corners point at a white block below
+ * the charts and carry their AO as `baked`, front and back, vertices of the same AO shared; charted ones' carry 1. Each
+ * batch comes back with its arrays following its new vertices, their place in the map as `bakedUv`, and as
+ * `bakedBackUv` for backs, and their AO, and the map with the density it holds.
  */
 export async function unwrap(
   batches: BatchData[],
   cornered: (batch: number, triangle: number) => Corners | null,
+  twoSided: (batch: number) => boolean,
   density: number,
 ): Promise<{ batches: UnwrappedBatch[]; width: number; height: number; density: number; block: Block }> {
   const xatlas = await (module ??= instantiate());
@@ -83,7 +89,8 @@ export async function unwrap(
   });
   const meshes = batches.flatMap((batch, b) => {
     const index = Uint32Array.from(triangles[b].charted.flatMap((t) => [batch.index[3 * t], batch.index[3 * t + 1], batch.index[3 * t + 2]]));
-    return index.length ? [{ batch: b, index, positions: batch.position, normals: batch.normal }] : [];
+    const mesh = { batch: b, index, positions: batch.position, normals: batch.normal };
+    return !index.length ? [] : twoSided(b) ? [mesh, { ...mesh, back: true }] : [mesh];
   });
   // A row below for the white block.
   const sides = (atlas: { width: number; height: number }) => ({
@@ -99,8 +106,8 @@ export async function unwrap(
     : { width: 0, height: 0, density, meshes: [] };
   const { width, height } = sides(atlas);
   const block = { x: 0, y: height - BLOCK };
-  const of = (b: number) => meshes.flatMap((mesh, i) => (mesh.batch === b ? [atlas.meshes[i]] : []));
-  const unwrapped = batches.map((batch, b) => remap(batch, of(b), triangles[b].atCorners, width, height, block));
+  const of = (b: number, back: boolean) => atlas.meshes[meshes.findIndex((mesh) => mesh.batch === b && "back" in mesh === back)];
+  const unwrapped = batches.map((batch, b) => remap(batch, of(b, false), of(b, true), triangles[b].atCorners, width, height, block));
   return { batches: unwrapped, width, height, density: atlas.density, block };
 }
 
@@ -200,47 +207,59 @@ function pack(
 }
 
 /**
- * `batch` on the vertices of its `meshes`, one after another, each vertex taking the arrays of the vertex it came from,
- * at AO 1, then on the vertices of its triangles `atCorners`, one per vertex and AO, which point at the white block.
+ * `batch` on the vertices of its unwrapped `front`, each vertex taking the arrays of the vertex it came from, at AO 1,
+ * split again on the seams of its `back` where it has one, then on the vertices of its triangles `atCorners`, one per
+ * vertex and AO, which point at the white block. xatlas keeps the order of the triangles it unwraps.
  */
-function remap(batch: BatchData, meshes: Unwrapped[], atCorners: [number, Corners][], width: number, height: number, block: Block): UnwrappedBatch {
-  const from: number[] = [],
-    uvs: number[] = [],
-    baked: number[] = [],
-    index: number[] = [],
-    charts: number[] = [];
-  for (const mesh of meshes) {
-    const base = from.length;
-    mesh.from.forEach((source, v) => {
-      from.push(source);
-      uvs.push(mesh.uv[2 * v] / width, mesh.uv[2 * v + 1] / height);
-      baked.push(255, 255, 255, 255);
-    });
-    for (const v of mesh.index) index.push(base + v);
-    for (let t = 0; t < mesh.index.length; t += 3) charts.push(mesh.chart[mesh.index[t]]);
-  }
+function remap(
+  batch: BatchData,
+  front: Unwrapped | undefined,
+  back: Unwrapped | undefined,
+  atCorners: [number, Corners][],
+  width: number,
+  height: number,
+  block: Block,
+): UnwrappedBatch {
+  const [from, uvs, backUvs, baked, index, charts, backCharts]: number[][] = [[], [], [], [], [], [], []];
   const made = new Map<number, number>();
-  for (const [t, corners] of atCorners)
+  const vertex = (key: number, source: number, uv: number[], backUv: number[], ao: number[]) => {
+    let v = made.get(key);
+    if (v === undefined) {
+      made.set(key, (v = from.length));
+      from.push(source);
+      uvs.push(uv[0] / width, uv[1] / height);
+      backUvs.push(backUv[0] / width, backUv[1] / height);
+      baked.push(...ao, 255, 255);
+    }
+    index.push(v);
+  };
+  const place = (mesh: Unwrapped, v: number) => [mesh.uv[2 * v], mesh.uv[2 * v + 1]];
+  if (front)
+    for (let i = 0; i < front.index.length; i++) {
+      const [f, b] = [front.index[i], back ? back.index[i] : 0];
+      vertex(-1 - (f * (back?.from.length ?? 1) + b), front.from[f], place(front, f), back ? place(back, b) : [0, 0], [255, 255]);
+      if (i % 3 > 0) continue;
+      charts.push(front.chart[f]);
+      backCharts.push(back ? back.chart[b] : -1);
+    }
+  const centre = [block.x + BLOCK / 2, block.y + BLOCK / 2];
+  for (const [t, corners] of atCorners) {
     for (let q = 0; q < 3; q++) {
       const source = batch.index[3 * t + q];
-      const [front, back] = [0, 1].map((side) => Math.round(Math.min(1, Math.max(0, corners[2 * q + side])) * 255));
-      const key = (source * 256 + front) * 256 + back;
-      let v = made.get(key);
-      if (v === undefined) {
-        made.set(key, (v = from.length));
-        from.push(source);
-        uvs.push((block.x + BLOCK / 2) / width, (block.y + BLOCK / 2) / height);
-        baked.push(front, back, 255, 255);
-      }
-      index.push(v);
+      const ao = [0, 1].map((side) => Math.round(Math.min(1, Math.max(0, corners[2 * q + side])) * 255));
+      vertex((source * 256 + ao[0]) * 256 + ao[1], source, centre, centre, ao);
     }
-  for (let t = 0; t < atCorners.length; t++) charts.push(-1);
+    charts.push(-1);
+    backCharts.push(-1);
+  }
+  const normalized = (values: number[]) => Uint16Array.from(values, (v) => Math.round(v * 65535));
   const remapped = {
     ...rebatch(batch, Uint32Array.from(index), from),
-    bakedUv: Uint16Array.from(uvs, (v) => Math.round(v * 65535)),
+    bakedUv: normalized(uvs),
+    bakedBackUv: back ? normalized(backUvs) : null,
     baked: Uint8Array.from(baked),
   };
-  return { batch: remapped, charts: Int32Array.from(charts) };
+  return { batch: remapped, charts: Int32Array.from(charts), backCharts: back ? Int32Array.from(backCharts) : null };
 }
 
 async function instantiate(): Promise<XAtlas> {

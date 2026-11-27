@@ -23,7 +23,7 @@ export interface MergedData {
   materials: MaterialData[];
   textures: TextureData[];
   batches: DrawnBatch[];
-  /** Index into `textures` of the baked map's front, its back the next, which batches with `bakedUv` and `baked` sample, if any. */
+  /** Index into `textures` of the baked map, which batches with `bakedUv` and `baked` sample, if any. */
   bakedMap: number | null;
 }
 
@@ -37,11 +37,8 @@ export interface BakedMap {
   width: number;
   height: number;
   channels: 1 | 4;
-  /**
-   * Per side of the surfaces, the front's then the back's, which double-sided surfaces differ in, its mip levels'
-   * texels, from the finest down to 1×1, the finest few averaging every chart apart from the others.
-   */
-  levels: Uint8Array<ArrayBuffer>[][];
+  /** Its mip levels' texels, from the finest down to 1×1, the finest few averaging every chart apart from the others. */
+  levels: Uint8Array<ArrayBuffer>[];
 }
 
 /** One table row: a source material with the shadow flags of the meshes that used it. */
@@ -132,6 +129,7 @@ export const VERTEX_ARRAYS = [
   ["color", 4],
   ["materialId", 1],
   ["bakedUv", 2],
+  ["bakedBackUv", 2],
   ["baked", 4],
 ] as const;
 export type VertexArray = (typeof VERTEX_ARRAYS)[number][0];
@@ -155,6 +153,8 @@ export interface BatchData {
   materialId: Uint16Array | null;
   /** Each vertex's place in the baked map, normalized: 0 to 65535 for 0 to 1, for table batches that sample it. */
   bakedUv: Uint16Array | null;
+  /** Each vertex's place in the baked map for the back, normalized, for double-sided table batches with charts. */
+  bakedBackUv: Uint16Array | null;
   /**
    * Each vertex's baked signal, four channels normalized: 0 to 255 for 0 to 1, which multiply the baked map's: a
    * triangle's signal is either at its corners, its place in the map 1, or in the map, its corners at 1.
@@ -189,6 +189,7 @@ export function rebatch(batch: BatchData, index: Uint32Array, from: ArrayLike<nu
     color: batch.color && gather("color", batch.color, bytes),
     materialId: batch.materialId && gather("materialId", batch.materialId, shorts),
     bakedUv: batch.bakedUv && gather("bakedUv", batch.bakedUv, shorts),
+    bakedBackUv: batch.bakedBackUv && gather("bakedBackUv", batch.bakedBackUv, shorts),
     baked: batch.baked && gather("baked", batch.baked, bytes),
     index,
   };

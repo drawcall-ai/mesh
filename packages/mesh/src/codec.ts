@@ -30,6 +30,7 @@ const STORED = {
   // A uint16 per vertex, padded to the codec's 4 bytes.
   materialId: { bytes: 4, filter: "NONE", bits: 0 },
   bakedUv: { bytes: 4, filter: "NONE", bits: 0 },
+  bakedBackUv: { bytes: 4, filter: "NONE", bits: 0 },
   baked: { bytes: 4, filter: "NONE", bits: 0 },
 } as const satisfies Record<VertexArray, { bytes: number; filter: string; bits: number }>;
 type ArrayName = VertexArray | "index";
@@ -141,6 +142,7 @@ export async function decodeGeometry(stored: Uint8Array): Promise<Omit<MergedDat
       color: decoded("color"),
       materialId: ids && Uint16Array.from(new Uint32Array(ids.buffer)),
       bakedUv: shorts(decoded("bakedUv")),
+      bakedBackUv: shorts(decoded("bakedBackUv")),
       baked: decoded("baked"),
       index,
       origin: centre,

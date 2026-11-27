@@ -1,5 +1,5 @@
 import { bindless, type BindlessTextures } from "@drawcall/bindless";
-import { Fn, attribute, float, frontFacing, mix, normalMap, positionLocal, select, storage, uint, uv, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, attribute, float, mix, normalMap, positionLocal, storage, uint, uv, vec2, vec3, vec4 } from "three/tsl";
 import {
   MeshBasicNodeMaterial,
   MeshPhysicalNodeMaterial,
@@ -78,13 +78,13 @@ export class MaterialTable {
     })();
   }
 
-  /** Table texture `index`, or `back` on back faces, sampled at `at` in each fragment. */
-  sample(index: number, at: Node<"vec2">, back: number = index): Node<"vec4"> {
+  /** Table texture `index`, sampled at `at` in each fragment. */
+  sample(index: number, at: Node<"vec2">): Node<"vec4"> {
     return Fn((builder) => {
       const textures = this.register(builder.renderer);
       const registered = this.registered;
       if (!registered) throw new Error("@drawcall/mesh: a merged mesh's textures did not register");
-      return textures.sample(select(frontFacing, uint(registered.byTexture[index]), uint(registered.byTexture[back])), at);
+      return textures.sample(uint(registered.byTexture[index]), at);
     })();
   }
 

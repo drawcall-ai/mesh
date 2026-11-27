@@ -1,4 +1,4 @@
-import { attribute, float, frontFacing, mix, select, uint, uniform } from "three/tsl";
+import { Fn, attribute, float, frontFacing, mix, select, uint, uniform } from "three/tsl";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -51,14 +51,19 @@ export class MergedMesh extends Group {
     );
     this.materials = merged.materials.map(({ name, userData }) => ({ name, userData }));
     // The AO map's at each fragment, times the corner AO each vertex carries above its material ID, of the side drawn:
-    // the front's map and low byte, or the back's map, the next, and high byte.
+    // the front's low byte or the back's high one.
     const corner = attribute<"uint">("materialAO", "uint")
       .shiftRight(select(frontFacing, uint(16), uint(24)))
       .bitAnd(255)
       .toFloat()
       .div(255);
-    const map = merged.bakedMap;
-    this.occlusion = map === null ? null : this.table.sample(map, attribute<"vec2">("bakedUv", "vec2"), map + 1).x.mul(corner);
+    // Where in the map: a double-sided batch's backs have places of their own.
+    const at = Fn((builder) =>
+      builder.geometry.hasAttribute("bakedBackUv")
+        ? select(frontFacing, attribute<"vec2">("bakedUv", "vec2"), attribute<"vec2">("bakedBackUv", "vec2"))
+        : attribute<"vec2">("bakedUv", "vec2"),
+    )();
+    this.occlusion = merged.bakedMap === null ? null : this.table.sample(merged.bakedMap, at).x.mul(corner);
     const applied = this.occlusion && mix(float(1), this.occlusion, this.aoIntensity);
     const loader = new MaterialLoader();
     for (const batch of merged.batches) {
@@ -146,6 +151,7 @@ function geometryOf(batch: DrawnBatch): BufferGeometry {
     geometry.setAttribute("materialAO", new BufferAttribute(packed, 1));
   }
   if (bakedUv) geometry.setAttribute("bakedUv", new BufferAttribute(bakedUv, 2, true));
+  if (batch.bakedBackUv) geometry.setAttribute("bakedBackUv", new BufferAttribute(batch.bakedBackUv, 2, true));
   geometry.computeBoundingSphere();
   return geometry;
 }

@@ -82,18 +82,7 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
       for (let i = 0; i < texels.length; i++) out[4 * i] = out[4 * i + 1] = out[4 * i + 2] = texels[i];
       return out;
     };
-    for (const [side, sided] of levels.entries())
-      images.push({
-        name: `baked ${side ? "back" : "front"}`,
-        srgb: false,
-        width,
-        height,
-        channels,
-        sampler,
-        levels: sided.length,
-        opaque: true,
-        pixels: sided.map(rgba),
-      });
+    images.push({ name: "baked", srgb: false, width, height, channels, sampler, levels: levels.length, opaque: true, pixels: levels.map(rgba) });
   }
   return { materials: table.materials, batches: baked.batches, bakedMap: map ? table.recipes.length : null, images };
 }

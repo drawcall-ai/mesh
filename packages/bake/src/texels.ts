@@ -8,8 +8,6 @@ export interface Texels {
   indices: Uint32Array;
   /** Per traced texel the point of the surface it is traced at, x, y, z, then its unit normal. */
   points: Float32Array<ArrayBuffer>;
-  /** Per traced texel 1 where its surface is traced from both sides. */
-  bothSides: Uint8Array;
   /** Per texel of the map the chart it belongs to, or -1. */
   charts: Int32Array;
 }
@@ -17,21 +15,24 @@ export interface Texels {
 /**
  * The texels of the map that bilinear filtering reads on the charts of `batches`: those whose centre a triangle covers,
  * traced there, and those within a texel of one, traced at the point of the nearest triangle closest to their centre;
- * from both sides on the batches `twoSided` gives.
+ * on back charts, along the normal turned around.
  */
-export function texelsOf(batches: UnwrappedBatch[], width: number, height: number, twoSided: (batch: number) => boolean): Texels {
+export function texelsOf(batches: UnwrappedBatch[], width: number, height: number): Texels {
   // Per texel its distance in texels to the triangle it is traced on, in 254ths of a texel, 255 for none within one,
   // and where in the points that sample sits.
   const distance = new Uint8Array(width * height).fill(255);
   const slot = new Int32Array(width * height).fill(-1);
   const charts = new Int32Array(width * height).fill(-1);
   const indices: number[] = [];
-  let points = new Float32Array(6 << 13);
+  let points = new Float32Array(1 << 16);
   const weights = new Float64Array(3);
-  let bothSides = new Uint8Array(1 << 13);
-  for (const [batchIndex, { batch, charts: triangleCharts }] of batches.entries()) {
-    const { position: p, normal: n, bakedUv, index } = batch;
-    if (!bakedUv) continue;
+  const sides = batches.flatMap(({ batch, charts, backCharts }) => [
+    { batch, uvs: batch.bakedUv, triangleCharts: charts, facing: 1 },
+    { batch, uvs: batch.bakedBackUv, triangleCharts: backCharts, facing: -1 },
+  ]);
+  for (const { batch, uvs: bakedUv, triangleCharts, facing } of sides) {
+    const { position: p, normal: n, index } = batch;
+    if (!bakedUv || !triangleCharts) continue;
     for (let t = 0; t < index.length / 3; t++) {
       const chart = triangleCharts[t];
       if (chart < 0) continue;
@@ -62,16 +63,13 @@ export function texelsOf(batches: UnwrappedBatch[], width: number, height: numbe
               const grown = new Float32Array(points.length * 2);
               grown.set(points);
               points = grown;
-              const grownSides = new Uint8Array(bothSides.length * 2);
-              grownSides.set(bothSides);
-              bothSides = grownSides;
             }
           }
           const [wa, wb, wc] = weights;
           const nx = wa * n[3 * a] + wb * n[3 * b] + wc * n[3 * c],
             ny = wa * n[3 * a + 1] + wb * n[3 * b + 1] + wc * n[3 * c + 1],
             nz = wa * n[3 * a + 2] + wb * n[3 * b + 2] + wc * n[3 * c + 2];
-          const length = Math.hypot(nx, ny, nz) || 1;
+          const length = facing * (Math.hypot(nx, ny, nz) || 1);
           const o = 6 * slot[texel];
           points[o + 3] = nx / length;
           points[o + 4] = ny / length;
@@ -79,7 +77,6 @@ export function texelsOf(batches: UnwrappedBatch[], width: number, height: numbe
           points[o] = wa * p[3 * a] + wb * p[3 * b] + wc * p[3 * c];
           points[o + 1] = wa * p[3 * a + 1] + wb * p[3 * b + 1] + wc * p[3 * c + 1];
           points[o + 2] = wa * p[3 * a + 2] + wb * p[3 * b + 2] + wc * p[3 * c + 2];
-          bothSides[slot[texel]] = twoSided(batchIndex) ? 1 : 0;
         }
     }
   }
@@ -88,7 +85,6 @@ export function texelsOf(batches: UnwrappedBatch[], width: number, height: numbe
     height,
     indices: Uint32Array.from(indices),
     points: points.slice(0, indices.length * 6),
-    bothSides: bothSides.slice(0, indices.length),
     charts,
   };
 }

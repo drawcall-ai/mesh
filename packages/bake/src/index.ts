@@ -62,6 +62,7 @@ export async function bakeAO(
         const { index } = pieces[b];
         return [0, 1, 2].flatMap((q) => vertices[b].map((side) => side[index[3 * t + q]]));
       },
+      twoSided,
       density,
     );
     const { width, height, block } = unwrapped;
@@ -69,16 +70,14 @@ export async function bakeAO(
       console.warn(
         `@drawcall/mesh: the AO map holds ${unwrapped.density.toPrecision(3)} texels per unit rather than the ${density} asked, to fit its largest size; contact shadows on large surfaces are softer`,
       );
-    const texels = texelsOf(unwrapped.batches, width, height, twoSided);
-    const rays = await tracer.trace(texels.points, (point) => texels.bothSides[point] === 1);
-    const levels = [0, 1].map((side) =>
-      levelsOf(
-        texels,
-        rays.filter((_, i) => i % 2 === side),
-        block,
-      ),
+    const texels = texelsOf(unwrapped.batches, width, height);
+    // Each texel's surface traced on its own side, its front's AO.
+    const levels = levelsOf(
+      texels,
+      (await tracer.trace(texels.points)).filter((_, i) => i % 2 === 0),
+      block,
     );
-    stitch(unwrapped.batches, levels, width, height);
+    stitch(unwrapped.batches, levels[0], width, height);
     const byBatch = new Map(receivers.map((batch, i) => [batch, turnedBack(unwrapped.batches[i].batch)]));
     return { batches: batches.map((batch) => byBatch.get(batch) ?? batch), map: { width, height, channels: 1, levels } };
   } finally {
@@ -150,42 +149,39 @@ function longestSides({ position: p, index }: BatchData): Float32Array {
 
 /**
  * Each vertex of `batches` that takes its AO at its corner but shares its position and normal with a charted vertex
- * given the AO map's there, as the GPU filters its finest level `texels`, so that the AO is continuous across the seam;
- * across a crease, where normals differ, AO may step.
+ * given the AO map's there on each side, as the GPU filters its finest level `texels`, so that the AO is continuous
+ * across the seam; across a crease, where normals differ, AO may step.
  */
-function stitch(batches: UnwrappedBatch[], levels: Uint8Array[][], width: number, height: number): void {
+function stitch(batches: UnwrappedBatch[], texels: Uint8Array, width: number, height: number): void {
   const key = (p: Float32Array, n: Float32Array, v: number) => `${p[3 * v]} ${p[3 * v + 1]} ${p[3 * v + 2]} ${n[3 * v]} ${n[3 * v + 1]} ${n[3 * v + 2]}`;
-  const charted = batches.map(({ batch, charts }) => {
-    const flags = new Uint8Array(batch.position.length / 3);
-    charts.forEach((chart, t) => {
-      if (chart >= 0) for (let q = 0; q < 3; q++) flags[batch.index[3 * t + q]] = 1;
+  const texel = (x: number, y: number) => texels[Math.min(height - 1, Math.max(0, y)) * width + Math.min(width - 1, Math.max(0, x))];
+  for (const side of [0, 1]) {
+    const places = new Map<string, [number, number]>();
+    const sided = batches.map(({ batch, charts, backCharts }) => {
+      const uvs = side ? batch.bakedBackUv : batch.bakedUv;
+      const triangleCharts = side ? backCharts : charts;
+      const charted = new Uint8Array(batch.position.length / 3);
+      triangleCharts?.forEach((chart, t) => {
+        if (chart >= 0) for (let q = 0; q < 3; q++) charted[batch.index[3 * t + q]] = 1;
+      });
+      if (uvs) charted.forEach((flag, v) => flag && places.set(key(batch.position, batch.normal, v), [uvs[2 * v] / 65535, uvs[2 * v + 1] / 65535]));
+      return charted;
     });
-    return flags;
-  });
-  const places = new Map<string, [number, number]>();
-  batches.forEach(({ batch: { position, normal, bakedUv } }, b) => {
-    if (!bakedUv) return;
-    charted[b].forEach((flag, v) => {
-      if (flag) places.set(key(position, normal, v), [bakedUv[2 * v] / 65535, bakedUv[2 * v + 1] / 65535]);
-    });
-  });
-  const texel = (x: number, y: number, side: number) => levels[side][0][Math.min(height - 1, Math.max(0, y)) * width + Math.min(width - 1, Math.max(0, x))];
-  batches.forEach(({ batch: { position, normal, baked } }, b) => {
-    if (!baked) return;
-    charted[b].forEach((flag, v) => {
-      const place = flag ? undefined : places.get(key(position, normal, v));
-      if (!place) return;
-      // Bilinear, between the four texel centres around the point.
-      const [x, y] = [place[0] * width - 0.5, place[1] * height - 0.5];
-      const [x0, y0] = [Math.floor(x), Math.floor(y)];
-      const [fx, fy] = [x - x0, y - y0];
-      for (const side of [0, 1]) {
-        const top = texel(x0, y0, side) * (1 - fx) + texel(x0 + 1, y0, side) * fx;
-        const bottom = texel(x0, y0 + 1, side) * (1 - fx) + texel(x0 + 1, y0 + 1, side) * fx;
+    batches.forEach(({ batch: { position, normal, baked } }, b) => {
+      if (!baked) return;
+      sided[b].forEach((flag, v) => {
+        const place = flag ? undefined : places.get(key(position, normal, v));
+        if (!place) return;
+        // Bilinear, between the four texel centres around the point.
+        const [x, y] = [place[0] * width - 0.5, place[1] * height - 0.5];
+        const [x0, y0] = [Math.floor(x), Math.floor(y)];
+        const [fx, fy] = [x - x0, y - y0];
+        const top = texel(x0, y0) * (1 - fx) + texel(x0 + 1, y0) * fx;
+        const bottom = texel(x0, y0 + 1) * (1 - fx) + texel(x0 + 1, y0 + 1) * fx;
         baked[4 * v + side] = Math.round(top * (1 - fy) + bottom * fy);
-      }
+      });
     });
-  });
+  }
 }
 
 /** The side a table batch draws, or none for a batch of a material kept as it is. */
