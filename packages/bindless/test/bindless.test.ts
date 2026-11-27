@@ -251,7 +251,7 @@ for (const { name, tables, tableDevice } of setups) {
       const made = await renderer(tableDevice);
       const textures = bindless(made, options);
       near(await drawn(made, options, [textures.register(image(4, 4, [255, 0, 0, 255]))], new Vector2(0.5, 0.5)), [[255, 0, 0, 255]]);
-      // A 4² RGBA8 texture, whose sampler reads no mip levels.
+      // A 4² RGBA8 texture without mip levels.
       expect(textures.byteLength).toBe(64);
       textures.dispose();
       expect(textures.byteLength).toBe(0);
