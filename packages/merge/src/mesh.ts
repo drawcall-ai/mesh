@@ -8,8 +8,6 @@ import {
   ClampToEdgeWrapping,
   CompressedTexture,
   DataTexture,
-  DataUtils,
-  Float16BufferAttribute,
   Group,
   HalfFloatType,
   type Object3D,
@@ -213,9 +211,8 @@ function geometryOf(batch: DrawnBatch): BufferGeometry {
   if (materialId) geometry.setAttribute("materialId", new BufferAttribute(Uint32Array.from(materialId), 1));
   if (bakedUv) geometry.setAttribute("bakedUv", new BufferAttribute(bakedUv, 2, true));
   if (bakedBackUv) geometry.setAttribute("bakedBackUv", new BufferAttribute(bakedBackUv, 2, true));
-  // Light as half floats; AO as floats, as vertex formats have no single half float.
-  const values = (array: Float32Array) =>
-    array.length === vertices ? new BufferAttribute(array, 1) : new Float16BufferAttribute(Uint16Array.from(array, DataUtils.toHalfFloat), 4);
+  // Floats: three r187 widens a Uint16Array of half floats to 32 bits, whatever its format says.
+  const values = (array: Float32Array) => new BufferAttribute(array, array.length / vertices);
   if (baked) geometry.setAttribute("baked", values(baked));
   if (bakedBack) geometry.setAttribute("bakedBack", values(bakedBack));
   geometry.computeBoundingSphere();

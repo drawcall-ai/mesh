@@ -12,6 +12,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   PerspectiveCamera,
+  RenderTarget,
   Scene,
   MeshPhysicalMaterial,
   MeshStandardMaterial,
@@ -32,10 +33,13 @@ afterAll(() => renderer.dispose());
 const format = blockFormatOf(deviceOf(renderer).features);
 /**
  * `object` merged, its textures blocks of zeros: these tests look at what merging makes, and the loader's tests at how
- * textures are compressed and drawn.
+ * textures are compressed and drawn. With `baked`, as though baked so, every vertex of a table batch taking `values`.
  */
-const merge = async (object: Object3D, baked: Baked | null = null) => {
+const merge = async (object: Object3D, baked: Baked | null = null, values: number[] = []) => {
   const built = await build(object, renderer);
+  for (const batch of built.batches)
+    if (values.length && batch.materialId)
+      batch.baked = Float32Array.from({ length: batch.materialId.length * values.length }, (_, i) => values[i % values.length]);
   const textures = built.images.map(({ pixels, levels, opaque, ...image }) => {
     // A 4x4 block takes 16 bytes, but 8 in BC4, for one channel.
     const bytes = format === "bc7" && image.channels === 1 ? 8 : 16;
@@ -143,5 +147,21 @@ test("reflects the rooms the last reflect gives, its materials compiling again",
   }
   expect(new Set(keys).size).toBe(3);
   expect(() => merged.reflect([{ box: [0, 0, 0, 1, 1, 1], position: [2, 0, 0] }])).toThrow(/position must be \[x, y, z\] in its box/);
+  merged.dispose();
+});
+
+test("lights an inside's vertices by the lamplight they carry, in its colour", async () => {
+  // A white box whose every vertex carries no sky light and red lamplight.
+  const merged = await merge(new Group().add(new Mesh(new BoxGeometry(), new MeshStandardMaterial())), { kind: "light", map: null }, [0, 1, 0, 0]);
+  const camera = new PerspectiveCamera(40, 1, 0.1, 10);
+  camera.position.set(0, 0, 3);
+  const target = new RenderTarget(8, 8);
+  renderer.setRenderTarget(target);
+  renderer.render(new Scene().add(merged), camera);
+  renderer.setRenderTarget(null);
+  const [r, g, b] = await renderer.readRenderTargetPixelsAsync(target, 4, 4, 1, 1);
+  expect(r).toBeGreaterThan(40);
+  expect(Math.max(g, b)).toBeLessThan(r / 8);
+  target.dispose();
   merged.dispose();
 });
