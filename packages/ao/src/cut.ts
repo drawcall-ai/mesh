@@ -12,26 +12,25 @@ const ARRAYS = [
 
 /** Positions closer than 1 / WELD of a unit on every axis are one point. */
 const WELD = 1e5;
+/** The cells, in units, of the grid that finds vertices on edges. */
+const MEND = 0.5;
 
 /**
  * `batches` with every triangle longer than two cells cut into the cells of a grid `cell` wide, so that the parts of a
  * large surface far from everything can be told apart from the parts near something. Each edge is cut where it crosses
- * a grid plane, at a point computed from its two ends alone, and the triangles of other batches and of smaller size
- * that share a cut edge are cut there too, as fans: the cut opens no cracks. New vertices interpolate every array.
+ * a grid plane, at a point computed from its two ends alone, so that two cut triangles sharing an edge share its
+ * points; the triangles they leave T-junctions with are for `mend` to split. New vertices interpolate every array.
  */
 export function cut(batches: BatchData[], cell: number): BatchData[] {
-  const weld = (p: Float32Array, v: number) => [0, 1, 2].map((k) => Math.round(p[3 * v + k] * WELD)).join();
-  const edgeKey = (p: Float32Array, a: number, b: number) => [weld(p, a), weld(p, b)].sort().join("|");
   // Smaller triangles take few texels whether or not they are open.
   const large = (p: Float32Array, a: number, b: number, c: number) =>
     [0, 1, 2].some((k) => Math.max(p[3 * a + k], p[3 * b + k], p[3 * c + k]) - Math.min(p[3 * a + k], p[3 * b + k], p[3 * c + k]) > 2 * cell);
-  // The edges of every large triangle, by their ends' positions, which smaller triangles sharing them cut too.
-  const cutEdges = new Set<string>();
-  for (const { position: p, index } of batches)
-    for (let t = 0; t < index.length; t += 3)
-      if (large(p, index[t], index[t + 1], index[t + 2])) for (let q = 0; q < 3; q++) cutEdges.add(edgeKey(p, index[t + q], index[t + ((q + 1) % 3)]));
-  if (!cutEdges.size) return batches;
-  return batches.map((batch) => new Cutter(batch, cell).cut(large, (a, b) => cutEdges.has(edgeKey(batch.position, a, b))));
+  return batches.map((batch) => new Cutter(batch, cell).cut(large));
+}
+
+/** `batches` with T-junctions split and triangles thinner than `tolerance` left out, as `Cutter.mend` does. */
+export function mend(batches: BatchData[], tolerance: number): BatchData[] {
+  return batches.map((batch) => new Cutter(batch, 1).mend(tolerance));
 }
 
 /** A polygon's corner: a vertex, and the original edges of its triangle that it lies on. */
@@ -61,7 +60,7 @@ class Cutter {
     this.count = batch.position.length / 3;
   }
 
-  cut(large: (p: Float32Array, a: number, b: number, c: number) => boolean, shared: (a: number, b: number) => boolean): BatchData {
+  cut(large: (p: Float32Array, a: number, b: number, c: number) => boolean): BatchData {
     const { index } = this.batch;
     const out: number[] = [];
     const fan = (polygon: Corner[]) => {
@@ -93,9 +92,90 @@ class Cutter {
         },
       ];
       if (large(this.batch.position, a, b, c)) for (const polygon of this.clip(triangle)) fan(polygon);
-      else if ([0, 1, 2].some((q) => shared(index[t + q], index[t + ((q + 1) % 3)]))) fan(this.withCrossings(triangle, shared));
       else out.push(a, b, c);
     }
+    return this.output(out);
+  }
+
+  /**
+   * The batch with every triangle that has another's vertex within `tolerance` of the inside of one of its edges split
+   * there, toward the opposite corner, so that it shares that vertex's edges, and without triangles thinner than
+   * `tolerance`, which draw next to nothing: the two sides of such a T-junction would otherwise not count as joined,
+   * and unwrap into charts of their own.
+   */
+  mend(tolerance: number): BatchData {
+    const { index } = this.batch;
+    const p = this.arrays[0].values;
+    // Distinct positions in a grid of cells MEND wide, by their first vertex.
+    const cells = new Map<number, number[]>();
+    const seen = new Set<string>();
+    // A cell's key packs its three indices, each within 2^16 cells of 0.
+    const key = (x: number, y: number, z: number) => ((x + 65536) * 131072 + (y + 65536)) * 131072 + (z + 65536);
+    const cellOf = (x: number, y: number, z: number) => key(Math.floor(x / MEND), Math.floor(y / MEND), Math.floor(z / MEND));
+    for (let v = 0; v < p.length / 3; v++) {
+      const position = [0, 1, 2].map((k) => Math.round(p[3 * v + k] * WELD)).join();
+      if (seen.has(position)) continue;
+      seen.add(position);
+      const cell = cellOf(p[3 * v], p[3 * v + 1], p[3 * v + 2]);
+      const list = cells.get(cell);
+      if (list) list.push(v);
+      else cells.set(cell, [v]);
+    }
+    // A position strictly inside the edge from a to b, with how far along it, if any.
+    const inside = (a: number, b: number): { v: number; t: number } | null => {
+      const [ax, ay, az] = [p[3 * a], p[3 * a + 1], p[3 * a + 2]];
+      const [dx, dy, dz] = [p[3 * b] - ax, p[3 * b + 1] - ay, p[3 * b + 2] - az];
+      const length = Math.hypot(dx, dy, dz);
+      if (length < 2 * tolerance) return null;
+      const cell = (from: number, to: number, side: -1 | 1) => Math.floor(((side < 0 ? Math.min(from, to) : Math.max(from, to)) + side * tolerance) / MEND);
+      for (let x = cell(ax, ax + dx, -1); x <= cell(ax, ax + dx, 1); x++)
+        for (let y = cell(ay, ay + dy, -1); y <= cell(ay, ay + dy, 1); y++)
+          for (let z = cell(az, az + dz, -1); z <= cell(az, az + dz, 1); z++)
+            for (const v of cells.get(key(x, y, z)) ?? []) {
+              const [wx, wy, wz] = [p[3 * v] - ax, p[3 * v + 1] - ay, p[3 * v + 2] - az];
+              const t = (wx * dx + wy * dy + wz * dz) / (length * length);
+              if (t * length < tolerance || (1 - t) * length < tolerance) continue;
+              if (Math.hypot(wx - t * dx, wy - t * dy, wz - t * dz) < tolerance) return { v, t };
+            }
+      return null;
+    };
+    const out: number[] = [];
+    const split = (a: number, b: number, c: number): void => {
+      const area = Math.hypot(
+        ...[0, 1, 2].map((k) => {
+          const [i, j] = [(k + 1) % 3, (k + 2) % 3];
+          return (p[3 * b + i] - p[3 * a + i]) * (p[3 * c + j] - p[3 * a + j]) - (p[3 * b + j] - p[3 * a + j]) * (p[3 * c + i] - p[3 * a + i]);
+        }),
+      );
+      // Twice the area over the longest side: the triangle's least height.
+      const longest = Math.max(
+        ...[
+          [a, b],
+          [b, c],
+          [c, a],
+        ].map(([u, w]) => Math.hypot(p[3 * w] - p[3 * u], p[3 * w + 1] - p[3 * u + 1], p[3 * w + 2] - p[3 * u + 2])),
+      );
+      if (area < tolerance * longest) return;
+      for (const [u, w, o] of [
+        [a, b, c],
+        [b, c, a],
+        [c, a, b],
+      ]) {
+        const hit = inside(u, w);
+        if (!hit) continue;
+        const v = this.between(u, w, hit.t);
+        split(u, v, o);
+        split(v, w, o);
+        return;
+      }
+      out.push(a, b, c);
+    };
+    for (let t = 0; t < index.length; t += 3) split(index[t], index[t + 1], index[t + 2]);
+    return this.output(out);
+  }
+
+  /** The batch on the vertices made so far, drawing `index`. */
+  private output(index: number[]): BatchData {
     const typed = <T extends Float32Array | Uint16Array | Uint8Array>(name: (typeof ARRAYS)[number][0], make: (values: number[]) => T): T | null => {
       const array = this.arrays.find((entry) => entry.name === name);
       return array ? make(array.values) : null;
@@ -109,7 +189,7 @@ class Cutter {
       uv: typed("uv", floats),
       color: typed("color", (values) => Uint8Array.from(values, Math.round)),
       materialId: typed("materialId", (values) => Uint16Array.from(values)),
-      index: Uint32Array.from(out),
+      index: Uint32Array.from(index),
     };
   }
 
@@ -151,23 +231,6 @@ class Cutter {
     return [below, above];
   }
 
-  /** `triangle` with a corner at every point where a shared side crosses a grid plane, in order along the side. */
-  private withCrossings(triangle: Corner[], shared: (a: number, b: number) => boolean): Corner[] {
-    return triangle.flatMap((corner, i) => {
-      const next = triangle[(i + 1) % 3];
-      if (!shared(corner.v, next.v)) return [corner];
-      const crossings: { t: number; v: number }[] = [];
-      for (let axis = 0; axis < 3; axis++) {
-        const [from, to] = [this.coordinate(corner.v, axis), this.coordinate(next.v, axis)];
-        for (let k = Math.floor(Math.min(from, to) / this.cell) + 1; k * this.cell < Math.max(from, to); k++)
-          crossings.push({ t: (k * this.cell - from) / (to - from), v: this.crossing(corner, next, axis, k * this.cell) });
-      }
-      crossings.sort((x, y) => x.t - y.t);
-      const side = sideOf(corner, next);
-      return [corner, ...crossings.map(({ v }) => ({ v, on: side ? [side] : [] }))];
-    });
-  }
-
   /**
    * The vertex where the side from `from` to `to` crosses the plane of coordinate `axis` at `at`. On an original edge
    * it is computed from that edge's two ends, ordered by position, so that every triangle sharing the edge gets the
@@ -180,13 +243,17 @@ class Cutter {
     const key = `${a} ${b} ${axis} ${at}`;
     let v = this.made.get(key);
     if (v !== undefined) return v;
-    const t = (at - this.coordinate(a, axis)) / (this.coordinate(b, axis) - this.coordinate(a, axis));
-    v = this.count++;
+    v = this.between(a, b, (at - this.coordinate(a, axis)) / (this.coordinate(b, axis) - this.coordinate(a, axis)));
+    this.made.set(key, v);
+    return v;
+  }
+
+  /** A new vertex `t` of the way from `a` to `b`, every array interpolated, the material ID `a`'s. */
+  private between(a: number, b: number, t: number): number {
     for (const { name, size, values } of this.arrays)
       for (let k = 0; k < size; k++)
         values.push(name === "materialId" ? values[size * a] : values[size * a + k] + t * (values[size * b + k] - values[size * a + k]));
-    this.made.set(key, v);
-    return v;
+    return this.count++;
   }
 
   private coordinate(v: number, axis: number): number {

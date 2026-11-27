@@ -1,6 +1,6 @@
 import type { AOMapData, BatchData } from "@drawcall/merge";
 import type { AOOptions } from "./options.ts";
-import { cut } from "./cut.ts";
+import { cut, mend } from "./cut.ts";
 import { openTriangles } from "./open.ts";
 import { aoMapOf, texelsOf } from "./texels.ts";
 import { occluders } from "./trace/occluders.ts";
@@ -9,15 +9,18 @@ import { LEVELS, WHITE, unwrap } from "./unwrap.ts";
 
 /** The share of a texel's rays meeting a back face first past which it lies inside a solid, hidden. */
 const HIDDEN = 0.5;
+/** Within what share of the radius vertices lie on edges they meet at a T-junction, a tenth of a millimetre in metres. */
+const MENDED = 1e-4;
 /** Texels traced per call, which bounds the GPU buffers of a call. */
 const CHUNK = 1 << 20;
 
 /**
  * Bake ambient occlusion into an AO map over the opaque table batches of a merged mesh on `device`, with options
- * `resolveAO` gave. Triangles larger than four radii are cut on a grid two radii wide, and the parts no occluder comes
- * within the radius of, whose AO is 1 throughout, such as most of a large ground, share one white block. The rest are
- * unwrapped into charts, their vertices split on chart seams, and every texel bilinear filtering reads is traced. Every
- * opaque batch occludes; transparent batches, and batches of materials kept as they are, pass unchanged.
+ * `resolveAO` gave. Triangles larger than four radii are cut on a grid two radii wide, then T-junctions within a batch
+ * split and sliver triangles left out, so that surfaces unwrap joined. The parts no occluder comes within the radius
+ * of, whose AO is 1 throughout, such as most of a large ground, share one white block. The rest are unwrapped into charts, their
+ * vertices split on chart seams, and every texel bilinear filtering reads is traced. Every opaque batch occludes;
+ * transparent batches, and batches of materials kept as they are, pass unchanged.
  */
 export async function bakeAO(
   batches: BatchData[],
@@ -26,7 +29,7 @@ export async function bakeAO(
 ): Promise<{ batches: BatchData[]; aoMap: AOMapData }> {
   const opaque = batches.filter((batch) => !transparent(batch));
   const receivers = opaque.filter((batch) => batch.materialId);
-  const pieces = cut(receivers, 2 * radius);
+  const pieces = mend(cut(receivers, 2 * radius), radius * MENDED);
   const open = openTriangles(pieces, opaque, radius);
   const unwrapped = await unwrap(pieces, (b, t) => open[b].has(t), density);
   const { width, height, white } = unwrapped;
