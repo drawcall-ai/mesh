@@ -113,6 +113,8 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
       }),
     );
     const save = async () => {
+      // Browsers store no entries: their cache only warns, once, that the mesh was merged here.
+      if (!encodeFile) return geometryEntry.save(new Uint8Array(0));
       await geometryEntry.save(await encodeGeometry(baked, baked.images));
       const sources = sourceFile ? await Promise.all(loaded.map(sourceFile)) : [];
       // Which textures need entries is known only now; their entries depend on nothing the build reads.

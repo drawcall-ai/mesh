@@ -19,13 +19,6 @@ export const browser: Platform = {
       await renderer.dispose();
     }
   },
-  // Browsers write WebP at the qualities Node does, without its sharper conversion of data to YUV.
-  async encodeFile(texels, width, height, kind) {
-    const canvas = new OffscreenCanvas(width, height);
-    context(canvas).putImageData(new ImageData(new Uint8ClampedArray(texels), width, height), 0, 0);
-    const blob = await canvas.convertToBlob({ type: "image/webp", quality: kind === "colour" ? 0.75 : kind === "data" ? 0.9 : 0.76 });
-    return new Uint8Array(await blob.arrayBuffer());
-  },
   // A bitmap of the file's values as they are, without colour management or colour multiplied by alpha, which the GPU
   // takes as it is.
   decodeFile: (file, flipped) =>
@@ -35,9 +28,3 @@ export const browser: Platform = {
       imageOrientation: flipped ? "flipY" : "from-image",
     }),
 };
-
-function context(canvas: OffscreenCanvas): OffscreenCanvasRenderingContext2D {
-  const drawing = canvas.getContext("2d");
-  if (!drawing) throw new Error("@drawcall/mesh: this browser gives no 2D canvas for encoding textures");
-  return drawing;
-}

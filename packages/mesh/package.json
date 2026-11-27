@@ -13,7 +13,7 @@
     "mesh-merging",
     "bindless",
     "ambient-occlusion",
-    "lightmap"
+    "ao-map"
   ],
   "exports": {
     ".": {
