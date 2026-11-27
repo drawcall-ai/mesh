@@ -1,13 +1,14 @@
 #!/bin/sh
-# Pack @drawcall/mesh into $1 and check the tarball: the bundled browser and Node builds, their types and the skill,
-# and no dependency on the workspace's internal packages, which the builds inline; they stay devDependencies.
+# Pack @drawcall/mesh into $1 and check the tarball: the bundled browser and Node builds, their types, the skill and the
+# licence, which pnpm takes from the repository's root, and no dependency on the workspace's internal packages, which
+# the builds inline; they stay devDependencies.
 set -eu
 out="$1"
 mkdir -p "$out"
 pnpm --filter @drawcall/mesh pack --pack-destination "$out"
 tarball=$(ls "$out"/drawcall-mesh-*.tgz)
 files=$(tar -tzf "$tarball")
-for file in package/dist/index.js package/dist/node.js package/dist/index.d.ts package/skills/mesh/SKILL.md package/README.md; do
+for file in package/dist/index.js package/dist/node.js package/dist/index.d.ts package/skills/mesh/SKILL.md package/README.md package/LICENSE; do
   echo "$files" | grep -qx "$file" || { echo "$tarball lacks $file" >&2; exit 1; }
 done
 manifest=$(tar -xzOf "$tarball" package/package.json)

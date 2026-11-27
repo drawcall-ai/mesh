@@ -4,7 +4,7 @@ import type { Tracer } from "./trace/tracer.ts";
 /** Rounds of refinement at most: each halves the edges of the triangles that AO still bends over. */
 const ROUNDS = 12;
 /** AO interpolated over a triangle may miss the traced AO by this much before the triangle splits. */
-const TOLERANCE = 0.08;
+const TOLERANCE = 0.15;
 
 /** A point of a triangle: its weights of the triangle's corners. */
 type Weights = readonly [number, number, number];
@@ -39,15 +39,18 @@ interface EdgeTest {
 }
 
 /**
- * Refine `surfaces` until AO stored per vertex follows the traced AO, tracing each vertex. Each unsettled triangle is
- * traced at points a third of the radius apart, along its edges and over its area, and splits where AO interpolated
- * from its corners misses them, down to edges of a 32nd of the radius: contacts get dense triangles, open surfaces stay
- * as they were. Edges split alike wherever surfaces share them, by position, so refinement opens no cracks.
+ * Refine `surfaces` until AO stored per vertex follows the traced AO, tracing each vertex. Flat quads first take their
+ * Delaunay diagonal. Then, round by round, each unsettled triangle is traced at points a third of the radius apart,
+ * along its edges and over its area, and is bisected across its longest edge where AO interpolated from its corners
+ * misses them, down to edges of a 12th of the radius. Contacts get dense, well-shaped triangles, open surfaces few.
+ * Edges split alike wherever surfaces share them, by position, so refinement opens no cracks.
  */
 export async function refine(surfaces: Surface[], tracer: Tracer, radius: number): Promise<void> {
-  const offset = radius * 0.004,
+  const offset = radius * 0.0005,
     spacing = radius / 3,
-    shortest = radius / 32;
+    shortest = radius / 12;
+  for (const surface of surfaces) surface.flip();
+  // Round by round until every triangle is settled, then a last one for the vertices left.
   for (let round = 0; ; round++) {
     const trace = new Trace();
     // Vertices without AO, traced where they are.
@@ -93,19 +96,39 @@ export async function refine(surfaces: Surface[], tracer: Tracer, radius: number
     for (const { surface, t, edges, first, inside } of triangles) {
       const corners = surface.corners(t);
       const [ta, tb, tc] = corners.map((v) => surface.ao[v]);
-      // An edge that AO bends along splits; a triangle that AO bends inside splits its longest edge.
-      const keys = corners.map((v, q) => edgeKey(surface.points[v], surface.points[corners[(q + 1) % 3]]));
-      const lengths = corners.map((v, q) => surface.length(v, corners[(q + 1) % 3]));
-      const bent = edges.map((edge, q) => lengths[q] > shortest && edgeBends(edge, surface));
-      if (!bent.some(Boolean) && inside.some((w, i) => bends(first + i, w[0] * ta + w[1] * tb + w[2] * tc))) {
-        const longest = lengths.indexOf(Math.max(...lengths));
-        bent[longest] = lengths[longest] > shortest;
-      }
-      surface.settled[t] = !bent.some(Boolean);
-      keys.forEach((key, q) => bent[q] && split.add(key));
+      const bent = edges.some((edge) => edgeBends(edge, surface)) || inside.some((w, i) => bends(first + i, w[0] * ta + w[1] * tb + w[2] * tc));
+      const q = surface.longest(t);
+      const [a, b] = [corners[q], corners[(q + 1) % 3]];
+      surface.settled[t] = !bent || surface.length(a, b) <= shortest;
+      if (!surface.settled[t]) split.add(surface.edge(t, q));
     }
-    for (const surface of surfaces) surface.refine((key) => split.has(key));
+    bisect(surfaces, split);
   }
+}
+
+/**
+ * Bisect the triangles of `surfaces` across the edges of `split`, which grows until every triangle with a split edge
+ * has its longest edge split too, as `Surface.refine` needs.
+ */
+function bisect(surfaces: Surface[], split: Set<number>): void {
+  const byEdge = new Map<number, [Surface, number][]>();
+  for (const surface of surfaces)
+    for (let t = 0; t < surface.settled.length; t++)
+      for (let q = 0; q < 3; q++) {
+        const key = surface.edge(t, q);
+        let triangles = byEdge.get(key);
+        if (!triangles) byEdge.set(key, (triangles = []));
+        triangles.push([surface, t]);
+      }
+  const pending = [...split];
+  for (let key = pending.pop(); key !== undefined; key = pending.pop())
+    for (const [surface, t] of byEdge.get(key) ?? []) {
+      const longest = surface.edge(t, surface.longest(t));
+      if (split.has(longest)) continue;
+      split.add(longest);
+      pending.push(longest);
+    }
+  for (const surface of surfaces) surface.refine((key) => split.has(key));
 }
 
 /** Where to trace inside a triangle of `area`: a point per `spacing`² in a stratified pattern, or its centre if it is smaller. */

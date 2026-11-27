@@ -1,7 +1,7 @@
 import { bvhOf } from "./bvh.ts";
 
 /** Rays per point, cosine-weighted over the hemisphere around its normal. */
-const RAYS = 128;
+const RAYS = 256;
 /** Points per dispatch, so that no single dispatch runs long enough for a GPU watchdog to reset the device. */
 const CHUNK = 1 << 16;
 const WORKGROUP = 64;
@@ -93,7 +93,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let direction = normalize(tangent * d.x + bitangent * d.y + normal * d.z);
     let hit = nearest(origin, direction, params.radius);
     if (hit.x <= params.radius) {
-      occluded += 1.0 - hit.x / params.radius;
+      occluded += 1.0 - (hit.x / params.radius) * (hit.x / params.radius);
       back += hit.y;
     }
   }
@@ -117,7 +117,8 @@ function directions(): Float32Array<ArrayBuffer> {
 
 /**
  * Traces ambient occlusion among occluding triangles on a WebGPU device: rays from each point over the hemisphere
- * around its normal, a hit at distance t darkening by 1 − t / radius, until `destroy`.
+ * around its normal, a hit at distance t darkening by 1 − (t / radius)²: nearly fully near the surface, fading to
+ * nothing at the radius. Until `destroy`.
  */
 export class Tracer {
   private readonly pipeline: GPUComputePipeline;

@@ -12,13 +12,18 @@ export interface AOOptions {
   radius?: number;
 }
 
-/**
- * Bake ambient occlusion per vertex into the opaque table batches of a merged mesh on `device`, refining their
- * triangles where AO varies. Every opaque batch occludes; transparent batches, and batches of materials kept as they
- * are, pass unchanged.
- */
-export async function bakeAO(batches: BatchData[], device: GPUDevice, { radius = 1 }: AOOptions = {}): Promise<BatchData[]> {
+/** `options` with every default filled in, checked: what a bake depends on. */
+export function resolveAO({ radius = 1 }: AOOptions): Required<AOOptions> {
   if (!(radius > 0 && Number.isFinite(radius))) throw new Error(`@drawcall/mesh: the AO radius must be a positive distance, got ${radius}`);
+  return { radius };
+}
+
+/**
+ * Bake ambient occlusion per vertex into the opaque table batches of a merged mesh on `device`, with options
+ * `resolveAO` gave, refining their triangles where AO varies. Every opaque batch occludes; transparent batches, and
+ * batches of materials kept as they are, pass unchanged.
+ */
+export async function bakeAO(batches: BatchData[], device: GPUDevice, { radius }: Required<AOOptions>): Promise<BatchData[]> {
   const opaque = batches.filter((batch) => !transparent(batch));
   const tracer = new Tracer(device, occluders(opaque, 2 * radius), radius);
   try {

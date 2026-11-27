@@ -1,28 +1,18 @@
 import { WebGPURenderer } from "three/webgpu";
-import { blockFormatOf, type BlockFormat } from "@drawcall/merge";
 
-// What loading needs from the browser: the block format its GPU samples, and a renderer to build with on a miss.
+// What loading needs from the browser: its GPU, and a renderer to build with on a miss.
 
-/** The formats a load stores: the one this page draws, since a browser builds only for itself. */
-export const storedFormats = async (): Promise<BlockFormat[]> => [await drawnFormat()];
-
-let drawn: Promise<BlockFormat> | undefined;
+/** Whether a load stores every block format: a browser builds only for itself, in the one its GPU samples. */
+export const storesEveryFormat = false;
 
 /**
- * The block format the default adapter samples, which every WebGPURenderer on it does: three requests every
+ * The default adapter, which every WebGPURenderer on it samples the block formats of: three requests every
  * texture-compression feature the adapter has. A renderer on a device of its own needs the same compression feature.
  */
-export function drawnFormat(): Promise<BlockFormat> {
-  if (!drawn) {
-    drawn = (async () => {
-      const adapter = await navigator.gpu?.requestAdapter();
-      if (!adapter) throw new Error("@drawcall/mesh: this browser has no WebGPU adapter");
-      return blockFormatOf(adapter.features);
-    })();
-    // A failed lookup, such as while the GPU process restarts, is tried again by the next load.
-    drawn.catch(() => (drawn = undefined));
-  }
-  return drawn;
+export async function adapter(): Promise<GPUAdapter> {
+  const found = await navigator.gpu?.requestAdapter();
+  if (!found) throw new Error("@drawcall/mesh: this browser has no WebGPU adapter");
+  return found;
 }
 
 /** Run `build` with a WebGPURenderer of its own. */

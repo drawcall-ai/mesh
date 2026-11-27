@@ -86,11 +86,14 @@ export interface BatchData {
   /** Tangents with their handedness in w, for a batch of normal-mapped parts that have them. */
   tangent: Float32Array | null;
   uv: Float32Array | null;
-  /** RGBA vertex colours. */
-  color: Float32Array | null;
+  /** RGBA vertex colours, normalized: 0 to 65535 for 0 to 1. */
+  color: Uint16Array | null;
   /** Each vertex's material ID, for table batches. */
   materialId: Uint16Array | null;
-  /** Each vertex's ambient occlusion, from 0 (occluded) to 1, which a table batch's material applies to indirect light. */
-  ao: Float32Array | null;
+  /**
+   * Each vertex's ambient occlusion, normalized: 0 (occluded) to 255 (open), which a table batch's material applies to
+   * indirect light.
+   */
+  ao: Uint8Array | null;
   index: Uint32Array;
 }

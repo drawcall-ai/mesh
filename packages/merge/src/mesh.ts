@@ -82,9 +82,17 @@ function geometryOf(batch: BatchData): BufferGeometry {
     .setIndex(new BufferAttribute(batch.index, 1));
   if (batch.tangent) geometry.setAttribute("tangent", new BufferAttribute(batch.tangent, 4));
   if (batch.uv) geometry.setAttribute("uv", new BufferAttribute(batch.uv, 2));
-  if (batch.color) geometry.setAttribute("color", new BufferAttribute(batch.color, 4));
+  if (batch.color) geometry.setAttribute("color", new BufferAttribute(batch.color, 4, true));
   if (batch.materialId) geometry.setAttribute("materialId", new BufferAttribute(batch.materialId, 1));
-  if (batch.ao) geometry.setAttribute("ao", new BufferAttribute(batch.ao, 1));
+  // A WebGPU vertex buffer strides in whole multiples of 4 bytes, so a byte per vertex goes up as a float.
+  if (batch.ao)
+    geometry.setAttribute(
+      "ao",
+      new BufferAttribute(
+        Float32Array.from(batch.ao, (v) => v / 255),
+        1,
+      ),
+    );
   geometry.computeBoundingSphere();
   return geometry;
 }

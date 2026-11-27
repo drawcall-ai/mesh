@@ -1,4 +1,4 @@
-import { bakeAO } from "@drawcall/ao";
+import { bakeAO, resolveAO } from "@drawcall/ao";
 import type { BatchData } from "@drawcall/merge";
 import { BoxGeometry, PlaneGeometry, type BufferGeometry } from "three";
 import { expect, test } from "vitest";
@@ -27,10 +27,15 @@ const glass = batchOf(new PlaneGeometry(1, 1).translate(0, 0.5, 0), 2, true);
 const adapter = await navigator.gpu.requestAdapter();
 if (!adapter) throw new Error("no WebGPU adapter");
 const device = await adapter.requestDevice();
-const [ground, , pane] = await bakeAO([floor, box, glass], device);
+const [ground, , pane] = await bakeAO([floor, box, glass], device, resolveAO({}));
 
 const points = (batch: BatchData) =>
-  Array.from({ length: batch.position.length / 3 }, (_, v) => ({ x: batch.position[3 * v], z: batch.position[3 * v + 2], ao: batch.ao?.[v] ?? NaN, v }));
+  Array.from({ length: batch.position.length / 3 }, (_, v) => ({
+    x: batch.position[3 * v],
+    z: batch.position[3 * v + 2],
+    ao: (batch.ao?.[v] ?? NaN) / 255,
+    v,
+  }));
 
 test("darkens a surface where an occluder stands on it, refining it there", () => {
   const near = points(ground).filter(({ x, z }) => Math.max(Math.abs(x), Math.abs(z)) < 0.35);
@@ -55,11 +60,11 @@ test("gives the faces of a solid sunk into another, where they are hidden, the A
   // A post sunk into a slab: its sides' vertices inside the slab are hidden, and would darken the sides above it.
   const slab = batchOf(new BoxGeometry(4, 0.2, 4).translate(0, -0.1, 0), 0);
   const post = batchOf(new BoxGeometry(0.2, 2, 0.2).translate(0, 0.9, 0), 1);
-  const [, sunk] = await bakeAO([slab, post], device);
+  const [, sunk] = await bakeAO([slab, post], device, resolveAO({}));
   const sides = Array.from({ length: sunk.position.length / 3 }, (_, v) => ({
     y: sunk.position[3 * v + 1],
     up: sunk.normal[3 * v + 1],
-    ao: sunk.ao?.[v] ?? NaN,
+    ao: (sunk.ao?.[v] ?? NaN) / 255,
   }));
   const hidden = sides.filter(({ y, up }) => up === 0 && y < -0.1);
   expect(hidden.length).toBeGreaterThan(0);

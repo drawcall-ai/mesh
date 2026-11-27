@@ -46,7 +46,7 @@ export class BatchBuilder {
       normal: new Float32Array(this.normal),
       tangent: this.tangents ? new Float32Array(this.tangent) : null,
       uv: tableTextured && this.table ? new Float32Array(this.uv) : null,
-      color: this.colored ? new Float32Array(this.color) : null,
+      color: this.colored ? Uint16Array.from(this.color, (v) => Math.round(v * 65535)) : null,
       materialId: this.table ? new Uint16Array(this.materialId) : null,
       ao: null,
       index: new Uint32Array(this.index),
@@ -91,7 +91,9 @@ export class BatchBuilder {
         this.materialId.push(id);
       }
       // three multiplies colour and opacity by a vertex colour's four components, or by its three and 1.
-      this.color.push(color?.getX(source) ?? 1, color?.getY(source) ?? 1, color?.getZ(source) ?? 1, color && color.itemSize === 4 ? color.getW(source) : 1);
+      const rgba = [color?.getX(source) ?? 1, color?.getY(source) ?? 1, color?.getZ(source) ?? 1, color && color.itemSize === 4 ? color.getW(source) : 1];
+      if (rgba.some((v) => !(v >= 0 && v <= 1))) throw new Error(`@drawcall/mesh: "${part.name}" has vertex colours outside 0 to 1, which do not merge`);
+      this.color.push(...rgba);
       return target;
     };
     if (color) this.colored = true;

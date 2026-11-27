@@ -22,7 +22,7 @@ const merged = await new CachedMeshLoader().loadAsync({
 scene.add(merged);
 ```
 
-Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: it merges each load in Node during development and builds, and pages read the result without running `source`. Write one literal load per scene, with `source` inline and importing what it uses dynamically, as the cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` explains; editing the source's modules, or the `ao` option, merges again. Under a Vite `base`, pass the cache's URL, as in ``new CachedMeshLoader({ basePath: `${import.meta.env.BASE_URL}_cache/` })``. Node stores the scene once per block format, and a page reads only the one its GPU samples. A page that misses merges the scene itself, and bakes its AO, on its own GPU.
+Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: it merges each load in Node during development and builds, and pages read the result without running `source`. Write one literal load per scene, with `source` inline and importing what it uses dynamically, as the cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` explains; editing the source's modules, or the `ao` option, merges again. Under a Vite `base`, pass the cache's URL, as in ``new CachedMeshLoader({ basePath: `${import.meta.env.BASE_URL}_cache/` })``. Node stores the scene's geometry once and its textures once per block format, and a page reads only the textures its GPU samples. A page that misses merges the scene itself, and bakes its AO, on its own GPU.
 
 ## Build the source
 
@@ -38,9 +38,9 @@ Textures are stretched to the smallest power-of-two square that holds them, neve
 
 ## Bake ambient occlusion
 
-`ao` traces occlusion among the scene's opaque triangles on the GPU and stores it per vertex. Any geometry works, open or closed, overlapping or not. Triangles are split wherever AO interpolated between their corners would miss the traced AO, down to edges of a 32nd of the radius, so contacts get dense triangles while open surfaces keep theirs: expect several times the plain merge's triangles, more where many small parts touch large surfaces. Faces inside other solids take the AO of the visible surface around them rather than darkening it. Transparent materials and materials kept as they are neither occlude nor receive AO; alpha-tested ones occlude as solid.
+`ao` traces occlusion among the scene's opaque triangles on the GPU and stores it per vertex. Any geometry works, open or closed, overlapping or not. The merged triangles are split where AO changes, so expect several times the plain merge's triangles where many small parts touch large surfaces, and few more on open ones; every split triangle is drawn again in shadow passes. Transparent materials and materials kept as they are neither occlude nor receive AO; alpha-tested ones occlude as solid.
 
-AO darkens only indirect light, from hemisphere lights and the environment, the way three applies an `aoMap`, so a scene lit by directional lights alone looks unchanged. `radius` is the distance from which occluders stop darkening, 1 by default for scenes in metres; scale it with the scene, knowing that a smaller radius refines more finely and so costs more triangles. Give the scene its ground in the source: a house without one floats, with no contact shadow along its base.
+AO darkens only indirect light, from hemisphere lights and the environment, the way three applies an `aoMap`, so a scene lit by directional lights alone looks unchanged. Scale `radius` with the scene: a smaller one gives tighter contact shadows at the cost of finer splitting. Give the scene its ground in the source: a house without one floats, with no contact shadow along its base.
 
 The `occlusion` node reads each vertex's AO, for views of AO alone or shading of your own. The AO is the `ao` attribute of the merged meshes that have it; replacing it, such as with ones to compare with and without AO, needs no recompile.
 
