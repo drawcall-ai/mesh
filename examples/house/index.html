@@ -116,6 +116,10 @@
         padding: 3px;
         gap: 3px;
       }
+      input[type="range"] {
+        width: 100%;
+        accent-color: var(--accent);
+      }
       .seg button {
         appearance: none;
         border: 0;
@@ -191,11 +195,12 @@
       </div>
       <aside class="panel">
         <header>
-          <h1>Merged house and garden with AO</h1>
+          <h1>Merged house, garden and rooms</h1>
           <p class="lede">
             The Drawcall Market's suburban house, a mesh per material with Poly Haven PBR textures, in a garden of scanned models: a tree and shrubs with
-            alpha-tested leaves, a car, furniture, a gnome and plants, and a picket fence. Merged into a draw per pipeline state, with ambient occlusion baked
-            into one AO map. Drag to orbit.
+            alpha-tested leaves, a car, furniture, a gnome and plants, and a picket fence. Its outside and its rooms merge apart into a draw per pipeline state:
+            outside with ambient occlusion baked into an AO map, inside with AO out through the windows and its ceiling lamps baked into a lightmap, reflecting
+            its own room. Drag to orbit.
           </p>
         </header>
         <div class="group">
@@ -207,6 +212,19 @@
             <button data-show="occlusion">AO only</button>
             <button data-show="difference">Merged − original, ×8</button>
           </div>
+        </div>
+        <div class="group">
+          <div class="label" id="camera-label">Camera</div>
+          <div class="seg" role="group" aria-labelledby="camera-label" id="camera">
+            <button data-camera="outside">Outside</button>
+            <button data-camera="inside">Living room</button>
+          </div>
+        </div>
+        <div class="group">
+          <label class="label" for="hour">Time of day <output id="hour-value"></output></label>
+          <input type="range" id="hour" min="6" max="21" step="0.25" value="11" />
+          <label class="label" for="lamps">Lamps <output id="lamps-value"></output></label>
+          <input type="range" id="lamps" min="0" max="2" step="0.05" value="0" />
         </div>
         <div class="group">
           <div class="label">Before and after</div>
@@ -235,6 +253,10 @@
             <li>
               AO is traced among the merged triangles on the GPU: large surfaces such as walls and the lawn get texels of their own in an AO map, and the small
               triangles of the scanned models get their AO at their corners, on a ramp in the same map. The merged materials apply it to indirect light.
+            </li>
+            <li>
+              Inside, AO is the share of each point's view that leaves through the windows, which shades the sky's light; the sun shines in with its shadow map.
+              The lamps' light, direct and bounced once with shadows, is baked into a lightmap beside the AO map, which a slider dims.
             </li>
           </ol>
         </div>

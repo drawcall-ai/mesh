@@ -3,7 +3,7 @@ import { BackSide, DoubleSide } from "three/webgpu";
 import type { Baking } from "./options.ts";
 import { halve, mend } from "./remesh.ts";
 import { evenTriangles, type Sides } from "./even.ts";
-import { levelsOf, texelsOf, type Texels } from "./texels.ts";
+import { blurred, levelsOf, texelsOf, type Texels } from "./texels.ts";
 import { occluders } from "./trace/occluders.ts";
 import { Tracer } from "./trace/tracer.ts";
 import { unwrap, type Block, type Corners, type UnwrappedBatch } from "./unwrap.ts";
@@ -17,6 +17,8 @@ import { vertexValues } from "./vertices.ts";
 const SMALL = 4;
 /** How far off its surface, as a share of the radius, a point traces, so as not to meet its own surface. */
 const OFFSET = 0.0005;
+/** How near a lamp, as a share of the radius, light bounced off a surface counts it: 25 cm in metres. */
+const NEAR = 0.25;
 
 /**
  * Bake ambient occlusion over the opaque table batches of a merged mesh on `device`, with options `resolveAO` gave,
@@ -49,7 +51,7 @@ export async function bake(
   const turned = receivers.map(turnedBack);
   // An interior's rays reach as far as it spans, and count as open once they leave it.
   const reach = interior ? extentOf(opaque) : radius;
-  const tracer = new Tracer(device, occluders(opaque, opaqueCoverage, albedo, 2 * radius), reach, radius * OFFSET, lit ? lights : []);
+  const tracer = new Tracer(device, occluders(opaque, opaqueCoverage, albedo, 2 * radius), reach, radius * OFFSET, lit ? lights : [], radius * NEAR);
   const twoSided = (b: number) => side(turned[b]) === DoubleSide;
   try {
     // A lamp's light varies over a surface whatever its AO does: lit, only triangles inside solids take one value.
@@ -69,12 +71,7 @@ export async function bake(
         )
       : [];
     // The corners' light encoded over 0 to the brightest of them, until the map's brightest texel is known.
-    const brightest = (values: ArrayLike<number>) => {
-      let most = 1e-6;
-      for (let i = 0; i < values.length; i++) if (values[i] > most) most = values[i];
-      return most;
-    };
-    const cornerScale = lit ? Math.max(...light.flatMap((channels) => channels.map((values) => brightest(values))), 1e-6) : 1;
+    const cornerScale = lit ? brightest(light.flat()) : 1;
     const unwrapped = await unwrap(
       pieces,
       (b, t): Corners | null => {
@@ -102,8 +99,19 @@ export async function bake(
     stitch(unwrapped.batches, levels[0], width, height);
     let lightmap: BakedMap["lightmap"] = null;
     if (lit) {
-      const light = await tracer.light(texels.points);
-      const scale = Math.max(cornerScale, brightest(light));
+      // Bounced light, which varies slowly, blurred over a few centimetres to even out its rays' noise.
+      const [direct, bounced] = [await tracer.light(texels.points, "direct"), await tracer.light(texels.points, "bounced")];
+      const count = direct.length / 3;
+      const blur = Math.max(1, Math.round(BOUNCE_BLUR * radius * unwrapped.density));
+      const spread = [0, 1, 2].map((k) =>
+        blurred(
+          texels,
+          Float32Array.from({ length: count }, (_, i) => bounced[3 * i + k]),
+          blur,
+        ),
+      );
+      const light = direct.map((value, i) => value + spread[i % 3][Math.floor(i / 3)]);
+      const scale = Math.max(cornerScale, brightest([light]));
       // The corners' light, encoded over 0 to their own brightest, scaled to the map's by the white block's.
       lightmap = { scale, levels: lightmapOf(texels, rays, light, scale, block, cornerScale / scale) };
     }
@@ -130,6 +138,18 @@ function lightmapOf(texels: Texels, rays: Float32Array, light: Float32Array, sca
     for (let i = 0; i < level.length; i++) [rgba[4 * i], rgba[4 * i + 1], rgba[4 * i + 2]] = [level[i], green[l][i], blue[l][i]];
     return rgba;
   });
+}
+
+/** How far bounced light in the lightmap is blurred across, as a share of the radius: 12 cm in metres. */
+const BOUNCE_BLUR = 0.12;
+
+/** Of the light this many parts in a thousand, the brightest, are clipped: what a bulb sheds on its own shade would else leave the rest of a room a few levels of a byte. */
+const CLIPPED = 10;
+
+/** The brightest of `values` but the CLIPPED share, at least a little more than none. */
+function brightest(values: ArrayLike<number>[]): number {
+  const known = Float32Array.from(values.flatMap((list) => Array.from(list).filter((v) => v > 0))).sort();
+  return Math.max(known[Math.floor((known.length - 1) * (1 - CLIPPED / 1000))] ?? 0, 1e-6);
 }
 
 /** Linear light from 0 to 1 sRGB-encoded, which keeps a lamp's dim reaches from banding in a byte. */

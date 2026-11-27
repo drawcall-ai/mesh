@@ -1,9 +1,10 @@
-import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice, materialId } from "@drawcall/mesh";
+import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice, materialId, type MergedMesh } from "@drawcall/mesh";
 import { Fn, If, abs, sRGBTransferOETF, screenUV, texture, uniformArray, vec3, vec4 } from "three/tsl";
 import {
   ACESFilmicToneMapping,
   Color,
   DataUtils,
+  Group,
   DirectionalLight,
   HalfFloatType,
   HemisphereLight,
@@ -14,6 +15,7 @@ import {
   PCFShadowMap,
   PMREMGenerator,
   PerspectiveCamera,
+  PointLight,
   QuadMesh,
   RenderTarget,
   Scene,
@@ -26,7 +28,9 @@ import {
 } from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { house, weather } from "./house.ts";
+import { outside, rooms, weather } from "./house.ts";
+import { floorPlan } from "../public/suburban-house/floorplan.ts";
+import { house as variant } from "../public/suburban-house/model.ts";
 
 const $ = (id: string) => {
   const element = document.getElementById(id);
@@ -41,21 +45,53 @@ if (!(canvas instanceof HTMLCanvasElement)) throw new Error("#stage is not a can
 const tables = new URLSearchParams(location.search).get("tables") !== "0";
 
 const scene = new Scene();
-scene.background = new Color("#c9d6e3");
-const camera = new PerspectiveCamera(30, 1, 0.5, 380);
-camera.position.set(20.62, 18.17, 29.56);
+const camera = new PerspectiveCamera(30, 1, 0.1, 380);
 const controls = new OrbitControls(camera, canvas);
-controls.target.set(0.08, 5.14, 0.23);
 controls.enableDamping = true;
 controls.maxPolarAngle = Math.PI * 0.49;
-controls.update();
+// The living room, from its back corner toward its front windows, seen as an eye adapted to a room.
+const living = floorPlan(variant(0).params).rooms.find((room) => room.kind === "living")?.box;
+if (!living) throw new Error("the house has no living room");
+type Place = "outside" | "inside";
+const places: Record<Place, { position: number[]; target: number[]; fov: number; exposure: number }> = {
+  outside: { position: [20.62, 18.17, 29.56], target: [0.08, 5.14, 0.23], fov: 30, exposure: 1 },
+  inside: {
+    position: [living.x1 - 0.35, living.y0 + 1.45, living.z0 + 0.35],
+    target: [living.x0 + 0.8, living.y0 + 0.9, living.z1],
+    fov: 70,
+    exposure: 3,
+  },
+};
+let place: Place = "outside";
+const go = (next: Place) => {
+  place = next;
+  const { position, target, fov } = places[place];
+  camera.position.fromArray(position);
+  controls.target.fromArray(target);
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+  controls.update();
+};
+go("outside");
 const sun = new DirectionalLight("white", 2.2);
-sun.position.set(12, 18, 9);
 sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
 Object.assign(sun.shadow.camera, { left: -19, right: 19, top: 19, bottom: -19, near: 1, far: 70 });
 // Sky and bounce light strong enough beside the sun for AO, which darkens only them, to read.
-scene.add(sun, new HemisphereLight("#dbe6f5", "#5b5140", 2.4));
+const sky = new HemisphereLight("#dbe6f5", "#5b5140", 2.4);
+scene.add(sun, sky);
+/** The sun and sky at `hour`: rising in the east at 6, setting in the west at 21, low sun warmer and dimmer. */
+const daylight = (hour: number) => {
+  const turn = ((hour - 6) / 15) * Math.PI;
+  const height = Math.sin(turn);
+  const up = Math.max(0, height);
+  sun.position.set(-Math.cos(turn) * 22, 4 + up * 24, 9 + up * 4);
+  const warm = new Color("#ffb070").lerp(new Color("white"), Math.min(1, up * 2.5));
+  sun.color.copy(warm);
+  sun.intensity = 2.2 * Math.min(1, up * 4);
+  sky.intensity = 2.4 * (0.2 + 0.8 * Math.min(1, up * 3));
+  scene.background = new Color("#3a4560").lerp(new Color("#c9d6e3"), Math.min(1, up * 3));
+};
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 const mb = (bytes: number) => `${(bytes / 2 ** 20).toFixed(1)} MB`;
@@ -74,24 +110,51 @@ try {
   scene.environment = new PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environmentIntensity = 0.8;
 
+  // The outside with AO within a metre, the rooms as an interior: AO out through their windows, their lamps baked.
   let started = performance.now();
-  const merged = await new CachedMeshLoader().loadAsync({
-    source: async () => {
-      const { house } = await import("./house.ts");
-      return house({ merge: true });
-    },
-    ao: true,
-  });
+  const [house, inside] = await Promise.all([
+    new CachedMeshLoader().loadAsync({
+      source: async () => {
+        const { outside } = await import("./house.ts");
+        return outside({ merge: true });
+      },
+      ao: true,
+    }),
+    new CachedMeshLoader().loadAsync({
+      source: async () => {
+        const { rooms } = await import("./house.ts");
+        return rooms({ merge: true });
+      },
+      // Reflections captured in the living room, lined up with its walls.
+      interior: { reflections: { position: [-3.15, 1.8, 2.18], box: [-4.68, 0.5, 0.06, -1.62, 3.13, 4.29] } },
+    }),
+  ]);
+  const merged = new Group().add(house, inside);
+  const loads: MergedMesh[] = [house, inside];
   const mergedMs = performance.now() - started;
   started = performance.now();
-  const original = await house({ merge: false });
+  // The original draws the lamps as lights of their own, without shadows.
+  const original = new Group().add(...(await Promise.all([outside({ merge: false }), rooms({ merge: false })])));
   const originalMs = performance.now() - started;
+  const lamps: PointLight[] = [];
+  original.traverse((node) => {
+    if (node instanceof PointLight) lamps.push(node);
+  });
+  const lampIntensity = lamps[0]?.intensity ?? 0;
+  /** The lamps at `share` of their brightness, baked or live. */
+  const dim = (share: number) => {
+    inside.lampIntensity.value = share;
+    for (const lamp of lamps) {
+      lamp.intensity = lampIntensity * share;
+      lamp.visible = share > 0;
+    }
+  };
 
   // The weathering the house shades with nodes, shaded again per material from the strength the table kept, and only
   // for materials that have it, whose fragments alone take the branch. Those still pay for the noise in full, about a
   // third of a frame of the merged house.
   const strength = uniformArray<"float">(
-    merged.materials.map((material) => Number(material.userData.weather ?? 0)),
+    house.materials.map((material) => Number(material.userData.weather ?? 0)),
     "float",
   ).element(materialId);
   const grime = Fn(() => {
@@ -101,20 +164,22 @@ try {
     });
     return vec4(tint, 1);
   })();
-  const { occlusion } = merged;
-  if (!occlusion) throw new Error("the house loaded without AO");
   // Each merged draw, with the material that shows its AO alone: unlit and shown without tone mapping, its values about
   // as they are stored rather than as linear light, which the screen brightens, and cut out and sided as the draw is.
   const draws: { mesh: Mesh; material: MergedMaterial; aoOnly: MeshBasicNodeMaterial }[] = [];
-  merged.traverse((mesh) => {
-    if (!(mesh instanceof Mesh && mesh.material instanceof MergedMaterial)) return;
-    const material = mesh.material;
-    material.colorNode = material.colorNode.mul(grime);
-    const aoOnly = new MeshBasicNodeMaterial({ side: material.side });
-    aoOnly.colorNode = vec4(vec3(occlusion.pow(2.2)), material.colorNode.w);
-    aoOnly.alphaTestNode = material.alphaTestNode;
-    draws.push({ mesh, material, aoOnly });
-  });
+  for (const load of loads) {
+    const { occlusion } = load;
+    if (!occlusion) throw new Error("the house loaded without AO");
+    load.traverse((mesh) => {
+      if (!(mesh instanceof Mesh && mesh.material instanceof MergedMaterial)) return;
+      const material = mesh.material;
+      if (load === house) material.colorNode = material.colorNode.mul(grime);
+      const aoOnly = new MeshBasicNodeMaterial({ side: material.side });
+      aoOnly.colorNode = vec4(vec3(occlusion.pow(2.2)), material.colorNode.w);
+      aoOnly.alphaTestNode = material.alphaTestNode;
+      draws.push({ mesh, material, aoOnly });
+    });
+  }
   scene.add(original, merged);
 
   type View = "ao" | "merged" | "original" | "occlusion" | "difference";
@@ -122,11 +187,13 @@ try {
   const show = (view: View) => {
     original.visible = view === "original";
     merged.visible = !original.visible;
-    merged.aoIntensity.value = view === "ao" || view === "occlusion" ? 1 : 0;
+    for (const load of loads) load.aoIntensity.value = view === "ao" || view === "occlusion" ? 1 : 0;
     renderer.toneMapping = view === "occlusion" ? NoToneMapping : ACESFilmicToneMapping;
+    renderer.toneMappingExposure = view === "occlusion" ? 1 : places[place].exposure;
     // The AO view shows the draws that sample the AO map, alone.
     for (const { mesh, material, aoOnly } of draws) mesh.material = view === "occlusion" ? aoOnly : material;
-    for (const child of merged.children) child.visible = view !== "occlusion" || (child instanceof Mesh && child.geometry.hasAttribute("bakedUv"));
+    for (const load of loads)
+      for (const child of load.children) child.visible = view !== "occlusion" || (child instanceof Mesh && child.geometry.hasAttribute("bakedUv"));
   };
   // three renders a shadow map once per frame and camera: drawn in the same frame, the merged house is drawn through a
   // copy of the camera, so that it casts shadows of its own.
@@ -228,6 +295,9 @@ try {
     await renderer.readRenderTargetPixelsAsync(targets[0], 0, 0, 1, 1);
     return performance.now() - start;
   };
+  // Measured by day with the lamps on, which the original draws as lights.
+  daylight(11);
+  dim(1);
   const [originalFirst, mergedFirst] = [await firstFrame("original"), await firstFrame("ao")];
 
   const before = measure("original"),
@@ -251,13 +321,18 @@ try {
     return bytes;
   };
   const [originalFrame, mergedFrame] = [await frameTime("original"), await frameTime("ao")];
+  go("inside");
+  const [originalInside, mergedInside] = [await frameTime("original"), await frameTime("ao")];
+  go("outside");
   const measured = await parity();
   const rows = [
     ["", "Original", "Merged + AO"],
     ["Draw calls per frame", fmt(before.drawCalls), fmt(after.drawCalls)],
     ["Triangles per frame", fmt(before.triangles), fmt(after.triangles)],
-    ["GPU time per frame", `${originalFrame.gpu.toFixed(2)} ms`, `${mergedFrame.gpu.toFixed(2)} ms`],
-    ["CPU time per frame", `${originalFrame.cpu.toFixed(2)} ms`, `${mergedFrame.cpu.toFixed(2)} ms`],
+    ["GPU time per frame, outside", `${originalFrame.gpu.toFixed(2)} ms`, `${mergedFrame.gpu.toFixed(2)} ms`],
+    ["GPU time per frame, inside", `${originalInside.gpu.toFixed(2)} ms`, `${mergedInside.gpu.toFixed(2)} ms`],
+    ["CPU time per frame, outside", `${originalFrame.cpu.toFixed(2)} ms`, `${mergedFrame.cpu.toFixed(2)} ms`],
+    ["CPU time per frame, inside", `${originalInside.cpu.toFixed(2)} ms`, `${mergedInside.cpu.toFixed(2)} ms`],
     ["Texture memory", mb(originalTextureBytes), mb(textures.byteLength)],
     ["Geometry memory", mb(geometryBytes(original)), mb(geometryBytes(merged))],
     ["Loaded in", `${fmt(Math.round(originalMs))} ms`, `${fmt(Math.round(mergedMs))} ms`],
@@ -287,6 +362,34 @@ try {
     if (next) pick(next);
   });
   pick("ao");
+  const cameras = $("camera");
+  const pickPlace = (next: Place) => {
+    go(next);
+    for (const button of cameras.querySelectorAll<HTMLButtonElement>("button")) button.setAttribute("aria-pressed", String(button.dataset.camera === next));
+  };
+  cameras.addEventListener("click", (event) => {
+    const next = event.target instanceof HTMLButtonElement ? event.target.dataset.camera : undefined;
+    if (next === "outside" || next === "inside") pickPlace(next);
+  });
+  pickPlace("outside");
+  const slider = (id: string, apply: (value: number) => string) => {
+    const input = $(id);
+    if (!(input instanceof HTMLInputElement)) throw new Error(`#${id} is not an input`);
+    const update = () => ($(`${id}-value`).textContent = apply(Number(input.value)));
+    input.addEventListener("input", update);
+    update();
+  };
+  // The room's reflections captured again as the light outside changes, from the merged house.
+  slider("hour", (hour) => {
+    daylight(hour);
+    show("ao");
+    inside.reflections?.update(renderer, scene);
+    return `${Math.floor(hour)}:${String(Math.round((hour % 1) * 60)).padStart(2, "0")}`;
+  });
+  slider("lamps", (share) => {
+    dim(share);
+    return share ? `${Math.round(share * 100)} %` : "off";
+  });
   status.textContent = `${fmt(after.drawCalls)} draw calls instead of ${fmt(before.drawCalls)}`;
   renderer.setAnimationLoop(() => {
     controls.update();

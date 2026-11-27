@@ -19,6 +19,8 @@ interface Placement {
   instanced?: boolean;
   /** Only the node of this name, for a file of several models. */
   node?: string;
+  /** In a room, rather than the garden. */
+  inside?: boolean;
 }
 
 /** The ground floor's rooms' floor. */
@@ -57,17 +59,19 @@ const PLACEMENTS: Placement[] = [
   { file: "painted-wooden-bench/painted_wooden_bench.glb", at: [[-12.2, 5.6, 1.9]] },
   { file: "garden-gnome/garden_gnome_1k.gltf", at: [[-3.2, 6.6, 0.5]] },
   // A tall plant in the living room's window, and a small one by the front steps.
-  { file: "potted-plant/potted_plant_02_1k.gltf", at: [[-3.1, 3.8, 0.6]], y: FLOOR, scale: 1.5 },
+  { file: "potted-plant/potted_plant_02_1k.gltf", at: [[-3.1, 3.8, 0.6]], y: FLOOR, scale: 1.5, inside: true },
   { file: "calathea/calathea_orbifolia_01_1k.gltf", node: "calathea_orbifolia_01_b", at: [[1.15, 5.5, -0.4]] },
 ];
 
-/** The garden's and rooms' models, placed, their textures loaded through `manager`. */
-export async function garden(manager: LoadingManager, folder: URL): Promise<Group> {
+/** The rooms' models, `inside`, or else the garden's, placed, their textures loaded through `manager`. */
+export async function garden(manager: LoadingManager, folder: URL, inside: boolean): Promise<Group> {
   const loader = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder);
   const group = new Group();
   group.name = "garden";
   const models = await Promise.all(
-    PLACEMENTS.map(async (placement) => [placement, (await loader.loadAsync(new URL(placement.file, folder).href)).scene] as const),
+    PLACEMENTS.filter((placement) => (placement.inside ?? false) === inside).map(
+      async (placement) => [placement, (await loader.loadAsync(new URL(placement.file, folder).href)).scene] as const,
+    ),
   );
   for (const [{ at, y = 0, scale = 1, instanced, node }, scene] of models) {
     const model = node ? scene.getObjectByName(node) : scene;

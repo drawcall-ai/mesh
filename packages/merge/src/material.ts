@@ -1,5 +1,5 @@
 import { bindless, type BindlessTextures } from "@drawcall/bindless";
-import { Fn, attribute, diffuseColor, float, mix, normalMap, positionLocal, storage, uint, uv, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, attribute, float, mix, normalMap, positionLocal, storage, uint, uv, vec2, vec3, vec4, vertexColor } from "three/tsl";
 import {
   EnvironmentNode,
   MeshBasicNodeMaterial,
@@ -170,11 +170,21 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
       // Shadow passes test alpha only through this, and three tests the map's alpha alone there.
       this.maskShadowNode = map.w.greaterThan(flags.x);
     }
+    const metalness = surface.x.mul(orm.z);
+    this.metalnessNode = metalness;
     const emissive = light.xyz.mul(has("emissiveMap") ? table.texel("emissiveMap").xyz : vec3(1));
-    // The lamps' irradiance reflected diffusely, which three would otherwise darken by AO with the rest of indirect light.
-    this.emissiveNode = interior?.irradiance ? emissive.add(diffuseColor.rgb.mul(interior.irradiance).div(Math.PI)) : emissive;
+    // The lamps' irradiance reflected diffusely, which three would otherwise darken by AO with the rest of indirect light:
+    // times the diffuse colour as three makes it, from the colour node as it is when the material compiles.
+    const { irradiance } = interior ?? {};
+    const diffuse = Fn(() => {
+      const color = vec3(this.colorNode.xyz).mul(vertexColors ? vertexColor().xyz : vec3(1));
+      return color
+        .mul(float(1).sub(metalness))
+        .mul(irradiance ?? vec3(0))
+        .div(Math.PI);
+    });
+    this.emissiveNode = irradiance ? emissive.add(diffuse()) : emissive;
     this.roughnessNode = light.w.mul(orm.y);
-    this.metalnessNode = surface.x.mul(orm.z);
     this.iorNode = flags.w;
     this.specularColorNode = specular.xyz;
     this.specularIntensityNode = specular.w;

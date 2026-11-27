@@ -11,8 +11,11 @@ import { MeshoptEncoder } from "meshoptimizer/encoder";
 /** A merged mesh's geometry and material table. */
 export type Geometry = Omit<BakedData, "images">;
 
-/** How an image file is written: lossy colour, data channels lossy at a higher quality, or one grey channel. */
-export type ImageKind = "colour" | "data" | "grey";
+/**
+ * How an image file is written: lossy colour, data channels lossy at a higher quality, one grey channel, or exactly,
+ * for baked light, which lossy compression would blotch where it is dim.
+ */
+export type ImageKind = "colour" | "data" | "grey" | "exact";
 
 /**
  * Per vertex array, how meshoptimizer stores it: its bytes per vertex as stored and its filter. Positions and uvs keep
@@ -163,14 +166,17 @@ export function fillOf(pixels: TextureImage["pixels"]): number[] | null {
   return Array.from(first.subarray(0, 4));
 }
 
-/** The entry of `image`, as image files `encodeImage` writes of its kind: the AO map grey, other linear data as data. */
+/**
+ * The entry of `image`, as image files `encodeImage` writes of its kind: the AO map grey, the lightmap, the other image
+ * given every level, exact, other linear data as data.
+ */
 export async function encodeImage(
   { pixels, ...image }: TextureImage,
   encodeFile: (texels: Uint8Array, width: number, height: number, kind: ImageKind) => Promise<Uint8Array>,
 ): Promise<Uint8Array> {
   const [first] = pixels;
   if (!(first instanceof Uint8Array)) throw new Error("@drawcall/mesh: a decoded texture cannot be stored again");
-  const kind = image.channels === 1 ? "grey" : image.srgb ? "colour" : "data";
+  const kind = image.channels === 1 ? "grey" : pixels.length > 1 ? "exact" : image.srgb ? "colour" : "data";
   const files = await Promise.all(
     pixels.map((level, mip) => {
       if (!(level instanceof Uint8Array)) throw new Error("@drawcall/mesh: a decoded texture cannot be stored again");

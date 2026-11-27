@@ -13,8 +13,8 @@ const HIDDEN = 0.5;
 const WORKGROUP = 64;
 
 const SHADER = /* wgsl */ `
-// Mode 0 traces AO, 1 the irradiance of the lights, direct and bounced once.
-struct Params { first: u32, count: u32, radius: f32, offset: f32, lights: u32, mode: u32 }
+// Mode 0 traces AO, 1 the irradiance of the lights direct, 2 bounced once, 3 both.
+struct Params { first: u32, count: u32, radius: f32, offset: f32, lights: u32, mode: u32, near: f32 }
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> bounds: array<f32>;
@@ -109,8 +109,9 @@ fn hash(input: vec3u) -> u32 {
   return v.x ^ v.y ^ v.z;
 }
 
-// The irradiance of the lights at point p of normal n, each as three lights a surface, where nothing comes between.
-fn direct(p: vec3f, n: vec3f, ray: vec2u) -> vec3f {
+// The irradiance of the lights at point p of normal n, each as three lights a surface, where nothing comes between,
+// none counted nearer than near.
+fn direct(p: vec3f, n: vec3f, ray: vec2u, near: f32) -> vec3f {
   var irradiance = vec3f(0.0);
   for (var l = 0u; l < params.lights; l++) {
     let at = lights[4u * l];
@@ -119,7 +120,7 @@ fn direct(p: vec3f, n: vec3f, ray: vec2u) -> vec3f {
     let to = at.xyz - p;
     let d = length(to);
     let lit = dot(n, to / d);
-    var falloff = 1.0 / max(pow(d, color.w), 0.01);
+    var falloff = 1.0 / max(pow(max(d, near), color.w), 0.01);
     if (at.w > 0.0) { falloff *= pow(saturate(1.0 - pow(d / at.w, 4.0)), 2.0); }
     if (spot.w > -1.5) { falloff *= smoothstep(spot.w, lights[4u * l + 3u].x, dot(-to / d, spot.xyz)); }
     if (lit <= 0.0 || falloff <= 0.0 || nearest(p, to / d, d * 0.999, ray).x <= d * 0.999) { continue; }
@@ -143,20 +144,23 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let y = cross(normal, x);
   let tangent = cos(angle) * x + sin(angle) * y;
   let bitangent = cross(normal, tangent);
-  if (params.mode == 1u) {
+  if (params.mode > 0u) {
     // Each ray that meets a surface brings back its diffuse share of the lights there.
     var bounced = vec3f(0.0);
     for (var r = 0u; r < ${RAYS}u; r++) {
       let d = directions[r].xyz;
       let direction = normalize(tangent * d.x + bitangent * d.y + normal * d.z);
       let hit = nearest(origin, direction, params.radius, vec2u(i, r));
-      if (hit.x > params.radius) { continue; }
+      if (hit.x > params.radius || params.mode == 1u) { continue; }
       let t = bitcast<u32>(hit.z);
       let face = normalize(cross(vertex(t, 1u) - vertex(t, 0u), vertex(t, 2u) - vertex(t, 0u)));
       let facing = select(face, -face, dot(face, direction) > 0.0);
-      bounced += shades[t].rgb * direct(origin + direction * hit.x + facing * params.offset, facing, vec2u(i, r + ${RAYS}u));
+      // Light bounced off surfaces right by a lamp, such as the inside of its shade, counted as from a little further:
+      // few rays meet them, each bringing back so much that the texels they land in stand out.
+      bounced += shades[t].rgb * direct(origin + direction * hit.x + facing * params.offset, facing, vec2u(i, r + ${RAYS}u), params.near);
     }
-    traced[i] = vec4f(direct(origin, normal, vec2u(i, 0u)) + bounced / ${RAYS}.0, 0.0);
+    let lit = select(vec3f(0.0), direct(origin, normal, vec2u(i, 0u), 0.0), params.mode != 2u);
+    traced[i] = vec4f(lit + bounced / ${RAYS}.0, 0.0);
     return;
   }
   var occluded = 0.0;
@@ -206,6 +210,8 @@ export class Tracer {
     /** How far off its surface a point traces, so as not to meet its own surface. */
     private readonly offset: number,
     private readonly lights: LightData[] = [],
+    /** How near a lamp light bounced off a surface counts it. */
+    private readonly near = 0,
   ) {
     const bvh = bvhOf(triangles);
     const upload = (data: Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>) => {
@@ -267,12 +273,13 @@ export class Tracer {
   }
 
   /**
-   * Per point of `points`, as `trace` takes them, the irradiance of the lights there, red, green and blue, directly and
-   * bounced once off the occluders' diffuse colours, in three's units of a light's colour times its intensity.
+   * Per point of `points`, as `trace` takes them, the irradiance of the lights there, red, green and blue, in three's
+   * units of a light's colour times its intensity: of what `reaches` it, direct light, light bounced once off the
+   * occluders' diffuse colours, or both.
    */
-  async light(points: ArrayLike<number>): Promise<Float32Array> {
+  async light(points: ArrayLike<number>, reaches: "direct" | "bounced" | "both" = "both"): Promise<Float32Array> {
     const origins = Float32Array.from(points, (v, i) => (i % 6 < 3 ? v + this.offset * points[i + 3] : v));
-    const rays = await this.traceAll(origins, 1);
+    const rays = await this.traceAll(origins, { direct: 1, bounced: 2, both: 3 }[reaches]);
     return rays.filter((_, i) => i % 4 < 3);
   }
 
@@ -312,6 +319,7 @@ export class Tracer {
         new Uint32Array(values, 0, 2).set([first, chunk]);
         new Float32Array(values, 8, 2).set([radius, this.offset]);
         new Uint32Array(values, 16, 2).set([this.lights.length, mode]);
+        new Float32Array(values, 24, 1).set([this.near]);
         device.queue.writeBuffer(params, 0, values);
         const encoder = device.createCommandEncoder();
         const pass = encoder.beginComputePass();

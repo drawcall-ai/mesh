@@ -21,10 +21,11 @@ export interface ReflectionOptions {
   /** Where the cubemap is captured, in the source's space. Defaults to the centre of the interior's bounds. */
   position?: [number, number, number];
   /**
-   * Project reflections onto the interior's bounds, which lines them up with the walls of a box-shaped room, rather than
-   * reflecting the room as if it were far away. Defaults to true.
+   * The box reflections are projected onto, which lines them up with its walls, rather than reflecting the room as if it
+   * were far away: the room's [min x, y, z, max x, y, z] in the source's space, true for the interior's bounds, which
+   * fit a single room, or false. Defaults to true.
    */
-  box?: boolean;
+  box?: boolean | [number, number, number, number, number, number];
 }
 
 /** What a load bakes, which keys its cache entries, and how its interior reflects, which it does at runtime. */
@@ -49,6 +50,8 @@ export function resolveOptions(ao: boolean | AOOptions | undefined, interior: bo
     throw new Error(`@drawcall/mesh: interior.reflections.resolution must be a power of two from 16 to 2048, got ${resolution}`);
   if (position && !(position.length === 3 && position.every(Number.isFinite)))
     throw new Error(`@drawcall/mesh: interior.reflections.position must be three finite coordinates, got ${JSON.stringify(position)}`);
+  if (Array.isArray(box) && !(box.length === 6 && box.every(Number.isFinite) && [0, 1, 2].every((k) => box[k] < box[k + 3])))
+    throw new Error(`@drawcall/mesh: interior.reflections.box must be [min x, y, z, max x, y, z], each min below its max, got ${JSON.stringify(box)}`);
   return {
     baking: resolveBaking(ao === true || ao === undefined ? {} : ao, true, lamps),
     reflections: reflections === false ? null : { resolution, position: position ?? null, box },

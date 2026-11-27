@@ -320,3 +320,37 @@ function bytesOf({ values }: Level, encode: (value: number) => number): Uint8Arr
   for (let i = 0; i < values.length; i++) bytes[i] = Math.round(encode(Math.min(1, Math.max(0, values[i]))) * 255);
   return bytes;
 }
+
+/**
+ * `traced`, a value per texel of `texels`, each the mean of those within `radius` texels of the same chart, unknown
+ * ones (NaN) left out: twice across rows then columns, near a Gaussian. Light bounced once varies slowly, and a
+ * texel's rays alone leave it noisy.
+ */
+export function blurred({ width, height, indices, charts }: Texels, traced: Float32Array, radius: number): Float32Array {
+  const grid = new Float32Array(width * height).fill(NaN);
+  indices.forEach((texel, i) => (grid[texel] = traced[i]));
+  // Along each line of `count` texels `step` apart from `first`, the box mean within each run of known texels of one chart.
+  const line = (first: number, count: number, step: number) => {
+    const sums = new Float64Array(count + 1);
+    for (let start = 0; start < count;) {
+      const chart = charts[first + start * step];
+      let end = start;
+      while (end < count && !Number.isNaN(grid[first + end * step]) && charts[first + end * step] === chart) end++;
+      if (end === start) {
+        start++;
+        continue;
+      }
+      for (let i = start; i < end; i++) sums[i + 1] = sums[i] + grid[first + i * step];
+      for (let i = start; i < end; i++) {
+        const [low, high] = [Math.max(start, i - radius), Math.min(end, i + radius + 1)];
+        grid[first + i * step] = (sums[high] - sums[low]) / (high - low);
+      }
+      start = end;
+    }
+  };
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = 0; y < height; y++) line(y * width, width, 1);
+    for (let x = 0; x < width; x++) line(x, height, width);
+  }
+  return Float32Array.from(indices, (texel, i) => (Number.isNaN(traced[i]) ? NaN : grid[texel]));
+}

@@ -1,11 +1,11 @@
 ---
 name: mesh
-description: Merge a static three.js scene (primitives and loaded models with PBR materials and textures) into as few draw calls as possible with @drawcall/mesh's CachedMeshLoader, optionally baking ambient occlusion, for WebGPURenderer, cached with @drawcall/cache. Use when a static scene draws too many calls, holds too much texture memory, or needs baked AO; not for animated, skinned or individually culled and picked objects.
+description: Merge a static three.js scene (primitives and loaded models with PBR materials and textures) into as few draw calls as possible with @drawcall/mesh's CachedMeshLoader, optionally baking ambient occlusion outdoors, or for a building's interior AO through its windows, a lamp lightmap and room reflections, for WebGPURenderer, cached with @drawcall/cache. Use when a static scene draws too many calls, holds too much texture memory, or needs baked AO or interior lighting; not for animated, skinned or individually culled and picked objects.
 ---
 
 # @drawcall/mesh
 
-`CachedMeshLoader` turns a static scene into a `MergedMesh`: a group with one mesh per draw. Every standard material lands in a material table that one draw reads per vertex, so a room, a building or a level of dozens of textured materials draws in one call, and its textures are compressed on the GPU as BC7 or ASTC blocks of a byte per texel. With `ao`, it also bakes ambient occlusion over the merged geometry, which the merged materials apply to indirect light. It suits scenery that never moves. Merged objects cannot move, hide, be culled or be picked one by one, so keep those as ordinary meshes beside the merged mesh; three culls each draw as a whole, so split a large world, such as a town, into a load per area. It draws with `WebGPURenderer` on WebGPU only.
+`CachedMeshLoader` turns a static scene into a `MergedMesh`: a group with one mesh per draw. Every standard material lands in a material table that one draw reads per vertex, so a room, a building or a level of dozens of textured materials draws in one call, and its textures are compressed on the GPU as BC7 or ASTC blocks of a byte per texel. With `ao` it also bakes ambient occlusion, and with `interior` a building's indoor lighting (see Choose what to bake). It suits scenery that never moves. Merged objects cannot move, hide, be culled or be picked one by one, so keep those as ordinary meshes beside the merged mesh; three culls each draw as a whole, so split a large world, such as a town, into a load per area. It draws with `WebGPURenderer` on WebGPU only.
 
 ## Write the load
 
@@ -22,7 +22,7 @@ const merged = await new CachedMeshLoader().loadAsync({
 scene.add(merged);
 ```
 
-Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: it merges each load in Node during development and builds, and pages read the result without running `source`. Write one literal load per scene, with `source` inline and importing what it uses dynamically, as the cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` explains; editing the source's modules, or the `ao` option, merges again. Under a Vite `base`, pass the cache's URL, as in ``new CachedMeshLoader(manager, { basePath: `${import.meta.env.BASE_URL}_cache/` })``. A page that misses merges the scene itself, and bakes its AO, on its own GPU; unwrapping the AO map then blocks its main thread for seconds on a building, so let the plugin warm loads with AO. `source` gets the loader's `LoadingManager`, which it may load the scene's files through.
+Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: it merges each load in Node during development and builds, and pages read the result without running `source`. Write one literal load per scene, with `source` inline and importing what it uses dynamically, as the cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` explains; editing the source's modules, or a baking option, merges again. Under a Vite `base`, pass the cache's URL, as in ``new CachedMeshLoader(manager, { basePath: `${import.meta.env.BASE_URL}_cache/` })``. A page that misses merges the scene itself, and bakes its AO, on its own GPU; unwrapping the AO map then blocks its main thread for seconds on a building, so let the plugin warm loads with AO. `source` gets the loader's `LoadingManager`, which it may load the scene's files through.
 
 ## Build the source
 
@@ -32,7 +32,7 @@ Return the scene with its textures loaded: await the loaders, since the merge re
 manager.setURLModifier((url) => (url.startsWith("blob:") ? url : publicURL(new URL(url).pathname)));
 ```
 
-glTF models load with `GLTFLoader` as they are, meshopt-compressed and quantized ones included. World transforms and draw ranges are baked in, and instanced meshes give a copy per instance. Hidden objects and materials are left out, and render order, layers, and a scene's background and environment do not carry over. Anything but plain static meshes, such as lines, LODs, skinned meshes, lights or cameras, is refused with an error that names it: add lights and cameras beside the merged mesh. Faces of different materials that overlap in one plane z-fight once merged into one draw, where their order is no longer fixed: separate them in the model, such as by a millimetre.
+glTF models load with `GLTFLoader` as they are, meshopt-compressed and quantized ones included. World transforms and draw ranges are baked in, and instanced meshes give a copy per instance. Hidden objects and materials are left out, and render order, layers, and a scene's background and environment do not carry over. Anything but plain static meshes, such as lines, LODs, skinned meshes, lights or cameras, is refused with an error that names it: add lights and cameras beside the merged mesh. An interior's point and spot lights are the exception, baked as its lamps. Faces of different materials that overlap in one plane z-fight once merged into one draw, where their order is no longer fixed: separate them in the model, such as by a millimetre.
 
 What a material is decides its draw:
 
@@ -42,13 +42,31 @@ What a material is decides its draw:
 
 Textures are stretched to the smallest power-of-two square that holds them, never shrunk, so a 2048×1024 map stores as 2048². Without resource tables (see Draw it), each combination of size, colour space, mip levels and sampler needs a texture array of its own, and a shader samples only a few: keep a scene's textures to a few sizes and samplers, or the first draw fails.
 
-## Bake ambient occlusion
+## Choose what to bake
 
-`ao` bakes ambient occlusion among the scene's opaque triangles over the merged mesh. Use it for static scenes that have no AO of their own, such as buildings and rooms modelled in code, kitbashed from parts or set with imported models: contact shadows where parts meet ground them. Any geometry works, open or closed, overlapping or not, coarse walls beside finely tessellated scans. Transparent materials and materials kept as they are neither occlude nor receive AO; alpha-tested ones occlude where alpha testing keeps them.
+`{ source }` alone merges without baking. Then decide per load:
 
-AO darkens only indirect light, from hemisphere lights and the environment, the way three applies an `aoMap`: a scene lit mostly by a strong sun shows little of it, so give the sky and environment light a fair share. Scale `radius` and `density` with the scene's units: `density` is AO texels per unit on large surfaces. The AO map grows with the area of the surfaces near something that darkens them, up to 8192 texels a side, past which the bake lowers the density, warning, which softens their contact shadows: a lower `density` keeps a large scene's map smaller. Give the scene its ground in the source: a house without one floats, with no contact shadow along its base.
+- **Outdoors, or any scene lit from outside it** (a building's exterior, a garden, a street): `ao: true`. AO darkens indirect light, from hemisphere lights and the environment, within `radius` of each point: contact shadows where parts meet ground them.
+- **The inside of a building** (its rooms, floors, inner wall faces, furniture and lamps): load it apart from the outside, with `interior: true`. Give the outside load the walls' outer faces, reveals, sills and frames, the interior load the inner faces. The interior's AO is the share of each point's view that leaves through its openings, however far, so the sky's light dims deep in a room; glass and other transparent materials count as open. Its point and spot lights bake into a lightmap, direct light and one bounce with their shadows, and leave the scene. It reflects its own room in a cubemap rather than the scene's environment, which is the outside.
+- **Neither suits** a scene that moves, or one whose AO or light is already in its textures: bake nothing.
 
-`occlusion` on the merged mesh reads the AO, for views of AO alone or shading of your own, and `aoIntensity` scales how much of it the materials apply, such as 0 to compare without it.
+The sun is never baked: a directional light with a shadow map lights both loads and shines through the windows. Light from outside does not bounce indoors, so by day a room is lit by the sky through its openings, the sun's patches and its lamps.
+
+| Option | Default | What it trades |
+| --- | --- | --- |
+| `ao.radius` | 1 | How far occluders darken outdoors, in the scene's units: wider reaches farther, softer shadows. An interior takes none: its AO reaches out through its openings. |
+| `ao.density` | 50 | Texels per unit on large surfaces, for AO and lamplight alike: sharper contact shadows and lamp shadows for a larger map. |
+| `interior.lamps` | true | Bake the lamps; false leaves the source no lights to have. |
+| `interior.reflections` | true | Reflect the room; false reflects nothing, saving the cubemap and its capture. |
+| `interior.reflections.resolution` | 256 | The cubemap's face size: sharper reflections for more memory and a slower capture. |
+| `interior.reflections.position` | the interior's centre | Where it is captured, in the source's space: put it in the room you show most. |
+| `interior.reflections.box` | true | The box reflections are projected onto, `[min x, y, z, max x, y, z]` in the source's space, so that they line up with its walls; true takes the interior's bounds, which fit one room only; false reflects the room as if it were far away. |
+
+A misspelt or out-of-range option fails the load with an error that names it. Baking options key the cache, so changing one bakes again; reflections are captured at runtime and do not.
+
+Scale `radius` and `density` with the scene's units. The map grows with the area of surfaces near something that darkens them, and an interior's every lit surface, up to 8192 texels a side, past which the bake lowers the density, warning: a lower `density` keeps a large scene's map smaller. Give an outside scene its ground in the source: a house without one floats. Transparent materials and materials kept as they are neither occlude nor receive; alpha-tested ones occlude where alpha testing keeps them. A lamp needs room around it: light bounced off its own shade counts as from a quarter of a radius away, and the brightest 1 % of the lightmap clips.
+
+On the merged mesh, `occlusion` reads the AO, for views of AO alone or shading of your own, and `aoIntensity` scales how much the materials apply. An interior's `lampIntensity` dims its baked lamps, 0 turning them off, and its `reflections` holds the probe: `update(renderer, scene)` captures the room again, such as when the light outside changes, and `intensity` scales it. The lightmap adds to the materials' light without AO, which darkens only the light from outside.
 
 ## Shade merged materials
 
