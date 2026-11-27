@@ -48,7 +48,9 @@ function scene(): Group {
 const triangles = (geometry: BufferGeometry) => (geometry.index?.count ?? 0) / 3;
 const shape = (merged: MergedMesh) => ({
   materials: merged.materials,
-  meshes: merged.children.map((child) => (child instanceof Mesh ? [child.material.type, triangles(child.geometry), child.geometry.hasAttribute("aoUv")] : [])),
+  meshes: merged.children.map((child) =>
+    child instanceof Mesh ? [child.material.type, triangles(child.geometry), child.geometry.hasAttribute("bakedUv")] : [],
+  ),
   occluded: merged.occlusion !== null,
 });
 
@@ -85,7 +87,7 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   const total = (merged: MergedMesh) => merged.children.reduce((sum, child) => sum + (child instanceof Mesh ? triangles(child.geometry) : 0), 0);
   for (const mesh of baked.children) {
     if (!(mesh instanceof Mesh && mesh.material instanceof MergedMaterial)) throw new Error("the merged mesh draws no table");
-    expect(mesh.geometry.getAttribute("aoUv").count).toBe(mesh.geometry.getAttribute("position").count);
+    expect(mesh.geometry.getAttribute("bakedUv").count).toBe(mesh.geometry.getAttribute("position").count);
   }
   expect(baked.occlusion).not.toBeNull();
   expect(plain.occlusion).toBeNull();

@@ -48,13 +48,14 @@ export class MergedMesh extends Group {
       merged.textures.map((texture) => textureOf(merged.format, texture)),
     );
     this.materials = merged.materials.map(({ name, userData }) => ({ name, userData }));
-    this.occlusion = merged.aoMap === null ? null : this.table.sample(merged.aoMap, attribute<"vec2">("aoUv", "vec2")).x.mul(attribute<"float">("ao", "float"));
+    this.occlusion =
+      merged.bakedMap === null ? null : this.table.sample(merged.bakedMap, attribute<"vec2">("bakedUv", "vec2")).x.mul(attribute<"vec4">("baked", "vec4").x);
     const applied = this.occlusion && mix(float(1), this.occlusion, this.aoIntensity);
     const loader = new MaterialLoader();
     for (const batch of merged.batches) {
       const { material } = batch;
       if ("state" in material) {
-        const mesh = new Mesh(geometryOf(batch), new MergedMaterial(this.table, material.state, batch.color !== null, batch.aoUv && applied));
+        const mesh = new Mesh(geometryOf(batch), new MergedMaterial(this.table, material.state, batch.color !== null, batch.bakedUv && applied));
         // The draw casts and receives where any of its materials does; the material table does the rest per material.
         const ids = new Set(batch.materialId);
         mesh.castShadow = merged.materials.some((m, id) => ids.has(id) && m.castShadow);
@@ -99,13 +100,10 @@ function depthFirst(state: Record<string, number | boolean>): boolean {
 
 function geometryOf(batch: BatchData): BufferGeometry {
   const geometry = new BufferGeometry().setIndex(new BufferAttribute(batch.index, 1));
-  // Colours and places in the AO map are stored normalized. AO, a byte per vertex, draws as a float, as three draws an
-  // attribute of one component in 32 bits only, which a vertex takes at least anyway.
+  // Colours, places in the baked map and baked signals are stored normalized.
   for (const [name, size] of VERTEX_ARRAYS) {
     const array = batch[name];
-    if (!array) continue;
-    const drawn = name === "ao" ? Float32Array.from(array, (v) => v / 255) : array;
-    geometry.setAttribute(name, new BufferAttribute(drawn, size, name === "color" || name === "aoUv"));
+    if (array) geometry.setAttribute(name, new BufferAttribute(array, size, name === "color" || name === "bakedUv" || name === "baked"));
   }
   geometry.computeBoundingSphere();
   return geometry;

@@ -20,7 +20,7 @@ files=$(tar -tzf "$tarball")
 for file in package/dist/index.js package/dist/node.js package/dist/index.d.ts package/skills/mesh/SKILL.md package/README.md package/LICENSE; do
   echo "$files" | grep -qx "$file" || { echo "$tarball lacks $file" >&2; exit 1; }
 done
-if tar -xzOf "$tarball" | grep -qE "workspace:|[\"']@drawcall/(merge|ao|bindless)[\"'/]"; then
+if tar -xzOf "$tarball" | grep -qE "workspace:|[\"']@drawcall/(merge|bake|bindless)[\"'/]"; then
   echo "$tarball names the workspace's internal packages instead of bundling them" >&2
   exit 1
 fi

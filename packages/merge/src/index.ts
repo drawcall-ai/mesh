@@ -5,7 +5,7 @@ export {
   rebatch,
   VERTEX_ARRAYS,
   type VertexArray,
-  type AOMapData,
+  type BakedMap,
   type BakedData,
   type BatchData,
   type BlockFormat,

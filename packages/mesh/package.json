@@ -48,7 +48,7 @@
     "three": ">=0.187.0 <0.188.0"
   },
   "devDependencies": {
-    "@drawcall/ao": "workspace:*",
+    "@drawcall/bake": "workspace:*",
     "@drawcall/bindless": "workspace:*",
     "@drawcall/cache": "^0.9.0",
     "@drawcall/merge": "workspace:*",

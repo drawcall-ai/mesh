@@ -2,7 +2,7 @@
 // JS glue imports node:module for Node, which bundlers warn about in every app that bundles it for browsers, so
 // src/unwrap.ts instantiates the binary itself, as @drawcall/lod does.
 //
-//   pnpm --filter @drawcall/ao xatlas
+//   pnpm --filter @drawcall/bake xatlas
 //
 import { readFile, writeFile } from "node:fs/promises";
 import { deflateRawSync } from "node:zlib";

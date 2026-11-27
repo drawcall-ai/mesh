@@ -28,9 +28,8 @@ const STORED = {
   color: { bytes: 4, filter: "NONE", bits: 0 },
   // A uint16 per vertex, padded to the codec's 4 bytes.
   materialId: { bytes: 4, filter: "NONE", bits: 0 },
-  aoUv: { bytes: 4, filter: "NONE", bits: 0 },
-  // A byte per vertex, padded to the codec's 4 bytes.
-  ao: { bytes: 4, filter: "NONE", bits: 0 },
+  bakedUv: { bytes: 4, filter: "NONE", bits: 0 },
+  baked: { bytes: 4, filter: "NONE", bits: 0 },
 } as const satisfies Record<VertexArray, { bytes: number; filter: string; bits: number }>;
 type ArrayName = VertexArray | "index";
 
@@ -43,7 +42,7 @@ interface GeometryHeader {
   textures: ((Omit<TextureImage, "pixels"> & { fill: number[] }) | null)[];
   /** Each batch, its counts of vertices and indices, and its arrays as files. */
   batches: (Omit<BatchData, ArrayName> & { vertices: number; indices: number; arrays: Partial<Record<ArrayName, number>> })[];
-  aoMap: number | null;
+  bakedMap: number | null;
 }
 
 /** A texture, the texels of each mip level it is given as an image file. */
@@ -62,7 +61,7 @@ export interface SourceFile {
 }
 
 /** The geometry entry of a merged mesh of `images`, with those of a single colour in it. */
-export async function encodeGeometry({ materials, batches, aoMap }: Geometry, images: readonly TextureImage[]): Promise<Uint8Array> {
+export async function encodeGeometry({ materials, batches, bakedMap }: Geometry, images: readonly TextureImage[]): Promise<Uint8Array> {
   const textures = images.map(({ pixels, ...image }) => {
     const fill = fillOf(pixels);
     return fill ? { ...image, fill } : null;
@@ -85,7 +84,7 @@ export async function encodeGeometry({ materials, batches, aoMap }: Geometry, im
             ? MeshoptEncoder.encodeFilterExp(array, vertices, size, bits)
             : filter === "OCTAHEDRAL" && array instanceof Float32Array
               ? MeshoptEncoder.encodeFilterOct(widened(array, vertices), vertices, size, bits)
-              : name === "materialId" || name === "ao"
+              : name === "materialId"
                 ? bytes(Uint32Array.from(array))
                 : bytes(array);
         arrays[name] = files.push(MeshoptEncoder.encodeVertexBuffer(filtered, vertices, size)) - 1;
@@ -93,7 +92,7 @@ export async function encodeGeometry({ materials, batches, aoMap }: Geometry, im
       arrays.index = files.push(MeshoptEncoder.encodeIndexBuffer(bytes(batch.index), batch.index.length, 4)) - 1;
       return { material: batch.material, vertices, indices: batch.index.length, arrays };
     }),
-    aoMap,
+    bakedMap,
   };
   return gzip(pack(header, files));
 }
@@ -135,9 +134,9 @@ export async function decodeGeometry(stored: Uint8Array): Promise<{ geometry: Ge
       tangent: units(decoded("tangent"), 4),
       uv: floats(decoded("uv")),
       color: decoded("color"),
-      materialId: widenedBack(ids, (data) => Uint16Array.from(data)),
-      aoUv: shorts(decoded("aoUv")),
-      ao: widenedBack(decoded("ao"), (data) => Uint8Array.from(data)),
+      materialId: ids && Uint16Array.from(new Uint32Array(ids.buffer)),
+      bakedUv: shorts(decoded("bakedUv")),
+      baked: decoded("baked"),
       index,
     };
   });
@@ -148,7 +147,7 @@ export async function decodeGeometry(stored: Uint8Array): Promise<{ geometry: Ge
     for (let i = 0; i < pixels.length; i++) pixels[i] = fill[i % 4];
     return { ...image, pixels: [pixels] };
   });
-  return { geometry: { materials: header.materials, batches, aoMap: header.aoMap }, textures };
+  return { geometry: { materials: header.materials, batches, bakedMap: header.bakedMap }, textures };
 }
 
 /** The colour of every texel of an image given its first level alone, if they all have one. */
@@ -253,11 +252,6 @@ function reordered(batch: BatchData): BatchData {
     if (to < vertices) from[to] = source;
   });
   return rebatch(batch, index, from);
-}
-
-/** A one-component array stored widened to 32 bits, as `make` narrows it back. */
-function widenedBack<T>(data: Uint8Array | null, make: (data: Uint32Array) => T): T | null {
-  return data && make(new Uint32Array(data.buffer));
 }
 
 /** `array`'s bytes. */

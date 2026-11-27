@@ -52,7 +52,7 @@ importers:
         specifier: ^8.3.5
         version: 8.4.0(@types/node@24.19.4)
 
-  packages/ao:
+  packages/bake:
     dependencies:
       '@drawcall/merge':
         specifier: workspace:*
@@ -154,9 +154,9 @@ importers:
         specifier: 0.35.5
         version: 0.35.5(@types/node@24.19.4)
     devDependencies:
-      '@drawcall/ao':
+      '@drawcall/bake':
         specifier: workspace:*
-        version: link:../ao
+        version: link:../bake
       '@drawcall/bindless':
         specifier: workspace:*
         version: link:../bindless

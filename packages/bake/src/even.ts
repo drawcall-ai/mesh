@@ -3,8 +3,8 @@ import type { Tracer } from "./trace/tracer.ts";
 
 /** AO below which a triangle's samples count as dark: what the map's bytes store as 0 to 3. */
 const DARK = 4 / 255;
-/** Samples per radius along a triangle's longest side, and at most along it. */
-const [PER_RADIUS, MOST] = [4, 16];
+/** Samples per radius along a triangle's longest side. */
+const PER_RADIUS = 4;
 
 /**
  * Per receiver, its triangles of those `sampled` gives whose AO is even throughout, with that AO: 1 for those every
@@ -30,7 +30,7 @@ export async function evenTriangles(
       if (!sampled(b, t)) return [0, 0];
       const v = [index[3 * t], index[3 * t + 1], index[3 * t + 2]];
       const longest = Math.max(...[0, 1, 2].map((q) => Math.hypot(...[0, 1, 2].map((k) => p[3 * v[q] + k] - p[3 * v[(q + 1) % 3] + k]))));
-      const steps = Math.min(MOST, Math.max(1, Math.ceil((longest / radius) * PER_RADIUS)));
+      const steps = Math.max(1, Math.ceil((longest / radius) * PER_RADIUS));
       const first = points.length / 6;
       for (let i = 0; i <= steps; i++)
         for (let j = 0; i + j <= steps; j++) {

@@ -115,7 +115,7 @@ test("tells the AO bake how much of each alpha-tested triangle alpha testing kee
   let shares: (Float32Array | null)[] = [];
   await build(scene(), renderer, async (batches, coverage) => {
     shares = coverage;
-    return { batches, aoMap: { width: 16, height: 16, levels: [new Uint8Array(256)] } };
+    return { batches, map: { width: 16, height: 16, channels: 1, levels: [new Uint8Array(256)] } };
   });
   // The two leaves, whose map is a checker of opaque and clear squares; the other batches test no alpha.
   const cut = shares.filter((share) => share !== null);

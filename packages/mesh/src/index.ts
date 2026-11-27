@@ -1,5 +1,5 @@
 export { CachedMeshLoader, type CachedMeshLoaderOptions, type MeshRequest } from "./loader.ts";
-export type { AOOptions } from "@drawcall/ao/options";
+export type { AOOptions } from "@drawcall/bake/options";
 export { MergedMesh, MergedMaterial, materialId, type MaterialInfo } from "@drawcall/merge";
 export { bindlessDevice, type BindlessOptions } from "@drawcall/bindless";
 export { bindless, type BindlessTextures } from "./bindless.ts";

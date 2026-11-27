@@ -23,20 +23,22 @@ export interface MergedData {
   materials: MaterialData[];
   textures: TextureData[];
   batches: BatchData[];
-  /** Index into `textures` of the AO map, which batches with `aoUv` and `ao` sample, if any. */
-  aoMap: number | null;
+  /** Index into `textures` of the baked map, which batches with `bakedUv` and `baked` sample, if any. */
+  bakedMap: number | null;
 }
 
 /**
- * Ambient occlusion over a merged mesh's surfaces as baked: a `width`×`height` map of a byte per texel, 0 (occluded)
- * to 255 (open), in rows from v = 0, which table materials apply to indirect light, times each vertex's own. Its sides
- * are multiples of 4, as block compression needs.
+ * A signal baked over a merged mesh's surfaces, in the texels of a `width`×`height` map for large triangles and at the
+ * vertices of small ones, as `baked`: a byte per channel, 0 to 255 for 0 to 1, in rows from v = 0, which the vertex's
+ * multiplies. Ambient occlusion takes one channel, from 0 (occluded) to 1 (open), which table materials apply to
+ * indirect light. Its sides are multiples of 4, as block compression needs.
  */
-export interface AOMapData {
+export interface BakedMap {
   width: number;
   height: number;
+  channels: 1 | 4;
   /** Its mip levels' texels, from the finest down to 1×1, the finest few averaging every chart apart from the others. */
-  levels: Uint8Array[];
+  levels: Uint8Array<ArrayBuffer>[];
 }
 
 /** One table row: a source material with the shadow flags of the meshes that used it. */
@@ -126,8 +128,8 @@ export const VERTEX_ARRAYS = [
   ["uv", 2],
   ["color", 4],
   ["materialId", 1],
-  ["aoUv", 2],
-  ["ao", 1],
+  ["bakedUv", 2],
+  ["baked", 4],
 ] as const;
 export type VertexArray = (typeof VERTEX_ARRAYS)[number][0];
 
@@ -148,13 +150,13 @@ export interface BatchData {
   color: Uint8Array | null;
   /** Each vertex's material ID, for table batches. */
   materialId: Uint16Array | null;
-  /** Each vertex's place in the AO map, normalized: 0 to 65535 for 0 to 1, for table batches that sample it. */
-  aoUv: Uint16Array | null;
+  /** Each vertex's place in the baked map, normalized: 0 to 65535 for 0 to 1, for table batches that sample it. */
+  bakedUv: Uint16Array | null;
   /**
-   * Each vertex's AO, normalized: 0 to 255 for 0 to 1, which multiplies the AO map's, for table batches that sample
-   * it: a triangle's AO is either at its corners, its place in the map open, or in the map, its corners at 1.
+   * Each vertex's baked signal, four channels normalized: 0 to 255 for 0 to 1, which multiply the baked map's: a
+   * triangle's signal is either at its corners, its place in the map 1, or in the map, its corners at 1.
    */
-  ao: Uint8Array | null;
+  baked: Uint8Array | null;
   index: Uint32Array;
 }
 
@@ -175,8 +177,8 @@ export function rebatch(batch: BatchData, index: Uint32Array, from: ArrayLike<nu
     uv: batch.uv && gather("uv", batch.uv, floats),
     color: batch.color && gather("color", batch.color, bytes),
     materialId: batch.materialId && gather("materialId", batch.materialId, shorts),
-    aoUv: batch.aoUv && gather("aoUv", batch.aoUv, shorts),
-    ao: batch.ao && gather("ao", batch.ao, bytes),
+    bakedUv: batch.bakedUv && gather("bakedUv", batch.bakedUv, shorts),
+    baked: batch.baked && gather("baked", batch.baked, bytes),
     index,
   };
 }

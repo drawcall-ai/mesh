@@ -6,7 +6,7 @@ import type { Recipe } from "./table.ts";
  * The texels of `recipe` as RGBA8 bytes, `size`² in rows from v = 0: each source sampled where three samples it at the
  * texel's centre, through its own sampler, and stretched over the square. Constants are values as three samples them.
  */
-export async function bake(renderer: WebGPURenderer, { size, srgb, channels }: Recipe): Promise<Uint8Array<ArrayBuffer>> {
+export async function draw(renderer: WebGPURenderer, { size, srgb, channels }: Recipe): Promise<Uint8Array<ArrayBuffer>> {
   // Rows of a render target run from its top, which fragment coordinates count from, as v counts from a texture's first
   // row.
   const uv = screenCoordinate.xy.div(size);

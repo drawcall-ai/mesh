@@ -7,49 +7,33 @@ import { VERTEX_ARRAYS, type BatchData, type VertexArray } from "@drawcall/merge
 const MENDED = 1e-4;
 
 /**
- * `batches` with every triangle longer than two cells cut into the cells of a grid `cell` wide, so that the parts of a
- * large surface far from everything can be told apart from the parts near something. Each edge is cut where it crosses
- * a grid plane, at a point computed from its two ends alone, so that two cut triangles sharing an edge share its
- * points; the triangles they leave T-junctions with are for `mend` to split. New vertices interpolate every array.
+ * `batch` with the triangles `split` gives halved across all three sides, into four: two triangles sharing a side
+ * share its middle, and the T-junctions left with triangles kept whole are for `mend` to split. New vertices
+ * interpolate every array. `kept` gives each triangle the triangle of `batch` it is, or -1 for a quarter.
  */
-export function cut(batches: BatchData[], cell: number): Pieces[] {
-  // Smaller triangles take few texels whether or not they are open.
-  const large = (p: Float32Array, a: number, b: number, c: number) =>
-    [0, 1, 2].some((k) => Math.max(p[3 * a + k], p[3 * b + k], p[3 * c + k]) - Math.min(p[3 * a + k], p[3 * b + k], p[3 * c + k]) > 2 * cell);
-  return batches.map((batch) => new Remesher(batch).cut(large, cell));
+export function halve(batch: BatchData, split: (triangle: number) => boolean): { batch: BatchData; kept: Int32Array } {
+  const halved = new Remesher(batch).halve(split);
+  return { batch: halved.batch, kept: Int32Array.from(halved.origins, (t, i) => (halved.whole[i] ? t : -1)) };
 }
 
 /**
- * `pieces` with T-junctions split and triangles thinner than a share of `radius` left out, as `Remesher.mend` does, in
- * the scene's units, as the radius is; each piece still knows the triangle it came from.
+ * `batch` with T-junctions split and triangles thinner than a share of `radius` left out, as `Remesher.mend` does, in
+ * the scene's units, as the radius is.
  */
-export function mend(pieces: Pieces[], radius: number): Pieces[] {
-  return pieces.map(({ batch, origins }) => {
-    const mended = new Remesher(batch).mend(radius * MENDED);
-    return { batch: mended.batch, origins: mended.origins.map((t) => origins[t]) };
-  });
+export function mend(batch: BatchData, radius: number): Pieces {
+  return new Remesher(batch).mend(radius * MENDED);
 }
 
 /**
  * A batch remeshed, its vertices those it had and new ones after them, and per triangle the triangle of the batch it
  * came from.
  */
-export interface Pieces {
+interface Pieces {
   batch: BatchData;
   origins: Uint32Array;
 }
 
-/** A polygon's corner: a vertex, and the original edges of its triangle that it lies on. */
-interface Corner {
-  v: number;
-  on: [number, number][];
-}
-
-/** The original edge that the side between corners `a` and `b` lies on, if any. */
-const sideOf = (a: Corner, b: Corner): [number, number] | null =>
-  a.on.find(([x, y]) => b.on.some(([u, w]) => (x === u && y === w) || (x === w && y === u))) ?? null;
-
-/** One batch as its triangles are cut or mended, on vertices it adds to as it goes. */
+/** One batch as its triangles are halved or mended, on vertices it adds to as it goes. */
 class Remesher {
   /** The batch's vertex arrays as they grow, those it has. */
   private readonly values: { position: number[]; normal: number[] } & Partial<Record<VertexArray, number[]>>;
@@ -69,45 +53,32 @@ class Remesher {
     this.count = batch.position.length / 3;
   }
 
-  cut(large: (p: Float32Array, a: number, b: number, c: number) => boolean, cell: number): Pieces {
+  /** The batch with the triangles `split` gives cut in four at the middles of their sides, and which are whole. */
+  halve(split: (triangle: number) => boolean): Pieces & { whole: Uint8Array } {
     const { index } = this.batch;
     const out: number[] = [];
     const origins: number[] = [];
-    const fan = (polygon: Corner[], origin: number) => {
-      for (let i = 1; i + 1 < polygon.length; i++) {
-        out.push(polygon[0].v, polygon[i].v, polygon[i + 1].v);
-        origins.push(origin);
-      }
+    const whole: number[] = [];
+    const middle = (a: number, b: number) => {
+      const key = `${Math.min(a, b)} ${Math.max(a, b)}`;
+      let v = this.made.get(key);
+      if (v === undefined) this.made.set(key, (v = this.between(Math.min(a, b), Math.max(a, b), 0.5)));
+      return v;
     };
-    for (let t = 0; t < index.length; t += 3) {
-      const [a, b, c] = [index[t], index[t + 1], index[t + 2]];
-      const triangle: Corner[] = [
-        {
-          v: a,
-          on: [
-            [c, a],
-            [a, b],
-          ],
-        },
-        {
-          v: b,
-          on: [
-            [a, b],
-            [b, c],
-          ],
-        },
-        {
-          v: c,
-          on: [
-            [b, c],
-            [c, a],
-          ],
-        },
-      ];
-      if (large(this.batch.position, a, b, c)) for (const polygon of this.clip(triangle, cell)) fan(polygon, t / 3);
-      else fan(triangle, t / 3);
+    for (let t = 0; t < index.length / 3; t++) {
+      const [a, b, c] = [index[3 * t], index[3 * t + 1], index[3 * t + 2]];
+      if (!split(t)) {
+        out.push(a, b, c);
+        origins.push(t);
+        whole.push(1);
+        continue;
+      }
+      const [ab, bc, ca] = [middle(a, b), middle(b, c), middle(c, a)];
+      out.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
+      origins.push(t, t, t, t);
+      whole.push(0, 0, 0, 0);
     }
-    return this.output(out, origins);
+    return { ...this.output(out, origins), whole: Uint8Array.from(whole) };
   }
 
   /**
@@ -196,61 +167,6 @@ class Remesher {
     return { batch, origins: Uint32Array.from(origins) };
   }
 
-  /** `polygon` clipped into the cells of the grid, by the planes of x, then y, then z, each in ascending order. */
-  private clip(polygon: Corner[], cell: number): Corner[][] {
-    let polygons = [polygon];
-    for (let axis = 0; axis < 3; axis++) {
-      const next: Corner[][] = [];
-      for (let piece of polygons) {
-        const values = piece.map(({ v }) => this.coordinate(v, axis));
-        for (let k = Math.floor(Math.min(...values) / cell) + 1; k * cell < Math.max(...values); k++) {
-          const [below, above] = this.split(piece, axis, k * cell);
-          if (below.length >= 3) next.push(below);
-          piece = above;
-        }
-        if (piece.length >= 3) next.push(piece);
-      }
-      polygons = next;
-    }
-    return polygons;
-  }
-
-  /** `polygon` split by the plane where coordinate `axis` is `at`: its part below and its part above. */
-  private split(polygon: Corner[], axis: number, at: number): [Corner[], Corner[]] {
-    const below: Corner[] = [],
-      above: Corner[] = [];
-    polygon.forEach((corner, i) => {
-      const next = polygon[(i + 1) % polygon.length];
-      const [here, there] = [this.coordinate(corner.v, axis) - at, this.coordinate(next.v, axis) - at];
-      if (here <= 0) below.push(corner);
-      if (here >= 0) above.push(corner);
-      if ((here < 0 && there > 0) || (here > 0 && there < 0)) {
-        const side = sideOf(corner, next);
-        const crossing = { v: this.crossing(corner, next, axis, at), on: side ? [side] : [] };
-        below.push(crossing);
-        above.push(crossing);
-      }
-    });
-    return [below, above];
-  }
-
-  /**
-   * The vertex where the side from `from` to `to` crosses the plane of coordinate `axis` at `at`. On an original edge
-   * it is computed from that edge's two ends, ordered by position, so that every triangle sharing the edge gets the
-   * same point; inside a triangle, from the side's ends.
-   */
-  private crossing(from: Corner, to: Corner, axis: number, at: number): number {
-    const ends: [number, number] = sideOf(from, to) ?? [from.v, to.v];
-    const c = (v: number, k: number) => this.coordinate(v, k);
-    const [a, b] = [...ends].sort((x, y) => c(x, 0) - c(y, 0) || c(x, 1) - c(y, 1) || c(x, 2) - c(y, 2) || x - y);
-    const key = `${a} ${b} ${axis} ${at}`;
-    let v = this.made.get(key);
-    if (v !== undefined) return v;
-    v = this.between(a, b, (at - this.coordinate(a, axis)) / (this.coordinate(b, axis) - this.coordinate(a, axis)));
-    this.made.set(key, v);
-    return v;
-  }
-
   /** A new vertex `t` of the way from `a` to `b`, every array interpolated, the material ID `a`'s. */
   private between(a: number, b: number, t: number): number {
     for (const [name, size] of VERTEX_ARRAYS) {
@@ -260,10 +176,6 @@ class Remesher {
           values.push(name === "materialId" ? values[size * a] : values[size * a + k] + t * (values[size * b + k] - values[size * a + k]));
     }
     return this.count++;
-  }
-
-  private coordinate(v: number, axis: number): number {
-    return this.values.position[3 * v + axis];
   }
 }
 

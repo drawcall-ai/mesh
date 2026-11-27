@@ -1,5 +1,5 @@
 import { CacheEntry, type Value } from "@drawcall/cache";
-import { resolveAO, type AOOptions } from "@drawcall/ao/options";
+import { resolveAO, type AOOptions } from "@drawcall/bake/options";
 import { deviceOf } from "@drawcall/bindless";
 import { MergedMesh } from "@drawcall/merge";
 import { BlockEncoder } from "./blocks.ts";
@@ -108,7 +108,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
         const { result: object, urls } = sourceFile ? await withImageURLs(load) : { result: await load(), urls: [] };
         loaded = urls;
         if (!options) return build(object, renderer);
-        const { bakeAO } = await import("@drawcall/ao");
+        const { bakeAO } = await import("@drawcall/bake");
         return build(object, renderer, (batches, coverage) => bakeAO(batches, coverage, deviceOf(renderer), options));
       }),
     );
@@ -135,7 +135,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** The entry of what `dependencies` derive, by name. Bump the version when the build, the AO bake or a stored layout changes. */
   private entry(dependencies: Record<string, Value>): CacheEntry {
     return new CacheEntry({
-      version: "@drawcall/mesh@8",
+      version: "@drawcall/mesh@9",
       basePath: this.options.basePath,
       dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, { value }])),
     });

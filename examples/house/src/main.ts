@@ -126,7 +126,7 @@ try {
     renderer.toneMapping = view === "occlusion" ? NoToneMapping : ACESFilmicToneMapping;
     // The AO view shows the draws that sample the AO map, alone.
     for (const { mesh, material, aoOnly } of draws) mesh.material = view === "occlusion" ? aoOnly : material;
-    for (const child of merged.children) child.visible = view !== "occlusion" || (child instanceof Mesh && child.geometry.hasAttribute("aoUv"));
+    for (const child of merged.children) child.visible = view !== "occlusion" || (child instanceof Mesh && child.geometry.hasAttribute("bakedUv"));
   };
   // three renders a shadow map once per frame and camera: drawn in the same frame, the merged house is drawn through a
   // copy of the camera, so that it casts shadows of its own.

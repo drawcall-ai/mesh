@@ -8,25 +8,25 @@ import {
   type Object3D,
   type WebGPURenderer,
 } from "three/webgpu";
-import type { AOMapData, BakedData, BatchData, TextureImage } from "../data.ts";
-import { bake } from "./bake.ts";
+import type { BakedMap, BakedData, BatchData, TextureImage } from "../data.ts";
+import { draw } from "./draw.ts";
 import { coverageOf } from "./coverage.ts";
 import { BatchBuilder } from "./batch.ts";
 import { TableBuilder, inTable, json, stateOf } from "./table.ts";
 import { partsOf } from "./parts.ts";
 
 /**
- * Bakes ambient occlusion into a map over merged batches, which it returns unwrapped into the map; `coverage` gives
- * per batch the share of each triangle that alpha testing keeps, or null for a batch of whole triangles.
+ * Bakes a signal over merged batches into a map and their vertices, returning them unwrapped into the map; `coverage`
+ * gives per batch the share of each triangle that alpha testing keeps, or null for a batch of whole triangles.
  */
-export type Occlude = (batches: BatchData[], coverage: (Float32Array | null)[]) => Promise<{ batches: BatchData[]; aoMap: AOMapData }>;
+export type Bake = (batches: BatchData[], coverage: (Float32Array | null)[]) => Promise<{ batches: BatchData[]; map: BakedMap }>;
 
 /**
  * Merge `object`'s meshes into batches in world space: one per pipeline state of the table's materials, which hold
- * their factors and textures in the table, and one per material kept as it is; with `occlude`, also an AO map.
+ * their factors and textures in the table, and one per material kept as it is; with `bake`, also a baked map.
  * `renderer` bakes the table's textures, which a `BlockEncoder` then compresses for the GPU that draws them.
  */
-export async function build(object: Object3D, renderer: WebGPURenderer, occlude?: Occlude): Promise<BakedData> {
+export async function build(object: Object3D, renderer: WebGPURenderer, bake?: Bake): Promise<BakedData> {
   const parts = partsOf(object);
   if (!parts.length) throw new Error("@drawcall/mesh: the source has no visible meshes");
   const table = new TableBuilder();
@@ -60,30 +60,31 @@ export async function build(object: Object3D, renderer: WebGPURenderer, occlude?
     // Unnamed sources by their size, so that an error about the texture can still be traced to them.
     const names = sources.map(({ name, image }) => name || `an unnamed ${Reflect.get(Object(image), "width")}x${Reflect.get(Object(image), "height")} texture`);
     const name = [...new Set(names)].join(", ") || "a default";
-    const pixels = await bake(renderer, recipe);
+    const pixels = await draw(renderer, recipe);
     let opaque = true;
     for (let i = 3; i < pixels.length && opaque; i += 4) opaque = pixels[i] === 255;
     images.push({ name, srgb, width: size, height: size, channels: 4, sampler, levels: mipmapped ? fullChain(size, size) : 1, opaque, pixels: [pixels] });
   }
-  const occluded = occlude
-    ? await occlude(
+  const baked = bake
+    ? await bake(
         built,
         built.map((batch) => coverageOf(batch, table.materials, images)),
       )
-    : { batches: built, aoMap: null };
-  const { aoMap } = occluded;
-  if (aoMap) {
-    const { width, height, levels } = aoMap;
+    : { batches: built, map: null };
+  const { map } = baked;
+  if (map) {
+    const { width, height, channels, levels } = map;
     const sampler = { wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter, anisotropy: 1 };
-    // Grey RGBA, as the encoders take it.
-    const grey = (texels: Uint8Array) => {
-      const rgba = new Uint8Array(texels.length * 4).fill(255);
-      for (let i = 0; i < texels.length; i++) rgba[4 * i] = rgba[4 * i + 1] = rgba[4 * i + 2] = texels[i];
-      return rgba;
+    // RGBA, as the encoders take it, one channel as grey.
+    const rgba = (texels: Uint8Array<ArrayBuffer>) => {
+      if (channels === 4) return texels;
+      const out = new Uint8Array(texels.length * 4).fill(255);
+      for (let i = 0; i < texels.length; i++) out[4 * i] = out[4 * i + 1] = out[4 * i + 2] = texels[i];
+      return out;
     };
-    images.push({ name: "ambient occlusion", srgb: false, width, height, channels: 1, sampler, levels: levels.length, opaque: true, pixels: levels.map(grey) });
+    images.push({ name: "baked", srgb: false, width, height, channels, sampler, levels: levels.length, opaque: true, pixels: levels.map(rgba) });
   }
-  return { materials: table.materials, batches: occluded.batches, aoMap: aoMap ? table.recipes.length : null, images };
+  return { materials: table.materials, batches: baked.batches, bakedMap: map ? table.recipes.length : null, images };
 }
 
 /** How many mip levels halving `width`×`height` down to 1×1 gives. */
