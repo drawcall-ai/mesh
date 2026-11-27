@@ -91,9 +91,9 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   }
   expect(baked.occlusion).not.toBeNull();
   expect(plain.occlusion).toBeNull();
-  // The map carries AO, so the triangles stay the merge's: the 4 m ground is too small to cut on the grid, and draws
-  // apart from the box, with no T-junctions with it to split.
-  expect(total(baked)).toBe(total(plain));
+  // The map carries AO, so the triangles stay the merge's but for the 4 m ground's two, which the box darkens and which
+  // are longer than four radii: each is halved once, into four.
+  expect(total(baked)).toBe(total(plain) + 6);
   expect(baked.materials).toEqual(plain.materials);
   await expect(new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "radius"), ao: { radius: 0 } })).rejects.toThrow(/AO radius/);
 });
