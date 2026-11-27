@@ -17,8 +17,9 @@ export interface InsideOptions {
    */
   density?: number;
   /**
-   * Bake the source's point and spot lights, direct light and two bounces with their shadows, and leave them out of the
-   * scene. Defaults to true; false bakes none, and the source may then have none.
+   * Bake the source's point and spot lights, direct light with soft shadows and bounced, and leave them out of the scene.
+   * A light's `userData.size`, how far across it is in the scene's units, softens its shadows, 5 cm by default.
+   * Defaults to true; false bakes none, and the source may then have none.
    */
   lamps?: boolean;
 }

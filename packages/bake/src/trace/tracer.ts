@@ -11,11 +11,11 @@ const CALL = 1 << 20;
 /** The share of a point's rays meeting a back face first past which it lies inside a solid, hidden. */
 const HIDDEN = 0.5;
 const WORKGROUP = 64;
-/** Shadow rays per light and point, over the lamp's ball. */
-const SHADOWS = 4;
+/** Shadow rays per light and point, in the lamp's ball. */
+const SHADOWS = 16;
 
 const SHADER = /* wgsl */ `
-struct Params { first: u32, count: u32, radius: f32, offset: f32, lights: u32, near: f32, lamp: f32, rays: u32 }
+struct Params { first: u32, count: u32, radius: f32, offset: f32, lights: u32, near: f32, rays: u32 }
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> bounds: array<f32>;
@@ -26,7 +26,8 @@ struct Params { first: u32, count: u32, radius: f32, offset: f32, lights: u32, n
 // irradiance bounced off what the rays meet, and the sky's.
 @group(0) @binding(5) var<storage, read_write> traced: array<vec4f>;
 // Per triangle in leaf order its diffuse colour and its coverage; per light four vec4s: position and distance, colour
-// and decay, the way a spot light points and its outer cone's cosine (-2 for a point light), its inner cone's.
+// and decay, the way a spot light points and its outer cone's cosine (-2 for a point light), its inner cone's and
+// its size.
 @group(0) @binding(6) var<storage, read> shades: array<vec4f>;
 @group(0) @binding(7) var<storage, read> lights: array<vec4f>;
 // Per triangle in leaf order and side, front then back, the light it gathered: the lights' irradiance, and the sky's.
@@ -130,11 +131,15 @@ fn direct(p: vec3f, n: vec3f, ray: vec2u, near: f32) -> vec3f {
     // A light too faint to show casts no shadow rays.
     let reaching = color.rgb * falloff * lit;
     if (lit <= 0.0 || max(reaching.r, max(reaching.g, reaching.b)) < 1e-4) { continue; }
-    // A lamp is a ball params.lamp across, not a point: its shadows soften, sampled at SHADOWS points over it.
+    // A lamp is a ball of its size across, not a point: its shadows soften, sampled at SHADOWS points spread evenly
+    // through it.
     var seen = 0.0;
     for (var s = 0u; s < ${SHADOWS}u; s++) {
       let bits = vec3f(vec3u(hash(vec3u(ray, s)), hash(vec3u(ray.yx, s + 7u)), hash(vec3u(ray + 3u, s))) >> vec3u(8u)) / 16777216.0;
-      let toward = at.xyz + (bits - 0.5) * params.lamp - p;
+      let z = bits.x * 2.0 - 1.0;
+      let angle = bits.y * 6.283185307;
+      let offset = vec3f(sqrt(1.0 - z * z) * vec2f(cos(angle), sin(angle)), z) * pow(bits.z, 1.0 / 3.0) * 0.5 * lights[4u * l + 3u].y;
+      let toward = at.xyz + offset - p;
       let far = length(toward);
       seen += select(1.0, 0.0, nearest(p, toward / far, far * 0.999, vec2u(ray.x, ray.y * ${SHADOWS}u + s)).x <= far * 0.999);
     }
@@ -222,8 +227,8 @@ export class Tracer {
     /** How far off its surface a point traces, so as not to meet its own surface. */
     private readonly offset: number,
     private readonly lights: LightData[] = [],
-    /** How far across a lamp is, which softens its shadows. */
-    private readonly lamp = 0,
+    /** How far across a lamp is that has no size of its own, which softens its shadows. */
+    lamp = 0,
     /** Rays per point. */
     private readonly rays = RAYS,
   ) {
@@ -231,9 +236,9 @@ export class Tracer {
     const shades = new Float32Array(bvh.order.length * 4);
     bvh.order.forEach((t, i) => shades.set([...albedo.subarray(3 * t, 3 * t + 3), coverage[t]], 4 * i));
     this.reflectance = Float32Array.from(bvh.order, (t) => (albedo[3 * t] + albedo[3 * t + 1] + albedo[3 * t + 2]) / 3);
-    const lit = lights.flatMap(({ position, color, distance, decay, direction, cone }) => [
+    const lit = lights.flatMap(({ position, color, distance, decay, direction, cone, size }) => [
       ...[...position, distance, ...color, decay],
-      ...[...direction, cone[0], cone[1], 0, 0, 0],
+      ...[...direction, cone[0], cone[1], size ?? lamp, 0, 0],
     ]);
     const buffers = [bvh.bounds, bvh.links, bvh.triangles, shades, Float32Array.from(lit), new Float32Array(bvh.order.length * 8)];
     this.scene = buffers.map((data) => {
@@ -329,8 +334,8 @@ export class Tracer {
         new Uint32Array(values, 0, 2).set([first, chunk]);
         new Float32Array(values, 8, 2).set([this.radius, this.offset]);
         new Uint32Array(values, 16, 1).set([this.lights.length]);
-        new Float32Array(values, 20, 2).set([near, this.lamp]);
-        new Uint32Array(values, 28, 1).set([this.rays]);
+        new Float32Array(values, 20, 1).set([near]);
+        new Uint32Array(values, 24, 1).set([this.rays]);
         device.queue.writeBuffer(params, 0, values);
         const encoder = device.createCommandEncoder();
         const pass = encoder.beginComputePass();

@@ -64,6 +64,8 @@ export interface LightData {
   /** For a spot light the way it points and the cosines of its outer and inner cone; for a point light [-2, -1]. */
   direction: number[];
   cone: number[];
+  /** How far across the lamp is, in the scene's units, which softens its shadows, or null for the bake's own size. */
+  size: number | null;
 }
 
 /**

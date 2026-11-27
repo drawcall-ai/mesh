@@ -12,12 +12,12 @@ import { vertexValues } from "./vertices.ts";
 const OFFSET = 0.0005;
 /** How near a lamp a surface gathering its light counts it: few rays meet a surface right by one, such as its shade. */
 const NEAR = 0.25;
-/** How far across a lamp is, which softens its shadows. */
+/** How far across a lamp is that gives no size of its own, which softens its shadows. */
 const LAMP = 0.05;
 /** How long an inside's occluders are at most, each gathering light once, at its centre. */
 const GATHERED = 0.5;
 /** How far bounced light is blurred across, which varies slowly and its rays leave noisy. */
-const BOUNCE_BLUR = 0.12;
+const BOUNCE_BLUR = 0.3;
 /**
  * How far AO is blurred across, and direct light inside, the sky's through the openings and the lamps': the rays of
  * neighbouring texels point different ways, and the blur evens out their noise.
@@ -41,13 +41,14 @@ const BOUNCES = 2;
  *
  * - Outside, AO: the share of the cosine-weighted hemisphere no occluder blocks within the radius.
  * - Inside, light: the sky light reaching a point through the openings under a unit sky, directly or off the surfaces,
- *   and with lamps their irradiance, direct with soft shadows and bounced, both gathered at every occluder twice
- *   over. Direct and bounced light are each blurred within each chart.
+ *   and with lamps their irradiance, direct with soft shadows and bounced, both gathered at every occluder twice over
+ *   and a series for the bounces beyond. Direct and bounced light are each blurred within each chart.
  *
  * The meshes of small triangles, such as scans, take their values at their vertices, as `baked`, and the rest are
- * unwrapped into charts of the baked map, every texel bilinear filtering reads traced, then blurred and filled. Double-sided batches bake each side, which the side drawn takes. Every opaque
- * batch occludes, an alpha-tested one by the share of each triangle `coverage` gives; transparent batches, and batches of
- * materials kept as they are, pass unchanged.
+ * unwrapped into charts of the baked map, every texel bilinear filtering reads traced, then blurred and filled.
+ * Double-sided batches bake each side, which the side drawn takes. Every opaque batch occludes, an alpha-tested one by
+ * the share of each triangle `coverage` gives; transparent batches, and batches of materials kept as they are, pass
+ * unchanged.
  */
 export async function bake(
   { batches, coverage, albedo, lights }: BakeInput,

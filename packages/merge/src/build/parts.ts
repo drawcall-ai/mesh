@@ -99,8 +99,13 @@ export function partsOf(object: Object3D, lamps: boolean): { parts: Part[]; ligh
   return { parts, lights };
 }
 
-/** `light` in world space, as a bake traces it. */
+/** `light` in world space, as a bake traces it, its size, if any, its `userData.size`. */
 function lightOf(light: PointLight | SpotLight): LightData {
+  const size: unknown = light.userData.size ?? null;
+  if (size !== null && !(typeof size === "number" && size >= 0 && Number.isFinite(size)))
+    throw new Error(
+      `@drawcall/mesh: lamp "${light.name || light.type}" has userData.size ${JSON.stringify(size)}; give how far across it is, in the scene's units`,
+    );
   const position = new Vector3().setFromMatrixPosition(light.matrixWorld);
   const spot = light instanceof SpotLight;
   if (spot) light.target.updateMatrixWorld();
@@ -112,5 +117,6 @@ function lightOf(light: PointLight | SpotLight): LightData {
     decay: light.decay,
     direction: direction.toArray(),
     cone: spot ? [Math.cos(light.angle), Math.cos(light.angle * (1 - light.penumbra))] : [-2, -1],
+    size,
   };
 }

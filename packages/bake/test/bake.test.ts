@@ -247,7 +247,7 @@ test("bakes an inside's lamps into its light, direct light falling off and shado
   // A 2 W/sr point light 1 m over a floor, and a box between it and the floor 1.5 m to its right.
   const floor = batchOf(new PlaneGeometry(4, 4).rotateX(-Math.PI / 2), 0);
   const box = batchOf(new BoxGeometry(0.2, 0.2, 0.2).translate(0.75, 0.5, 0), 1);
-  const light = { position: [0, 1, 0], color: [2, 2, 2], distance: 0, decay: 2, direction: [0, 0, 0], cone: [-2, -1] };
+  const light = { position: [0, 1, 0], color: [2, 2, 2], distance: 0, decay: 2, direction: [0, 0, 0], cone: [-2, -1], size: null };
   const { batches, baked } = await bake([floor, box], INSIDE, { grey: 0.5, lights: [light] });
   // The lamplight's red, after the sky light.
   const lit = (x: number, z: number) => valueAtPoint(baked, batches[0], x, z, 0, 1);
