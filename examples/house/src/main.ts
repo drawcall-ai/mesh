@@ -177,8 +177,8 @@ try {
     return { meanError: sum / count, psnr: 10 * Math.log10((255 * 255) / (squares / count)) };
   };
   /**
-   * The GPU and the CPU time of a frame of `view`, medians over 30 frames drawn into a target: the GPU's from timestamp
-   * queries, NaN without them, and the CPU's the time `render` takes to record and submit the frame.
+   * The GPU and the CPU time of a frame of `view`, medians over 9 runs of 20 frames drawn into a target: the GPU's from
+   * timestamp queries, NaN without them, and the CPU's the time `render` takes to record and submit the frames.
    */
   const frameTime = async (view: View) => {
     show(view);
@@ -190,11 +190,11 @@ try {
     draw();
     await renderer.resolveTimestampsAsync("render");
     const [gpu, cpu]: number[][] = [[], []];
-    for (let i = 0; i < 30; i++) {
+    for (let run = 0; run < 9; run++) {
       const start = performance.now();
-      draw();
-      cpu.push(performance.now() - start);
-      gpu.push((await renderer.resolveTimestampsAsync("render")) ?? NaN);
+      for (let i = 0; i < 20; i++) draw();
+      cpu.push((performance.now() - start) / 20);
+      gpu.push(((await renderer.resolveTimestampsAsync("render")) ?? NaN) / 20);
     }
     const median = (times: number[]) => times.sort((a, b) => a - b)[times.length >> 1];
     return { gpu: median(gpu), cpu: median(cpu) };
