@@ -2,7 +2,7 @@
   "name": "@drawcall/mesh",
   "version": "0.1.0",
   "type": "module",
-  "description": "Merge a static three.js scene into as few draw calls as possible, with optional baked ambient occlusion: world transforms baked into one mesh per pipeline state, PBR materials in a table, textures sampled bindlessly as GPU blocks. Cached with @drawcall/cache. WebGPURenderer only.",
+  "description": "Merge a static three.js scene into as few draw calls as possible, with optional baked light: ambient occlusion outside, or sky light, lamps and room reflections inside a building. World transforms baked into one mesh per pipeline state, PBR materials in a table, textures sampled bindlessly as GPU blocks. Cached with @drawcall/cache. WebGPURenderer only.",
   "keywords": [
     "three",
     "threejs",
@@ -13,7 +13,8 @@
     "mesh-merging",
     "bindless",
     "ambient-occlusion",
-    "ao-map"
+    "lightmap",
+    "baked-lighting"
   ],
   "exports": {
     ".": {
