@@ -93,9 +93,12 @@ export class MergedMesh extends Group {
   }
 }
 
-/** Whether a table batch of `state` draws its depth first: an opaque one that writes depth and tests it as three does by default. */
+/**
+ * Whether a table batch of `state` draws its depth first: an opaque one that writes depth and tests it as three does by
+ * default. An alpha-tested one would sample its maps for alpha twice, which costs more than its shading saves.
+ */
 function depthFirst(state: Record<string, number | boolean>): boolean {
-  return !state.transparent && state.depthTest !== false && state.depthWrite !== false && state.depthFunc === LessEqualDepth;
+  return !state.transparent && !state.alphaTested && state.depthTest !== false && state.depthWrite !== false && state.depthFunc === LessEqualDepth;
 }
 
 function geometryOf(batch: BatchData): BufferGeometry {

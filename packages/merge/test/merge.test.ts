@@ -68,12 +68,9 @@ test("merges the table's materials into a draw per pipeline state, side, texture
   expect(merged.materials.find(({ name }) => name === "tiles")?.userData).toEqual({ weather: 0.5 });
   expect([table.castShadow, table.receiveShadow]).toEqual([true, true]);
   expect([glass.castShadow, glass.receiveShadow]).toEqual([false, false]);
-  // The opaque table draws, the alpha-tested leaves too, draw their depth first, cut out as they are.
+  // The opaque table draws but the alpha-tested leaves draw their depth first.
   const depths = meshes.map((mesh) => mesh.children.filter((child) => child instanceof Mesh).length);
-  expect(depths).toEqual([1, 1, 1, 1, 1, 1, 0, 0]);
-  const [leafDepth] = leaf.children;
-  if (!(leafDepth instanceof Mesh)) throw new Error("the leaf draws no depth first");
-  expect(leafDepth.material.alphaTestNode).toBe(leaf.material.alphaTestNode);
+  expect(depths).toEqual([1, 1, 0, 0, 1, 1, 0, 0]);
   // Nodes added to a merged material later reach its depth too, which compiles again with it.
   const [tableDepth] = table.children;
   if (!(tableDepth instanceof Mesh)) throw new Error("the table draws no depth first");
