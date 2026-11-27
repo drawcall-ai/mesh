@@ -161,10 +161,11 @@ const FILL = 8;
  * padding around charts then take the mean of their known neighbours of the same chart, spreading a few texels: the
  * visible surface next to a buried one carries its values rather than black. Each coarser level averages each texel's
  * chart alone, its chart the one most of the texels it covers belong to, and fills its padding again while the padding
- * keeps charts apart. Texels no visible one reaches, such as charts wholly inside solids, are 1.
+ * keeps charts apart. Texels no visible one reaches are 0: a chart wholly inside solids but for an edge, such as a sliver
+ * of floor under a skirting board, darkens the crevice it shows in.
  */
 export function levelsOf({ width, height, indices, charts }: Texels, channels: Float32Array[]): Float32Array[] {
-  const values = channels.map(() => new Float32Array(width * height).fill(1));
+  const values = channels.map(() => new Float32Array(width * height));
   let level: Level = { width, height, values, known: new Uint8Array(width * height), charts: charts.slice() };
   indices.forEach((texel, i) => {
     if (channels.some((traced) => Number.isNaN(traced[i]))) return;
@@ -288,7 +289,7 @@ function smooth({ width, height, values: channels, known, charts }: Level): void
 function coarser(level: Level): Level {
   const width = Math.max(1, level.width >> 1),
     height = Math.max(1, level.height >> 1);
-  const values = level.values.map(() => new Float32Array(width * height).fill(1)),
+  const values = level.values.map(() => new Float32Array(width * height)),
     known = new Uint8Array(width * height),
     charts = new Int32Array(width * height).fill(-1);
   const covered = [0, 0, 0, 0];

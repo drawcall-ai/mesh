@@ -29,7 +29,7 @@ const DIRECT_BLUR = 0.04;
  */
 const SMALL = 4;
 /** Rays per point inside, where few leave through the openings. */
-const INSIDE_RAYS = 256;
+const INSIDE_RAYS = 512;
 /** Bounces of light inside: of the sky's light, through the openings, and of the lamps', beyond which a series adds the rest. */
 const BOUNCES = 2;
 
