@@ -1,5 +1,5 @@
 import { WebGPURenderer } from "three/webgpu";
-import { blockFormatOf, type BlockFormat } from "../data.js";
+import { blockFormatOf, type BlockFormat } from "@drawcall/merge";
 
 // What loading needs from the browser: the block format its GPU samples, and a renderer to build with on a miss.
 

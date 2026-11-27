@@ -1,6 +1,6 @@
 import { BackSide, FrontSide, Matrix3, Vector3 } from "three/webgpu";
-import type { BatchData, BatchMaterial } from "../data.js";
-import type { Part } from "./parts.js";
+import type { BatchData, BatchMaterial } from "../data.ts";
+import type { Part } from "./parts.ts";
 
 /** A batch's geometry as it grows, part by part. */
 export class BatchBuilder {
@@ -48,6 +48,7 @@ export class BatchBuilder {
       uv: tableTextured && this.table ? new Float32Array(this.uv) : null,
       color: this.colored ? new Float32Array(this.color) : null,
       materialId: this.table ? new Uint16Array(this.materialId) : null,
+      ao: null,
       index: new Uint32Array(this.index),
     };
   }

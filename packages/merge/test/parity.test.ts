@@ -1,11 +1,9 @@
 import { bindless, bindlessDevice, deviceOf } from "@drawcall/bindless";
-import { CachedMergedMeshLoader, MergedMesh } from "@drawcall/mesh";
+import { BLOCK_FORMATS, MergedMesh } from "@drawcall/merge";
+import { build } from "@drawcall/merge/build";
 import { DirectionalLight, HemisphereLight, PerspectiveCamera, RenderTarget, Scene, WebGPURenderer, type Object3D } from "three/webgpu";
 import { expect, test } from "vitest";
-import { build } from "../../src/build/index.js";
-import { decode, encode } from "../../src/codec.js";
-import { BLOCK_FORMATS } from "../../src/data.js";
-import { inline, scene } from "../scene.js";
+import { scene } from "./scene.ts";
 
 const adapter = await navigator.gpu.requestAdapter();
 // Resource tables need Chrome's experimental feature, and on SwiftShader lose the device at the first draw in Chrome
@@ -53,13 +51,11 @@ for (const tables of [false, true])
     renderer.shadowMap.enabled = true;
     expect(bindless(renderer, { tables }).tables).toBe(tables);
     const before = await draw(renderer, scene());
-    // A page that misses builds the scene itself; one that hits decodes it as Node stored it.
-    const built = await new CachedMergedMeshLoader().loadAsync({ source: inline(() => scene(), "scene") });
-    // Every block format the device samples, as Node stores them.
+    // Every block format the device samples.
     const formats = BLOCK_FORMATS.filter((format) => device.features.has(format === "bc7" ? "texture-compression-bc" : "texture-compression-astc"));
-    const stored = await Promise.all((await build(scene(), renderer, formats)).map(async (merged) => new MergedMesh(await decode(await encode(merged)))));
+    const merged = (await build(scene(), renderer, formats)).map((data) => new MergedMesh(data));
     // Losing any map, transform or shadow flag of the scene moves over 0.5% of the pixels; compression moves far fewer.
-    for (const after of [built, ...stored]) {
+    for (const after of merged) {
       expect(outliers(before, await draw(renderer, after))).toBeLessThan(0.002);
       // Its textures go, so that the next mesh, of another format, has the texture arrays to itself.
       after.dispose();

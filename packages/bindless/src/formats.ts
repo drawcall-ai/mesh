@@ -43,7 +43,7 @@ const blockBytes = (format: GPUTextureFormat): number => (/^(bc1|bc4|etc2-rgb8|e
 
 function texelBytes(format: GPUTextureFormat): number {
   const bytes = TEXEL_BYTES.get(format);
-  if (bytes === undefined) throw new Error(`@drawcall/bindless: no texel size for ${format}`);
+  if (bytes === undefined) throw new Error(`@drawcall/mesh: no texel size for ${format}`);
   return bytes;
 }
 

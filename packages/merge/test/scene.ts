@@ -182,6 +182,3 @@ export function scene(): Group {
   group.add(box, other, plane, tangentLeaf, tinted, balls, panel, frost, slab, ground, glass, patched, hidden);
   return group;
 }
-
-/** The cache plugin tags each function a load passes inline with its identity; tests stand in for it. */
-export const inline = <T extends object>(fn: T, id: string): T => Object.assign(fn, { [Symbol.for("@drawcall/cache.function")]: id });

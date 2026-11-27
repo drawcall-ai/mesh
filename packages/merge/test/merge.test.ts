@@ -1,0 +1,80 @@
+import { deviceOf } from "@drawcall/bindless";
+import { MergedMaterial, MergedMesh, blockFormatOf } from "@drawcall/merge";
+import { build } from "@drawcall/merge/build";
+import { color } from "three/tsl";
+import {
+  BatchedMesh,
+  BoxGeometry,
+  Group,
+  LOD,
+  Line,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  MeshStandardNodeMaterial,
+  SkinnedMesh,
+  Vector3,
+  WebGPURenderer,
+  type BufferGeometry,
+  type Object3D,
+} from "three/webgpu";
+import { afterAll, expect, test } from "vitest";
+import { checker, scene } from "./scene.ts";
+
+const renderer = new WebGPURenderer();
+await renderer.init();
+afterAll(() => renderer.dispose());
+
+const format = blockFormatOf(deviceOf(renderer).features);
+const merge = async (object: Object3D) => new MergedMesh((await build(object, renderer, [format]))[0]);
+const triangles = (geometry: BufferGeometry) => (geometry.index?.count ?? 0) / 3;
+
+test("merges the table's materials into a draw per pipeline state and tangents, and keeps a transparent physical material", async () => {
+  const merged = await merge(scene());
+  const meshes = merged.children.filter((child) => child instanceof Mesh);
+  expect(meshes).toHaveLength(6);
+  const [table, leaf, tangentLeaf, panel, frost, glass] = meshes;
+  expect(table.material).toBeInstanceOf(MergedMaterial);
+  for (const alphaTested of [leaf, tangentLeaf]) expect(alphaTested.material.alphaTestNode).not.toBeNull();
+  for (const tangents of [tangentLeaf, panel]) expect(tangents.geometry.getAttribute("tangent")).toBeDefined();
+  expect(frost.material.transparent).toBe(true);
+  expect(glass.material.type).toBe("MeshPhysicalMaterial");
+  expect(glass.material.transparent).toBe(true);
+  // Two boxes of 12 triangles, a box of vertex colours, three instanced spheres of 168 triangles, the slab, the ground,
+  // four faces of the two-material box; the hidden box goes. The double-sided leaves are added both ways; the panel's
+  // sphere has 960.
+  expect(triangles(table.geometry)).toBe(12 + 12 + 12 + 3 * 168 + 12 + 2 + 8);
+  expect([leaf, tangentLeaf].map(({ geometry }) => triangles(geometry))).toEqual([4, 4]);
+  expect(triangles(panel.geometry)).toBe(960);
+  expect([frost, glass].map(({ geometry }) => triangles(geometry))).toEqual([12, 12]);
+  // The back faces of the normal-mapped leaf without tangents read their normal map with a row of their own.
+  expect(merged.materials.map(({ name }) => name).sort()).toEqual(["brick", "frost", "ground", "leaf", "leaf", "metal", "panel", "slab", "tiles", "tinted"]);
+  expect(merged.materials.find(({ name }) => name === "tiles")?.userData).toEqual({ weather: 0.5 });
+  expect([table.castShadow, table.receiveShadow]).toEqual([true, true]);
+  expect([glass.castShadow, glass.receiveShadow]).toEqual([false, false]);
+  for (const name of ["position", "normal", "uv", "color", "materialId"])
+    expect(table.geometry.getAttribute(name).count).toBe(table.geometry.getAttribute("position").count);
+  merged.dispose();
+});
+
+test("refuses what it cannot merge, naming it", async () => {
+  const nodes = new MeshStandardNodeMaterial({ name: "grime" });
+  nodes.colorNode = color("#ff0000");
+  await expect(merge(new Group().add(new Mesh(new BoxGeometry(), nodes)))).rejects.toThrow(/material "grime" sets colorNode/);
+  const basic = new MeshBasicMaterial({ name: "decal", map: checker(4, 1, [0, 0, 0, 255], [255, 255, 255, 255], true) });
+  await expect(merge(new Group().add(new Mesh(new BoxGeometry(), basic)))).rejects.toThrow(/"decal" .* has map; only table materials keep textures/);
+  await expect(merge(new Group().add(new SkinnedMesh(new BoxGeometry(), basic)))).rejects.toThrow(/skinned or morphed/);
+  await expect(merge(new Group().add(new BatchedMesh(1, 24, 36, basic)))).rejects.toThrow(/BatchedMesh/);
+  await expect(merge(new Group().add(new Line(new BoxGeometry(), basic)))).rejects.toThrow(/is a Line; only meshes merge/);
+  await expect(merge(new Group().add(new LOD().addLevel(new Mesh(new BoxGeometry(), basic))))).rejects.toThrow(/is a LOD/);
+  const tagged = new MeshStandardMaterial({ name: "tagged", userData: { at: new Vector3() } });
+  await expect(merge(new Group().add(new Mesh(new BoxGeometry(), tagged)))).rejects.toThrow(/"tagged" has userData that is not plain JSON/);
+});
+
+test("merges a mesh of one material whole, whatever its geometry's groups, as three draws it", async () => {
+  const grouped = new BoxGeometry();
+  grouped.clearGroups();
+  grouped.addGroup(0, 6, 0);
+  const merged = await merge(new Group().add(new Mesh(grouped, new MeshStandardMaterial())));
+  expect(merged.children.map((child) => (child instanceof Mesh ? triangles(child.geometry) : 0))).toEqual([12]);
+});

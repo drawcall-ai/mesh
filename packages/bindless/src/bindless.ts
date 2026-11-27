@@ -1,7 +1,7 @@
 import type { Node, Renderer, Texture } from "three/webgpu";
-import { ArrayTextures } from "./textures/array.js";
-import { deviceOf } from "./three.js";
-import { ResourceTableTextures, attachTable, tableOf } from "./textures/resource-table.js";
+import { ArrayTextures } from "./textures/array.ts";
+import { deviceOf } from "./three.ts";
+import { ResourceTableTextures, attachTable, tableOf } from "./textures/resource-table.ts";
 
 export interface BindlessOptions {
   /**
@@ -55,7 +55,7 @@ export interface BindlessTextures {
  */
 export async function bindlessDevice(options?: GPURequestAdapterOptions): Promise<GPUDevice> {
   const adapter = await navigator.gpu?.requestAdapter(options);
-  if (!adapter) throw new Error("@drawcall/bindless: this browser has no WebGPU adapter");
+  if (!adapter) throw new Error("@drawcall/mesh: this browser has no WebGPU adapter");
   // The adapter's features are feature names, which @webgpu/types types as strings.
   const requiredFeatures = [...adapter.features] as GPUFeatureName[];
   // All the textures and samplers the adapter lets a shader bind, which texture arrays spend one each of.
@@ -79,16 +79,16 @@ export function bindless(renderer: Renderer, options: BindlessOptions = {}): Bin
   // is checked either way, so that a page that runs with tables also runs without.
   const effective = ({ tables = true, reserve = 4 }: BindlessOptions): Required<BindlessOptions> => {
     if (!(Number.isInteger(reserve) && reserve >= 0 && reserve < limit))
-      throw new Error(`@drawcall/bindless: reserve ${reserve} must be a whole number below the ${limit} textures and samplers a shader may sample`);
+      throw new Error(`@drawcall/mesh: reserve ${reserve} must be a whole number below the ${limit} textures and samplers a shader may sample`);
     const tabled = tables && tableOf(device) !== undefined;
     return { tables: tabled, reserve: tabled ? 0 : reserve };
   };
   const existing = perDevice.get(device);
   if (existing) {
-    if (existing.renderer !== renderer) throw new Error("@drawcall/bindless: this device's bindless textures belong to another renderer");
+    if (existing.renderer !== renderer) throw new Error("@drawcall/mesh: this device's bindless textures belong to another renderer");
     const asked = effective({ tables: options.tables ?? existing.options.tables, reserve: options.reserve ?? existing.options.reserve });
     if (asked.tables !== existing.options.tables || asked.reserve !== existing.options.reserve)
-      throw new Error(`@drawcall/bindless: this renderer's textures were made with ${JSON.stringify(existing.options)}, not ${JSON.stringify(options)}`);
+      throw new Error(`@drawcall/mesh: this renderer's textures were made with ${JSON.stringify(existing.options)}, not ${JSON.stringify(options)}`);
     return existing.textures;
   }
   const made = effective(options);

@@ -1,4 +1,4 @@
-import { isCompressed, isBlittable } from "./formats.js";
+import { isCompressed, isBlittable } from "./formats.ts";
 import {
   ClampToEdgeWrapping,
   LinearMipmapLinearFilter,
@@ -17,13 +17,13 @@ import {
 /** The device a WebGPURenderer draws with on WebGPU, which three's backend types leave out. */
 export function deviceOf(renderer: Renderer): GPUDevice {
   const device: unknown = Reflect.get(renderer.backend, "device");
-  if (!isDevice(device)) throw new Error("@drawcall/bindless: needs a WebGPURenderer initialised on WebGPU (await renderer.init()), not its WebGL fallback");
+  if (!isDevice(device)) throw new Error("@drawcall/mesh: needs a WebGPURenderer initialised on WebGPU (await renderer.init()), not its WebGL fallback");
   return device;
 }
 
 /** The GPU texture three holds `texture` in, uploaded first if it is not yet: a 2D texture of a format these sample. */
 export function gpuTextureOf(renderer: Renderer, texture: Texture): GPUTexture {
-  const name = `@drawcall/bindless: texture "${texture.name}"`;
+  const name = `@drawcall/mesh: texture "${texture.name}"`;
   if (texture.version === 0) throw new Error(`${name} has no image of its own uploaded; register it once it has loaded`);
   renderer.initTexture(texture);
   // three's backend keeps what it made for an object under the object; its types leave `get` out.
@@ -42,8 +42,7 @@ const isTexture = (value: unknown): value is GPUTexture => typeof value === "obj
 /** Throw unless `builder`, three's node builder, builds a fragment shader, the only one handles are sampled in. */
 export function requireFragment(builder: unknown): void {
   // three's builder types leave the stage out.
-  if (Reflect.get(Object(builder), "shaderStage") !== "fragment")
-    throw new Error("@drawcall/bindless: textures are sampled by handle in fragment shaders only");
+  if (Reflect.get(Object(builder), "shaderStage") !== "fragment") throw new Error("@drawcall/mesh: textures are sampled by handle in fragment shaders only");
 }
 
 /** A WebGPU sampler descriptor with its filters and address modes set. */

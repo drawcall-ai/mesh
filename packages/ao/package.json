@@ -1,0 +1,23 @@
+{
+  "name": "@drawcall/ao",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@drawcall/merge": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "@vitest/browser-playwright": "^4.1.11",
+    "@webgpu/types": "^0.1.74",
+    "playwright": "^1.63.0",
+    "three": "^0.187.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.11"
+  }
+}

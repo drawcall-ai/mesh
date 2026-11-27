@@ -1,3 +1,4 @@
-export { CachedMergedMeshLoader, type CachedMergedMeshLoaderOptions, type MergedMeshRequest } from "./loader.js";
-export { MergedMesh, type MaterialInfo } from "./mesh.js";
-export { MergedMaterial, materialId } from "./material.js";
+export { CachedMeshLoader, type CachedMeshLoaderOptions, type MeshRequest } from "./loader.ts";
+export type { AOOptions } from "@drawcall/ao";
+export { MergedMesh, MergedMaterial, materialId, occlusion, type MaterialInfo } from "@drawcall/merge";
+export { bindless, bindlessDevice, type BindlessOptions, type BindlessTextures } from "@drawcall/bindless";

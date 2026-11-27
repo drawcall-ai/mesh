@@ -1,8 +1,9 @@
+/// <reference path="../webgpu.d.ts" />
 import { Fn, wgslFn } from "three/tsl";
 import type { Node, Renderer, Texture } from "three/webgpu";
-import { bytesOf, extentOf } from "../formats.js";
-import { destroyLater, deviceOf, gpuTextureOf, requireFragment, samplerOf } from "../three.js";
-import type { BindlessTextures } from "../bindless.js";
+import { bytesOf, extentOf } from "../formats.ts";
+import { destroyLater, deviceOf, gpuTextureOf, requireFragment, samplerOf } from "../three.ts";
+import type { BindlessTextures } from "../bindless.ts";
 
 // WebGPU resource tables: every texture and sampler in one table that any shader indexes, so a handle names a table
 // slot of each and sampling is one lookup. Draft API, behind a flag in Chrome.
@@ -22,8 +23,8 @@ const tableOfDevice = new WeakMap<GPUDevice, GPUResourceTable>();
  */
 export function attachTable(device: GPUDevice): void {
   if (!device.features.has(FEATURE)) return;
-  const table = device.createResourceTable?.({ size: SIZE, label: "@drawcall/bindless" });
-  if (!table) throw new Error("@drawcall/bindless: this browser has the resource table feature but not createResourceTable");
+  const table = device.createResourceTable?.({ size: SIZE, label: "@drawcall/mesh bindless" });
+  if (!table) throw new Error("@drawcall/mesh: this browser has the resource table feature but not createResourceTable");
   bindEverywhere(device, table);
   tableOfDevice.set(device, table);
 }
@@ -55,13 +56,13 @@ export class ResourceTableTextures implements BindlessTextures {
     const sampler = this.samplerSlot(texture);
     // A copy of its own, so that the texture may be disposed once registered, as with texture arrays.
     const copy = this.device.createTexture({
-      label: `@drawcall/bindless ${texture.name}`,
+      label: `@drawcall/mesh bindless ${texture.name}`,
       format: source.format,
       size: { width: source.width, height: source.height },
       mipLevelCount: source.mipLevelCount,
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     });
-    const encoder = this.device.createCommandEncoder({ label: "@drawcall/bindless register" });
+    const encoder = this.device.createCommandEncoder({ label: "@drawcall/mesh bindless register" });
     for (let level = 0; level < source.mipLevelCount; level++)
       encoder.copyTextureToTexture({ texture: source, mipLevel: level }, { texture: copy, mipLevel: level }, extentOf(source, level));
     this.device.queue.submit([encoder.finish()]);
@@ -80,7 +81,7 @@ export class ResourceTableTextures implements BindlessTextures {
   release(handle: number): void {
     const slot = handle & 0xffff;
     const texture = this.textures.get(slot);
-    if (!texture) throw new Error(`@drawcall/bindless: handle ${handle} is not registered`);
+    if (!texture) throw new Error(`@drawcall/mesh: handle ${handle} is not registered`);
     this.table.remove(slot);
     destroyLater(texture);
     this.textures.delete(slot);
@@ -88,7 +89,7 @@ export class ResourceTableTextures implements BindlessTextures {
 
   sample(handle: Node<"uint">, uv: Node<"vec2">): Node<"vec4"> {
     return Fn((builder: unknown) => {
-      if (!isWGSL(builder)) throw new Error("@drawcall/bindless: resource tables need WebGPU's WGSL shaders");
+      if (!isWGSL(builder)) throw new Error("@drawcall/mesh: resource tables need WebGPU's WGSL shaders");
       requireFragment(builder);
       builder.enableDirective(EXTENSION);
       // A WGSL function's result is untyped in @types/three; its declaration above returns vec4f.
@@ -116,7 +117,7 @@ export class ResourceTableTextures implements BindlessTextures {
     try {
       return this.table.insert(resource);
     } catch (error) {
-      throw new Error(`@drawcall/bindless: the resource table of ${SIZE} slots did not take texture "${texture.name}"`, { cause: error });
+      throw new Error(`@drawcall/mesh: the resource table of ${SIZE} slots did not take texture "${texture.name}"`, { cause: error });
     }
   }
 }

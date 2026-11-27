@@ -1,8 +1,7 @@
 # mesh
 
-Draw a static three.js scene in as few draw calls as possible. Two packages for three.js `WebGPURenderer`:
+Draw a static three.js scene in as few draw calls as possible, with ambient occlusion baked per vertex if you like. [@drawcall/mesh](packages/mesh) merges a scene of primitives and models into one draw per pipeline state for three.js `WebGPURenderer`, with its standard materials' factors in a table and their textures as GPU blocks sampled bindlessly, and caches the result with [@drawcall/cache](https://github.com/drawcall-ai/cache).
 
-- [@drawcall/mesh](packages/mesh) merges a scene of primitives and models into one draw per pipeline state, with its standard materials' factors in a table and their textures as GPU blocks, cached with [@drawcall/cache](https://github.com/drawcall-ai/cache).
-- [@drawcall/bindless](packages/bindless) samples any registered texture by a handle in one shader, through WebGPU resource tables on a device from `bindlessDevice()` where the browser has them, and texture arrays elsewhere.
+The repository's other packages are internal and bundled into @drawcall/mesh: [merge](packages/merge) builds the merged mesh and its material table, [ao](packages/ao) bakes vertex AO into merged geometry, and [bindless](packages/bindless) samples textures by handle through WebGPU resource tables or texture arrays.
 
-The [house example](examples/house) merges the Drawcall Market's suburban house and compares it with the original; run it with `pnpm dev`.
+The [house example](examples/house) merges the Drawcall Market's suburban house with AO and compares it with the original; run it with `pnpm dev`.

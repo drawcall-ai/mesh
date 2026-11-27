@@ -1,5 +1,5 @@
 import { RED_GREEN_RGTC2_Format, RG11_EAC_Format, RGFormat, TangentSpaceNormalMap, Texture, type Material, type MeshStandardMaterial } from "three/webgpu";
-import { SLOTS, SRGB, type MapData, type MaterialData, type SamplerData, type Slot } from "../data.js";
+import { SLOTS, SRGB, type MapData, type MaterialData, type SamplerData, type Slot } from "../data.ts";
 
 /**
  * A table texture to bake: each channel read from a component of a source texture, or a constant value. Component

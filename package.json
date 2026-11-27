@@ -7,8 +7,8 @@
     "build": "pnpm -r --if-present build",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test",
-    "check": "pnpm --filter \"./packages/*\" build && pnpm typecheck && pnpm test",
-    "dev": "pnpm --filter \"./packages/*\" build && pnpm --filter @drawcall/mesh-example-house dev",
+    "check": "pnpm --filter @drawcall/mesh build && pnpm typecheck && pnpm test",
+    "dev": "pnpm --filter @drawcall/mesh build && pnpm --filter @drawcall/mesh-example-house dev",
     "format": "prettier --write ."
   },
   "devDependencies": {

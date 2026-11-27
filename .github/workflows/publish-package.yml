@@ -1,4 +1,4 @@
-name: Publish Packages
+name: Publish Package
 
 on:
   push:
@@ -22,7 +22,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Install browser and software GPU
         run: |
-          pnpm --filter @drawcall/bindless exec playwright install --with-deps chromium-headless-shell
+          pnpm --filter @drawcall/merge exec playwright install --with-deps chromium-headless-shell
           sudo apt-get install -y mesa-vulkan-drivers
       - run: pnpm check
       - name: Set release version
@@ -34,10 +34,9 @@ jobs:
             echo "Expected a stable release tag such as v0.1.0" >&2
             exit 1
           fi
-          for package in bindless mesh; do npm --prefix "packages/$package" pkg set version="$version"; done
-      # pnpm pack writes @drawcall/mesh's workspace peer dependency on @drawcall/bindless as the released version.
-      - name: Pack packages
-        run: pnpm --filter "./packages/*" -r pack --pack-destination "$RUNNER_TEMP/packages"
+          npm --prefix packages/mesh pkg set version="$version"
+      - name: Pack and verify @drawcall/mesh
+        run: sh scripts/verify-pack.sh "$RUNNER_TEMP/package"
       # npm trusted publisher: drawcall-ai/mesh, publish-package.yml, no environment.
-      - name: Publish @drawcall/bindless and @drawcall/mesh
-        run: for tarball in "$RUNNER_TEMP"/packages/*.tgz; do npm publish "$tarball" --access public --tag latest; done
+      - name: Publish @drawcall/mesh
+        run: npm publish "$RUNNER_TEMP"/package/*.tgz --access public --tag latest

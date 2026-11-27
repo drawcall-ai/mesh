@@ -1,10 +1,10 @@
-import type { BatchData, MergedData } from "./data.js";
+import type { BatchData, MergedData } from "@drawcall/merge";
 
 // Layout, gzip-compressed: the byte length of a JSON header (uint32), the header, then files back to back: every
 // batch's arrays and every texture's mip levels, which the header names by their file's index. Browsers check the gzip
 // trailer's CRC when they inflate, so a corrupt entry fails to decode instead of decoding wrong.
 
-const ARRAYS = ["position", "normal", "tangent", "uv", "color", "materialId", "index"] as const;
+const ARRAYS = ["position", "normal", "tangent", "uv", "color", "materialId", "ao", "index"] as const;
 type ArrayName = (typeof ARRAYS)[number];
 
 interface Header {
@@ -54,8 +54,8 @@ export async function decode(bytes: Uint8Array): Promise<MergedData> {
   const batches = header.batches.map(({ arrays, material }): BatchData => {
     const [position, normal, index] = [view(Float32Array, arrays.position), view(Float32Array, arrays.normal), view(Uint32Array, arrays.index)];
     if (!position || !normal || !index) throw new Error("@drawcall/mesh: a stored batch has no geometry");
-    const [tangent, uv, color] = [arrays.tangent, arrays.uv, arrays.color].map((file) => view(Float32Array, file));
-    return { material, position, normal, index, tangent, uv, color, materialId: view(Uint16Array, arrays.materialId) };
+    const [tangent, uv, color, ao] = [arrays.tangent, arrays.uv, arrays.color, arrays.ao].map((file) => view(Float32Array, file));
+    return { material, position, normal, index, tangent, uv, color, ao, materialId: view(Uint16Array, arrays.materialId) };
   });
   const textures = header.textures.map((texture) => ({ ...texture, levels: texture.levels.map((level) => files[level]) }));
   return { format: header.format, materials: header.materials, textures, batches };

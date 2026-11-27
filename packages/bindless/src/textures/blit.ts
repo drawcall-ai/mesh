@@ -1,4 +1,4 @@
-import type { Sampler } from "../three.js";
+import type { Sampler } from "../three.ts";
 
 // Drawing a texture into an array layer: its first mip level stretched over the layer through the texture's
 // magnification filter and wrapping, which resizes it to the layer's size, then each further level averaged down from
@@ -30,7 +30,7 @@ export class Blitter {
   private readonly pipelines = new Map<GPUTextureFormat, GPURenderPipeline>();
 
   constructor(private readonly device: GPUDevice) {
-    this.module = device.createShaderModule({ label: "@drawcall/bindless blit", code: SHADER });
+    this.module = device.createShaderModule({ label: "@drawcall/mesh bindless blit", code: SHADER });
   }
 
   /** Encode `source` stretched over `layer` of `target` as `sampler` samples it, then that layer's every further mip level from the one above. */
@@ -87,7 +87,7 @@ export class Blitter {
     let pipeline = this.pipelines.get(format);
     if (!pipeline) {
       pipeline = this.device.createRenderPipeline({
-        label: `@drawcall/bindless blit ${format}`,
+        label: `@drawcall/mesh bindless blit ${format}`,
         layout: "auto",
         vertex: { module: this.module },
         fragment: { module: this.module, targets: [{ format }] },

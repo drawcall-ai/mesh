@@ -10,8 +10,8 @@ import {
   RGBA_BPTC_Format,
   SRGBColorSpace,
 } from "three/webgpu";
-import { MaterialTable, MergedMaterial } from "./material.js";
-import type { BatchData, BlockFormat, MergedData, TextureData } from "./data.js";
+import { MaterialTable, MergedMaterial } from "./material.ts";
+import type { BatchData, BlockFormat, MergedData, TextureData } from "./data.ts";
 
 /** The name and `userData` a source material had, by material ID. */
 export interface MaterialInfo {
@@ -32,7 +32,7 @@ export class MergedMesh extends Group {
   readonly materials: MaterialInfo[];
   private readonly table: MaterialTable;
 
-  /** Made by `CachedMergedMeshLoader`. */
+  /** Made by `CachedMeshLoader`. */
   constructor(merged: MergedData) {
     super();
     this.table = new MaterialTable(
@@ -44,7 +44,7 @@ export class MergedMesh extends Group {
     for (const batch of merged.batches) {
       const { material } = batch;
       if ("state" in material) {
-        const mesh = new Mesh(geometryOf(batch), new MergedMaterial(this.table, material.state, batch.color !== null));
+        const mesh = new Mesh(geometryOf(batch), new MergedMaterial(this.table, material.state, batch.color !== null, batch.ao !== null));
         // The draw casts and receives where any of its materials does; the material table does the rest per material.
         const ids = new Set(batch.materialId);
         mesh.castShadow = merged.materials.some((m, id) => ids.has(id) && m.castShadow);
@@ -84,6 +84,7 @@ function geometryOf(batch: BatchData): BufferGeometry {
   if (batch.uv) geometry.setAttribute("uv", new BufferAttribute(batch.uv, 2));
   if (batch.color) geometry.setAttribute("color", new BufferAttribute(batch.color, 4));
   if (batch.materialId) geometry.setAttribute("materialId", new BufferAttribute(batch.materialId, 1));
+  if (batch.ao) geometry.setAttribute("ao", new BufferAttribute(batch.ao, 1));
   geometry.computeBoundingSphere();
   return geometry;
 }

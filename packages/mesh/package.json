@@ -2,7 +2,7 @@
   "name": "@drawcall/mesh",
   "version": "0.1.0",
   "type": "module",
-  "description": "Merge a static three.js scene into as few draw calls as possible: world transforms baked into one mesh per pipeline state, PBR materials in a table, textures sampled bindlessly as GPU blocks. Cached with @drawcall/cache. WebGPURenderer only.",
+  "description": "Merge a static three.js scene into as few draw calls as possible, with optional ambient occlusion baked per vertex: world transforms baked into one mesh per pipeline state, PBR materials in a table, textures sampled bindlessly as GPU blocks. Cached with @drawcall/cache. WebGPURenderer only.",
   "keywords": [
     "three",
     "threejs",
@@ -11,19 +11,21 @@
     "draw-calls",
     "batching",
     "mesh-merging",
-    "bindless"
+    "bindless",
+    "ambient-occlusion",
+    "vertex-ao"
   ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "node": "./dist/node.js",
       "default": "./dist/index.js"
     }
   },
   "imports": {
     "#platform": {
-      "types": "./dist/platform/browser.d.ts",
-      "node": "./dist/platform/node.js",
-      "default": "./dist/platform/browser.js"
+      "node": "./src/platform/node.ts",
+      "default": "./src/platform/browser.ts"
     }
   },
   "main": "./dist/index.js",
@@ -36,29 +38,29 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.test.json",
+    "build": "tsdown --config-loader native",
+    "typecheck": "tsc",
     "test": "vitest run"
   },
   "dependencies": {
     "@drawcall/webgpu": "^0.2.1",
+    "@webgpu/types": "^0.1.74",
     "gputex": "^0.16.0"
   },
   "peerDependencies": {
-    "@drawcall/bindless": "workspace:^",
     "@drawcall/cache": "^0.9.0",
     "three": ">=0.187.0 <0.188.0"
   },
   "devDependencies": {
-    "@drawcall/bindless": "workspace:^",
+    "@drawcall/ao": "workspace:*",
+    "@drawcall/bindless": "workspace:*",
     "@drawcall/cache": "^0.9.0",
+    "@drawcall/merge": "workspace:*",
     "@drawcall/mesh": "link:",
     "@types/node": "^24.13.6",
     "@types/three": "^0.187.0",
-    "@vitest/browser-playwright": "^4.1.11",
-    "@webgpu/types": "^0.1.74",
-    "playwright": "^1.63.0",
     "three": "^0.187.0",
+    "tsdown": "^0.23.7",
     "typescript": "^5.9.3",
     "vitest": "^4.1.11"
   },
@@ -76,6 +78,7 @@
     "url": "https://github.com/drawcall-ai/mesh/issues"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "imports": {}
   }
 }

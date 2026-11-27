@@ -90,5 +90,7 @@ export interface BatchData {
   color: Float32Array | null;
   /** Each vertex's material ID, for table batches. */
   materialId: Uint16Array | null;
+  /** Each vertex's ambient occlusion, from 0 (occluded) to 1, which a table batch's material applies to indirect light. */
+  ao: Float32Array | null;
   index: Uint32Array;
 }

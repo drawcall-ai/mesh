@@ -1,11 +1,11 @@
 import { Texture, type Material, type MaterialJSON, type Object3D, type WebGPURenderer } from "three/webgpu";
 import { deviceOf } from "@drawcall/bindless";
-import type { BlockFormat, MergedData, TextureData } from "../data.js";
-import { bake } from "./bake.js";
-import { BlockEncoder, mipChain } from "./blocks.js";
-import { BatchBuilder } from "./batch.js";
-import { TableBuilder, inTable, json, stateOf } from "./table.js";
-import { partsOf } from "./parts.js";
+import type { BlockFormat, MergedData, TextureData } from "../data.ts";
+import { bake } from "./bake.ts";
+import { BlockEncoder, mipChain } from "./blocks.ts";
+import { BatchBuilder } from "./batch.ts";
+import { TableBuilder, inTable, json, stateOf } from "./table.ts";
+import { partsOf } from "./parts.ts";
 
 /**
  * Merge `object`'s meshes into batches in world space: one per pipeline state of the table's materials, which hold

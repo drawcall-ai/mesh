@@ -1,6 +1,6 @@
 import { float, sqrt, sRGBTransferOETF, screenCoordinate, texture as sample, vec3, vec4 } from "three/tsl";
 import { NodeMaterial, QuadMesh, RenderTarget, type Node, type Texture, type WebGPURenderer } from "three/webgpu";
-import type { Recipe } from "./table.js";
+import type { Recipe } from "./table.ts";
 
 /**
  * The texels of `recipe` as RGBA8 bytes, `size`² in rows from v = 0: each source sampled where three samples it at the

@@ -1,10 +1,13 @@
 import { bindless, type BindlessTextures } from "@drawcall/bindless";
 import { Fn, attribute, float, mix, normalMap, positionLocal, storage, uv, vec2, vec3, vec4 } from "three/tsl";
 import { MeshStandardNodeMaterial, StorageBufferAttribute, type Renderer, type CompressedTexture, type Node, type StorageBufferNode } from "three/webgpu";
-import { SLOTS, type MaterialData, type Slot } from "./data.js";
+import { SLOTS, type MaterialData, type Slot } from "./data.ts";
 
 /** Each vertex's index into the material table: the source material it was drawn with, for nodes of your own. */
 export const materialId: Node<"uint"> = attribute("materialId", "uint");
+
+/** Each vertex's ambient occlusion, from 0 (occluded) to 1, where the merged mesh has it. */
+export const occlusion: Node<"float"> = attribute("ao", "float");
 
 /**
  * vec4s per material: colour and opacity; emission and roughness; metalness, occlusion intensity and normal scale;
@@ -122,7 +125,7 @@ export class MergedMaterial extends MeshStandardNodeMaterial {
   declare colorNode: Node<"vec4">;
 
   /** Made by a `MergedMesh`. */
-  constructor(table: MaterialTable, state: Record<string, number | boolean>, vertexColors: boolean) {
+  constructor(table: MaterialTable, state: Record<string, number | boolean>, vertexColors: boolean, occluded: boolean) {
     super();
     const { alphaTested, ...values } = state;
     this.setValues(values);
@@ -142,7 +145,9 @@ export class MergedMaterial extends MeshStandardNodeMaterial {
     this.emissiveNode = light.xyz.mul(has("emissiveMap") ? table.texel("emissiveMap").xyz : vec3(1));
     this.roughnessNode = light.w.mul(orm.y);
     this.metalnessNode = surface.x.mul(orm.z);
-    this.aoNode = mix(float(1), orm.x, surface.y);
+    // three applies the occlusion node to indirect light only.
+    const mapped = mix(float(1), orm.x, surface.y);
+    this.aoNode = occluded ? mapped.mul(occlusion) : mapped;
     if (has("normalMap")) this.normalNode = normalMap(table.texel("normalMap").xyz, surface.zw);
     // Materials that cast no shadow collapse to a point in shadow passes; those that receive none ignore shadows.
     this.castShadowPositionNode = positionLocal.mul(flags.y);
