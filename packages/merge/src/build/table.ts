@@ -29,6 +29,7 @@ type Channel = { texture: Texture; component: 0 | 1 | 2 | 3 | "z" } | number;
 /** Pipeline state a table batch takes from its materials: materials that differ in it draw in batches of their own. */
 const STATE = [
   "side",
+  "shadowSide",
   "transparent",
   "blending",
   "blendSrc",
@@ -118,8 +119,8 @@ export class TableBuilder {
     if (material.flatShading || material.wireframe || ("isNodeMaterial" in material && material.lights === false))
       throw fail("uses flat shading, wireframe or no lights, which a table cannot hold");
     if (material.normalMap && material.normalMapType !== TangentSpaceNormalMap) throw fail("has an object-space normal map; only tangent-space ones merge");
-    if (material.alphaHash || material.clippingPlanes?.length || material.stencilWrite || material.shadowSide !== null)
-      throw fail("uses alpha hashing, clipping planes, stencil writes or a shadow side, which a table cannot hold");
+    if (material.alphaHash || material.clippingPlanes?.length || material.stencilWrite)
+      throw fail("uses alpha hashing, clipping planes or stencil writes, which a table cannot hold");
     const maps: MaterialData["maps"] = {};
     const map = (slot: Slot, texture: Texture, channels: Recipe["channels"]) =>
       (maps[slot] = { texture: this.add(this.recipe(SRGB[slot], texture, channels)), transform: transformOf(texture) });
