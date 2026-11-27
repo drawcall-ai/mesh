@@ -1,7 +1,7 @@
 import { bake as bakeWith } from "@drawcall/bake";
 import type { Baking } from "@drawcall/bake/options";
 import type { BakedMap, BatchData } from "@drawcall/merge";
-import { BoxGeometry, DoubleSide, FrontSide, PlaneGeometry, SphereGeometry, type BufferGeometry } from "three";
+import { BoxGeometry, BufferGeometry, DoubleSide, Float32BufferAttribute, FrontSide, PlaneGeometry, SphereGeometry } from "three";
 import { expect, test } from "vitest";
 
 /** A table batch of `geometry`, every vertex of material `id`. */
@@ -23,6 +23,32 @@ function batchOf(geometry: BufferGeometry, id: number, transparent = false, side
     origin: [0, 0, 0],
     index: Uint32Array.from(geometry.index?.array ?? []),
   };
+}
+
+/** `geometries` as one, their indices following on. */
+function joined(...geometries: BufferGeometry[]): BufferGeometry {
+  const out = new BufferGeometry();
+  for (const [name, size] of [
+    ["position", 3],
+    ["normal", 3],
+    ["uv", 2],
+  ] as const)
+    out.setAttribute(
+      name,
+      new Float32BufferAttribute(
+        geometries.flatMap((g) => Array.from(g.getAttribute(name).array)),
+        size,
+      ),
+    );
+  let offset = 0;
+  out.setIndex(
+    geometries.flatMap((g) => {
+      const index = Array.from(g.index?.array ?? [], (v) => v + offset);
+      offset += g.getAttribute("position").count;
+      return index;
+    }),
+  );
+  return out;
 }
 
 const adapter = await navigator.gpu.requestAdapter();
@@ -49,13 +75,15 @@ const texelAt = ({ map }: BakedMap, u: number, v: number, channel: number) => {
 /** The value of channel `channel` of side `side` (0 the front, 1 the back) at vertex `v` of `batch`, of its vertex or its texel. */
 const valueAt = (baked: BakedMap, batch: BatchData, v: number, side = 0, channel = 0) => {
   const values = side ? batch.bakedBack : batch.baked;
-  if (values) return values[(values.length / (batch.position.length / 3)) * v + channel];
+  const value = values?.[(values.length / (batch.position.length / 3)) * v + channel] ?? -1;
+  if (value >= 0) return value;
   const uv = (side ? batch.bakedBackUv : null) ?? batch.bakedUv;
   if (!uv) throw new Error("the batch was not baked");
   return texelAt(baked, uv[2 * v] / 65535, uv[2 * v + 1] / 65535, channel);
 };
+/** The vertices a batch's triangles draw, with their positions. */
 const vertices = (batch: BatchData) =>
-  Array.from({ length: batch.position.length / 3 }, (_, v) => ({ x: batch.position[3 * v], y: batch.position[3 * v + 1], z: batch.position[3 * v + 2], v }));
+  [...new Set(batch.index)].map((v) => ({ x: batch.position[3 * v], y: batch.position[3 * v + 1], z: batch.position[3 * v + 2], v }));
 
 /** Channel `channel` of side `side` of the map at the point (x, z) of a horizontal `batch`. */
 const valueAtPoint = (baked: BakedMap, batch: BatchData, x: number, z: number, side = 0, channel = 0) => {
@@ -120,38 +148,29 @@ test("bakes a scene in centimetres as it does in metres", async () => {
   expect(Math.abs(near - far)).toBeLessThan(0.02);
 });
 
-test("gives a finely tessellated model its AO at its vertices, in a batch of its own, alike across batches", async () => {
-  // A ball of 1 cm triangles resting on a floor, and a hemisphere of it again beside: charted, the ball alone would take
-  // tens of thousands of padded charts.
-  const floor = batchOf(new PlaneGeometry(2, 2).rotateX(-Math.PI / 2), 0);
+test("gives a finely tessellated model its AO at its vertices, alike across batches, beside texels of the rest", async () => {
+  // A ball of 1 cm triangles resting on a floor, in one batch, and the ball again in another: charted, the ball alone
+  // would take tens of thousands of padded charts.
   const ball = new SphereGeometry(0.25, 160, 80).translate(0, 0.25, 0);
-  const { batches, baked } = await bake([floor, batchOf(ball, 1), batchOf(ball.clone(), 2)]);
-  const [ground, sphere, again] = batches;
-  // The balls, meshes of small triangles, take their AO at their vertices alone, with no places in the map.
-  expect([sphere.bakedUv, again.bakedUv]).toEqual([null, null]);
+  const { batches, baked } = await bake([batchOf(joined(new PlaneGeometry(2, 2).rotateX(-Math.PI / 2), ball), 0), batchOf(ball.clone(), 1)]);
+  const [both, again] = batches;
+  // The ball takes its AO at its vertices, with no places in the map; the floor takes texels, dark at the ball's foot.
+  expect(again.bakedUv).toBeNull();
   expect((baked.map?.width ?? 0) * (baked.map?.height ?? 0)).toBeLessThan(50_000);
-  const ao = vertices(sphere).map(({ y, v }) => ({ y, ao: valueAt(baked, sphere, v) }));
+  expect(valueAtPoint(baked, both, 0.26, 0)).toBeLessThan(0.75);
+  const sphere = vertices(both).filter(({ v }) => (both.baked?.[v] ?? -1) >= 0);
+  const ao = sphere.map(({ y, v }) => ({ y, ao: valueAt(baked, both, v) }));
   const mean = (list: { ao: number }[]) => list.reduce((sum, { ao }) => sum + ao, 0) / list.length;
   // Open above, darker where it meets the floor.
   expect(mean(ao.filter(({ y }) => y > 0.45))).toBeGreaterThan(0.9);
   expect(mean(ao.filter(({ y }) => y < 0.03))).toBeLessThan(0.5);
   // The ball's vertices split on its uv seam, at one position and normal, take one AO, as does the same vertex of the
   // other batch.
-  const seen = new Map<string, number>();
-  let split = 0;
-  for (const { x, y, z, v } of vertices(sphere)) {
-    expect(valueAt(baked, again, v)).toBe(valueAt(baked, sphere, v));
-    const key = [x, y, z].map((c) => Math.round(c * 1e5)).join() + [...sphere.normal.subarray(3 * v, 3 * v + 3)].map((c) => Math.round(c * 1e3)).join();
-    const other = seen.get(key);
-    if (other === undefined) seen.set(key, v);
-    else if (Math.round(x * 1e3) !== 0 || Math.round(z * 1e3) !== 0) {
-      split++;
-      expect(valueAt(baked, sphere, v)).toBe(valueAt(baked, sphere, other));
-    }
-  }
-  expect(split).toBeGreaterThan(50);
-  // The floor still has texels of its own, dark at the ball's foot.
-  expect(valueAtPoint(baked, ground, 0.26, 0)).toBeLessThan(0.75);
+  const key = (batch: BatchData, v: number) =>
+    [...batch.position.subarray(3 * v, 3 * v + 3), ...batch.normal.subarray(3 * v, 3 * v + 3)].map((c, k) => Math.round(c * (k < 3 ? 1e5 : 1e3))).join();
+  const seen = new Map(vertices(again).map(({ v }) => [key(again, v), valueAt(baked, again, v)]));
+  for (const { v } of sphere) expect(valueAt(baked, both, v)).toBe(seen.get(key(both, v)));
+  expect(new Set(sphere.map(({ v }) => key(both, v))).size).toBeLessThan(sphere.length - 50);
 });
 
 test("lets rays through an alpha-tested occluder as often as alpha testing cuts it out", async () => {

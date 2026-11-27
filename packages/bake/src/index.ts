@@ -1,4 +1,4 @@
-import { rebatch, type BakeInput, type BakedMap, type BatchData } from "@drawcall/merge";
+import { type BakeInput, type BakedMap, type BatchData } from "@drawcall/merge";
 import { BackSide, DoubleSide } from "three/webgpu";
 import type { Baking } from "./options.ts";
 import { blurred, mapOf, texelsOf } from "./texels.ts";
@@ -44,9 +44,8 @@ const BOUNCES = 2;
  *   and with lamps their irradiance, direct with soft shadows and bounced, both gathered at every occluder twice
  *   over. Direct and bounced light are each blurred within each chart.
  *
- * Each receiving batch splits in two: the meshes of small triangles, such as scans, which take their values at their
- * vertices, and the rest, which are unwrapped into charts of the baked map, every texel bilinear filtering reads traced,
- * then blurred and filled. Double-sided batches bake each side, which the side drawn takes. Every opaque
+ * The meshes of small triangles, such as scans, take their values at their vertices, as `baked`, and the rest are
+ * unwrapped into charts of the baked map, every texel bilinear filtering reads traced, then blurred and filled. Double-sided batches bake each side, which the side drawn takes. Every opaque
  * batch occludes, an alpha-tested one by the share of each triangle `coverage` gives; transparent batches, and batches of
  * materials kept as they are, pass unchanged.
  */
@@ -72,23 +71,21 @@ export async function bake(
   );
   try {
     if (inside) await tracer.gather(BOUNCES, metres(NEAR));
-    // Per receiver, its meshes of small triangles and the rest, back-sided ones turned to face the way they show.
-    const receivers = opaque.filter((batch) => batch.materialId);
-    const parts = receivers.map((batch) => splitDense(turnedBack(batch), SMALL / density));
-    const dense = parts.flatMap(({ dense }) => (dense ? [dense] : []));
-    const charted = parts.flatMap(({ charted }) => (charted ? [charted] : []));
+    // The receivers turned to face the way they show, if back-sided, and per triangle whether it takes values at its vertices.
+    const receivers = opaque.filter((batch) => batch.materialId).map(turnedBack);
+    const dense = receivers.map((batch) => denseTriangles(batch, SMALL / density));
     // What is stored of what reaches a point, direct and bounced: AO, or sky light then lamplight, red, green and blue.
     const stored = inside ? [3, 0, 1, 2] : [3];
-    const values = await vertexValues(dense, dense.map(twoSided), stored.length, async (points) => {
+    const values = await vertexValues(receivers, dense, receivers.map(twoSided), stored.length, async (points) => {
       const traced = await tracer.trace(points);
       return Float32Array.from({ length: (traced.length / TRACED) * stored.length }, (_, j) => {
         const [i, k] = [Math.floor(j / stored.length), stored[j % stored.length]];
         return traced[TRACED * i + k] + traced[TRACED * i + 4 + k];
       });
     });
-    const valued = dense.map((batch, b) => ({ ...batch, baked: values[b].front, bakedBack: values[b].back }));
+    const valued = receivers.map((batch, b) => ({ ...batch, baked: values[b].front, bakedBack: values[b].back }));
     // Light is seen up close, inside, without mip levels.
-    const unwrapped = await unwrap(charted, charted.map(twoSided), density, !inside);
+    const unwrapped = await unwrap(valued, dense, receivers.map(twoSided), density, !inside);
     if (unwrapped.density < density)
       console.warn(
         `@drawcall/mesh: the baked map holds ${(unwrapped.density / baking.unit).toPrecision(3)} texels per metre rather than the ${baking.density} asked, to fit its largest size; shadows on large surfaces are softer`,
@@ -108,26 +105,18 @@ export async function bake(
       };
       map = { width: unwrapped.width, height: unwrapped.height, texels: mapOf(texels, inside ? stored.map(light) : [blur(3, DIRECT_BLUR)]) };
     }
-    // Each receiver as its parts, turned back.
-    let [d, c] = [0, 0];
-    const baked = new Map(
-      receivers.map((batch, i) => {
-        const { dense, charted } = parts[i];
-        return [batch, [charted && unwrapped.batches[c++].batch, dense && valued[d++]].flatMap((part) => (part ? [turnedBack(part)] : []))];
-      }),
-    );
-    return { batches: batches.flatMap((batch) => baked.get(batch) ?? [batch]), baked: { kind: inside ? "light" : "ao", map } };
+    const baked = new Map(opaque.filter((batch) => batch.materialId).map((batch, b) => [batch, turnedBack(unwrapped.batches[b].batch)]));
+    return { batches: batches.map((batch) => baked.get(batch) ?? batch), baked: { kind: inside ? "light" : "ao", map } };
   } finally {
     tracer.destroy();
   }
 }
 
 /**
- * `batch` as its meshes, parts of it whose triangles share vertices, whose median triangle's longest side is at most
- * `small`, which take their values at their vertices, and the rest, either null for none.
+ * Per triangle of `batch`, 1 for those of a mesh, a part of it whose triangles share vertices, whose median triangle's
+ * longest side is at most `small`, which take their values at their vertices, else 0.
  */
-function splitDense(batch: BatchData, small: number): { dense: BatchData | null; charted: BatchData | null } {
-  const { index, position: p } = batch;
+function denseTriangles({ index, position: p }: BatchData, small: number): Uint8Array {
   const root = Uint32Array.from({ length: p.length / 3 }, (_, v) => v);
   const find = (v: number): number => {
     while (root[v] !== v) v = root[v] = root[root[v]];
@@ -142,19 +131,7 @@ function splitDense(batch: BatchData, small: number): { dense: BatchData | null;
     meshes.get(find(a))?.push(longest) ?? meshes.set(find(a), [longest]);
   }
   const isDense = new Map([...meshes].map(([mesh, lengths]) => [mesh, lengths.sort((x, y) => x - y)[lengths.length >> 1] <= small]));
-  const part = (dense: boolean): BatchData | null => {
-    const from: number[] = [];
-    const made = new Map<number, number>();
-    const kept: number[] = [];
-    for (let i = 0; i < index.length; i++) {
-      if (isDense.get(find(index[i - (i % 3)])) !== dense) continue;
-      let v = made.get(index[i]);
-      if (v === undefined) made.set(index[i], (v = from.push(index[i]) - 1));
-      kept.push(v);
-    }
-    return kept.length ? rebatch(batch, Uint32Array.from(kept), from) : null;
-  };
-  return { dense: part(true), charted: part(false) };
+  return Uint8Array.from({ length: index.length / 3 }, (_, t) => (isDense.get(find(index[3 * t])) ? 1 : 0));
 }
 
 /** How far the opaque `batches` span: the diagonal of their bounds. */

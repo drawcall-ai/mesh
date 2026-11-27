@@ -175,7 +175,10 @@ export interface BatchData {
   bakedUv: Uint16Array | null;
   /** Each vertex's place in the baked map for the back, normalized, for double-sided table batches with charts. */
   bakedBackUv: Uint16Array | null;
-  /** Each vertex's baked values, its front's, as many as `channelsOf` gives, for table batches baked at their vertices. */
+  /**
+   * Each vertex's baked values, its front's, as many as `channelsOf` gives, for table batches with meshes baked at their
+   * vertices; -1 for a vertex that takes the baked map's.
+   */
   baked: Float32Array | null;
   /** Each vertex's baked values of its back, for double-sided ones. */
   bakedBack: Float32Array | null;

@@ -77,17 +77,17 @@ export class MergedMesh extends Group {
     this.materials = merged.materials.map(({ name, userData }) => ({ name, userData }));
     const { baked } = merged;
     const lightMap = (this.lightMap = baked?.kind === "light" && baked.map ? lightTextureOf(baked.map) : null);
-    // What was baked at each fragment: from the baked map, where its batch has places in it, a double-sided batch's backs
-    // places of their own, or else its vertices' values, of the side drawn. AO or sky light first, then lamplight.
+    // What was baked at each fragment, of the side drawn: its vertices' values, or where they are -1 the baked map's at
+    // their place in it, a double-sided batch's backs places of their own. AO or sky light first, then lamplight.
     const value = Fn((builder) => {
       const { geometry } = builder;
       const sided = <T extends "vec2" | "vec4">(type: T, front: string, back: string) =>
         geometry.hasAttribute(back) ? select(frontFacing, attribute<T>(front, type), attribute<T>(back, type)) : attribute<T>(front, type);
-      if (geometry.hasAttribute("baked")) return sided("vec4", "baked", "bakedBack");
       const at = geometry.hasAttribute("bakedUv") ? sided("vec2", "bakedUv", "bakedBackUv") : null;
-      if (at && lightMap) return texture(lightMap, at);
-      if (at && baked?.kind === "ao" && baked.map !== null) return this.table.sample(baked.map, at);
-      return vec4(1);
+      const map = at && (lightMap ? texture(lightMap, at) : baked?.kind === "ao" && baked.map !== null ? this.table.sample(baked.map, at) : null);
+      if (!geometry.hasAttribute("baked")) return map ?? vec4(1);
+      const values = sided("vec4", "baked", "bakedBack");
+      return map ? select(values.x.lessThan(0), map, values) : values;
     })();
     this.occlusion = baked && value.x;
     const irradiance = baked?.kind === "light" ? this.skyLight.mul(value.x).add(value.yzw.mul(this.lampIntensity)) : null;
