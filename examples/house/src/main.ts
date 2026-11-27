@@ -204,8 +204,6 @@ try {
     if (node instanceof Mesh)
       for (const value of Object.values(node.material)) if (value instanceof Texture && value.image instanceof ImageBitmap) images.add(value.image);
   });
-  // The AO map, a byte per texel with every mip level.
-  const aoMapBytes = merged.aoMap ? (merged.aoMap.image.width * merged.aoMap.image.height * 4) / 3 : 0;
   const originalTextureBytes = [...images].reduce((sum, { width, height }) => sum + (width * height * 4 * 4) / 3, 0);
   const geometryBytes = (object: Object3D) => {
     let bytes = 0;
@@ -222,7 +220,7 @@ try {
     ["Draw calls per frame", fmt(before.drawCalls), fmt(after.drawCalls)],
     ["Triangles per frame", fmt(before.triangles), fmt(after.triangles)],
     ["Frame time", `${originalFrame.toFixed(2)} ms`, `${mergedFrame.toFixed(2)} ms`],
-    ["Texture memory", mb(originalTextureBytes), mb(textures.byteLength + aoMapBytes)],
+    ["Texture memory", mb(originalTextureBytes), mb(textures.byteLength)],
     ["Geometry memory", mb(geometryBytes(original)), mb(geometryBytes(merged))],
     ["Loaded in", `${fmt(Math.round(originalMs))} ms`, `${fmt(Math.round(mergedMs))} ms`],
   ];

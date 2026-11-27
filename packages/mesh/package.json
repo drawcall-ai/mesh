@@ -22,12 +22,6 @@
       "default": "./dist/index.js"
     }
   },
-  "imports": {
-    "#platform": {
-      "node": "./src/platform/node.ts",
-      "default": "./src/platform/browser.ts"
-    }
-  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "sideEffects": false,
@@ -45,8 +39,7 @@
   "dependencies": {
     "@drawcall/webgpu": "^0.2.1",
     "@webgpu/types": "^0.1.74",
-    "gputex": "^0.16.0",
-    "xatlas-wasm": "0.1.3"
+    "gputex": "^0.16.0"
   },
   "peerDependencies": {
     "@drawcall/cache": "^0.9.0",
@@ -79,7 +72,6 @@
     "url": "https://github.com/drawcall-ai/mesh/issues"
   },
   "publishConfig": {
-    "access": "public",
-    "imports": {}
+    "access": "public"
   }
 }

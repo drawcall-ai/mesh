@@ -9,11 +9,11 @@
   },
   "scripts": {
     "typecheck": "tsc",
-    "test": "vitest run"
+    "test": "vitest run",
+    "xatlas": "node scripts/xatlas.js"
   },
   "dependencies": {
-    "@drawcall/merge": "workspace:*",
-    "xatlas-wasm": "0.1.3"
+    "@drawcall/merge": "workspace:*"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",
@@ -22,6 +22,7 @@
     "playwright": "^1.63.0",
     "three": "^0.187.0",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "xatlas-wasm": "0.1.3"
   }
 }

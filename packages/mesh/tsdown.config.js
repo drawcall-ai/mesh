@@ -1,13 +1,10 @@
 import { defineConfig } from "tsdown";
 
-// The browser and Node builds of the one entry, each bundling the workspace's internal packages with the `#platform`
-// import resolved for its platform. Types come from the browser build, which both share; they name WebGPU's types.
-export default defineConfig([
-  {
-    entry: { index: "src/index.ts" },
-    platform: "browser",
-    dts: { generator: "oxc" },
-    banner: { dts: '/// <reference types="@webgpu/types" />' },
-  },
-  { entry: { node: "src/index.ts" }, platform: "node", fixedExtension: false, dts: false, clean: false },
-]);
+// One build of the browser and Node entries, which share every chunk but the platform each loads with, and bundle the
+// workspace's internal packages. Types come from the browser entry, which the Node one exports too; they name WebGPU's.
+export default defineConfig({
+  entry: { index: "src/index.ts", node: "src/node.ts" },
+  platform: "neutral",
+  dts: { generator: "oxc", entry: ["src/index.ts"] },
+  banner: { dts: '/// <reference types="@webgpu/types" />' },
+});

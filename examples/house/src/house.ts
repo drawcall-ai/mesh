@@ -18,9 +18,15 @@ export async function house({ merge }: { merge: boolean }): Promise<Group> {
   const folder = new URL("/suburban-house/", globalThis.location?.href ?? "http://localhost/");
   const materials = merge ? new TableMaterials(manager, folder) : new Materials(manager, folder);
   const building = detailed(materials, variant(0));
-  const lawn = new Mesh(new PlaneGeometry(36, 36).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "lawn", color: "#6f7d4f", roughness: 1 }));
-  lawn.receiveShadow = true;
-  building.add(lawn);
+  // 36 m of lawn: an 18 m square around the house, which its AO reaches, and four strips around that, which no AO
+  // reaches, so that they take almost no AO texels.
+  const grass = new MeshStandardMaterial({ name: "lawn", color: "#6f7d4f", roughness: 1 });
+  const lawn = (width: number, depth: number, x: number, z: number) => {
+    const mesh = new Mesh(new PlaneGeometry(width, depth).rotateX(-Math.PI / 2).translate(x, 0, z), grass);
+    mesh.receiveShadow = true;
+    return mesh;
+  };
+  building.add(lawn(18, 18, 0, 0), lawn(36, 9, 0, -13.5), lawn(36, 9, 0, 13.5), lawn(9, 18, -13.5, 0), lawn(9, 18, 13.5, 0));
   await materials.ready();
   return building;
 }

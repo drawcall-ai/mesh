@@ -1,25 +1,26 @@
 #!/bin/sh
-# Pack @drawcall/mesh into $1 and check the tarball: the bundled browser and Node builds, their types, the skill and the
-# licence, which pnpm takes from the repository's root, and no dependency on the workspace's internal packages, which
-# the builds inline; they stay devDependencies.
+# Pack @drawcall/mesh into $1 from a staging directory, whose manifest leaves out what only the workspace uses: its
+# scripts and devDependencies, among them the internal packages the builds inline. Then check the tarball: the bundled
+# builds, their types, the skill, the readme and the licence, and nothing that names the internal packages.
 set -eu
 out="$1"
 mkdir -p "$out"
-pnpm --filter @drawcall/mesh pack --pack-destination "$out"
+stage=$(mktemp -d)
+cp -r packages/mesh/dist packages/mesh/skills packages/mesh/README.md LICENSE "$stage"
+node -e '
+  const manifest = JSON.parse(require("fs").readFileSync("packages/mesh/package.json", "utf8"));
+  delete manifest.scripts;
+  delete manifest.devDependencies;
+  process.stdout.write(JSON.stringify(manifest, null, 2) + "\n");
+' > "$stage/package.json"
+(cd "$stage" && npm pack --silent --pack-destination "$out" > /dev/null)
 tarball=$(ls "$out"/drawcall-mesh-*.tgz)
 files=$(tar -tzf "$tarball")
 for file in package/dist/index.js package/dist/node.js package/dist/index.d.ts package/skills/mesh/SKILL.md package/README.md package/LICENSE; do
   echo "$files" | grep -qx "$file" || { echo "$tarball lacks $file" >&2; exit 1; }
 done
-manifest=$(tar -xzOf "$tarball" package/package.json)
-installed=$(echo "$manifest" | node -e 'const m = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(JSON.stringify([m.dependencies, m.peerDependencies, m.optionalDependencies]))')
-if echo "$manifest" | grep -q 'workspace:' || echo "$installed" | grep -q '"@drawcall/\(merge\|ao\|bindless\)"'; then
-  echo "$tarball depends on the workspace's internal packages:" >&2
-  echo "$manifest" >&2
-  exit 1
-fi
-if tar -xzOf "$tarball" --wildcards 'package/dist/*' | grep -qE "[\"']@drawcall/(merge|ao|bindless)[\"'/]"; then
-  echo "$tarball imports the workspace's internal packages instead of bundling them" >&2
+if tar -xzOf "$tarball" | grep -qE "workspace:|[\"']@drawcall/(merge|ao|bindless)[\"'/]"; then
+  echo "$tarball names the workspace's internal packages instead of bundling them" >&2
   exit 1
 fi
 echo "$tarball: bundled, with no internal dependencies"

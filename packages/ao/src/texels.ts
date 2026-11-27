@@ -1,8 +1,9 @@
 import type { BatchData } from "@drawcall/merge";
 
-/** The texels of a `size`² AO map that `batches` cover, and where on their surfaces each lies. */
+/** The texels of a `width`×`height` AO map that `batches` cover, and where on their surfaces each lies. */
 export interface Texels {
-  size: number;
+  width: number;
+  height: number;
   /** Each covered texel's index in the map, row by row from v = 0. */
   indices: Uint32Array;
   /** Per covered texel x, y, z, then its unit normal, `offset` off the surface along it. */
@@ -10,8 +11,8 @@ export interface Texels {
 }
 
 /** The texels whose centres `batches`' triangles cover in their AO map, each the first triangle's that covers it. */
-export function texelsOf(batches: BatchData[], size: number, offset: number): Texels {
-  const owned = new Uint8Array(size * size);
+export function texelsOf(batches: BatchData[], width: number, height: number, offset: number): Texels {
+  const owned = new Uint8Array(width * height);
   const indices: number[] = [];
   let points = new Float32Array(1 << 16);
   let count = 0;
@@ -19,14 +20,14 @@ export function texelsOf(batches: BatchData[], size: number, offset: number): Te
     if (!aoUv) continue;
     for (let t = 0; t < index.length; t += 3) {
       const [a, b, c] = [index[t], index[t + 1], index[t + 2]];
-      const [ax, ay, bx, by, cx, cy] = [a, b, c].flatMap((v) => [aoUv[2 * v] * size, aoUv[2 * v + 1] * size]);
+      const [ax, ay, bx, by, cx, cy] = [a, b, c].flatMap((v) => [(aoUv[2 * v] / 65535) * width, (aoUv[2 * v + 1] / 65535) * height]);
       const area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
       if (Math.abs(area) < 1e-12) continue;
-      const [x0, x1] = [Math.max(0, Math.floor(Math.min(ax, bx, cx))), Math.min(size - 1, Math.ceil(Math.max(ax, bx, cx)))];
-      const [y0, y1] = [Math.max(0, Math.floor(Math.min(ay, by, cy))), Math.min(size - 1, Math.ceil(Math.max(ay, by, cy)))];
+      const [x0, x1] = [Math.max(0, Math.floor(Math.min(ax, bx, cx))), Math.min(width - 1, Math.ceil(Math.max(ax, bx, cx)))];
+      const [y0, y1] = [Math.max(0, Math.floor(Math.min(ay, by, cy))), Math.min(height - 1, Math.ceil(Math.max(ay, by, cy)))];
       for (let y = y0; y <= y1; y++)
         for (let x = x0; x <= x1; x++) {
-          const texel = y * size + x;
+          const texel = y * width + x;
           if (owned[texel]) continue;
           // Barycentric weights of the texel's centre.
           const [px, py] = [x + 0.5, y + 0.5];
@@ -52,7 +53,7 @@ export function texelsOf(batches: BatchData[], size: number, offset: number): Te
         }
     }
   }
-  return { size, indices: Uint32Array.from(indices), points: points.slice(0, count * 6) };
+  return { width, height, indices: Uint32Array.from(indices), points: points.slice(0, count * 6) };
 }
 
 /**
@@ -61,19 +62,19 @@ export function texelsOf(batches: BatchData[], size: number, offset: number): Te
  * the mean of their known neighbours, spreading over a few texels: the padding between charts that filtering reads,
  * and the visible surface next to a buried one, then carry its AO rather than black.
  */
-export function aoMapOf({ size, indices }: Texels, traced: Float32Array, hidden: number): Uint8Array {
-  const ao = new Float32Array(size * size);
-  const known = new Uint8Array(size * size);
+export function aoMapOf({ width, height, indices }: Texels, traced: Float32Array, hidden: number): Uint8Array {
+  const ao = new Float32Array(width * height);
+  const known = new Uint8Array(width * height);
   indices.forEach((texel, i) => {
     ao[texel] = traced[2 * i];
     known[texel] = traced[2 * i + 1] < hidden ? 1 : 0;
   });
-  const covered = new Uint8Array(size * size);
+  const covered = new Uint8Array(width * height);
   for (const texel of indices) covered[texel] = 1;
   const neighbours = function* (texel: number) {
-    const [x, y] = [texel % size, Math.floor(texel / size)];
+    const [x, y] = [texel % width, Math.floor(texel / width)];
     for (let dy = -1; dy <= 1; dy++)
-      for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && x + dx >= 0 && y + dy >= 0 && x + dx < size && y + dy < size) yield (y + dy) * size + x + dx;
+      for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && x + dx >= 0 && y + dy >= 0 && x + dx < width && y + dy < height) yield (y + dy) * width + x + dx;
   };
   // Each pass fills the unknown texels next to known ones. Hidden texels no visible one reaches keep their traced AO.
   let frontier = new Set<number>();

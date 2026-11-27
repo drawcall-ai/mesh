@@ -24,16 +24,17 @@ export interface MergedData {
   materials: MaterialData[];
   textures: TextureData[];
   batches: BatchData[];
-  /** The ambient occlusion that batches with `aoUv` sample, if any. */
-  aoMap: AOMapData | null;
+  /** Index into `textures` of the AO map, which batches with `aoUv` sample, if any. */
+  aoMap: number | null;
 }
 
 /**
- * Ambient occlusion over a merged mesh's surfaces: a `size`² map of a byte per texel, 0 (occluded) to 255 (open), in
- * rows from v = 0, which table materials apply to indirect light.
+ * Ambient occlusion over a merged mesh's surfaces as baked: a `width`×`height` map of a byte per texel, 0 (occluded)
+ * to 255 (open), in rows from v = 0, both sides whole 4x4 blocks, which table materials apply to indirect light.
  */
 export interface AOMapData {
-  size: number;
+  width: number;
+  height: number;
   texels: Uint8Array;
 }
 
@@ -73,14 +74,17 @@ export interface SamplerData {
   anisotropy: number;
 }
 
-/** A table texture, `size`² in rows from v = 0, sRGB-encoded colour or linear data. */
+/** A table texture, `width`×`height` in rows from v = 0, sRGB-encoded colour or linear data. */
 export interface TextureData {
-  /** A source texture's name, for errors. */
+  /** What the texture holds, for errors: its sources' names. */
   name: string;
   srgb: boolean;
-  size: number;
+  width: number;
+  height: number;
+  /** Its channels: four, or one, which BC4 holds where the table's format is BC7, and ASTC 4x4 as grey otherwise. */
+  channels: 1 | 4;
   sampler: SamplerData;
-  /** The blocks of its mip levels: the first alone, or every level down to 1² where three gave its sources levels. */
+  /** The blocks of its mip levels: the first alone, or every level down to 1×1 where three gave its sources levels. */
   levels: Uint8Array[];
 }
 
@@ -97,11 +101,11 @@ export interface BatchData {
   /** Tangents with their handedness in w, for a batch of normal-mapped parts that have them. */
   tangent: Float32Array | null;
   uv: Float32Array | null;
-  /** RGBA vertex colours, normalized: 0 to 65535 for 0 to 1. */
-  color: Uint16Array | null;
+  /** RGBA vertex colours, normalized: 0 to 255 for 0 to 1. */
+  color: Uint8Array | null;
   /** Each vertex's material ID, for table batches. */
   materialId: Uint16Array | null;
-  /** Each vertex's place in the AO map, for table batches that sample it. */
-  aoUv: Float32Array | null;
+  /** Each vertex's place in the AO map, normalized: 0 to 65535 for 0 to 1, for table batches that sample it. */
+  aoUv: Uint16Array | null;
   index: Uint32Array;
 }

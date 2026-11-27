@@ -51,9 +51,6 @@ importers:
       '@drawcall/merge':
         specifier: workspace:*
         version: link:../merge
-      xatlas-wasm:
-        specifier: 0.1.3
-        version: 0.1.3
     devDependencies:
       '@types/three':
         specifier: ^0.187.0
@@ -76,6 +73,9 @@ importers:
       vitest:
         specifier: ^4.1.11
         version: 4.1.12(@types/node@24.19.4)(@vitest/browser-playwright@4.1.12)(vite@8.4.0(@types/node@24.19.4))
+      xatlas-wasm:
+        specifier: 0.1.3
+        version: 0.1.3
 
   packages/bindless:
     dependencies:
@@ -144,9 +144,6 @@ importers:
       gputex:
         specifier: ^0.16.0
         version: 0.16.0(three@0.187.0)
-      xatlas-wasm:
-        specifier: 0.1.3
-        version: 0.1.3
     devDependencies:
       '@drawcall/ao':
         specifier: workspace:*

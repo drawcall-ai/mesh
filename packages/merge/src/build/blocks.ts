@@ -1,25 +1,29 @@
-import { ASTC4x4Encoder, BC7Encoder, padToBlockMultiple, type Encoder, type MipLevel } from "gputex";
+import { ASTC4x4Encoder, BC4Encoder, BC7Encoder, padToBlockMultiple, type Encoder, type MipLevel } from "gputex";
 import { deviceOf } from "@drawcall/bindless";
 import type { WebGPURenderer } from "three/webgpu";
 import type { BlockFormat } from "../data.ts";
 
 // Table textures as GPU blocks, encoded by gputex's compute shaders on the device that baked them. BC7 and ASTC 4x4
-// both take a byte per texel, a quarter of RGBA8.
+// both take a byte per texel, a quarter of RGBA8; BC4, for one channel, half a byte.
 
-/** gputex's encoders on one renderer's device, one per format, made at their first encode, until `destroy`. */
+/** gputex's encoders on one renderer's device, one per block format, made at their first encode, until `destroy`. */
 export class BlockEncoder {
   private readonly device: GPUDevice;
-  private readonly encoders = new Map<BlockFormat, Encoder>();
+  private readonly encoders = new Map<"bc7" | "bc4" | "astc", Encoder>();
 
   constructor(renderer: WebGPURenderer) {
     this.device = deviceOf(renderer);
   }
 
-  /** The blocks of every level of a mip chain in `format`. */
-  async encode(format: BlockFormat, chain: MipLevel[]): Promise<Uint8Array[]> {
-    let encoder = this.encoders.get(format);
-    if (!encoder)
-      this.encoders.set(format, (encoder = format === "bc7" ? new BC7Encoder({ device: this.device }) : new ASTC4x4Encoder({ device: this.device })));
+  /** The blocks of every level of a mip chain of `channels` in the table's `format`, as `TextureData` describes it. */
+  async encode(format: BlockFormat, chain: MipLevel[], channels: 1 | 4): Promise<Uint8Array[]> {
+    const kind = format === "astc" ? "astc" : channels === 1 ? "bc4" : "bc7";
+    let encoder = this.encoders.get(kind);
+    if (!encoder) {
+      const device = this.device;
+      encoder = kind === "bc7" ? new BC7Encoder({ device }) : kind === "bc4" ? new BC4Encoder({ device }) : new ASTC4x4Encoder({ device });
+      this.encoders.set(kind, encoder);
+    }
     const texels = chain[0].data;
     let opaque = true;
     for (let i = 3; i < texels.length && opaque; i += 4) opaque = texels[i] === 255;
@@ -34,28 +38,33 @@ export class BlockEncoder {
 }
 
 /**
- * The mip levels of a `size`² RGBA8 image: the image alone, or with `mipmapped` every level, each texel the mean of
- * four above it; sRGB colour is averaged as linear light, as GPUs filter it.
+ * The mip levels of a `width`×`height` RGBA8 image: the image alone, or with `mipmapped` every level down to 1×1, each
+ * texel the mean of the up to four above it; sRGB colour is averaged as linear light, as GPUs filter it.
  */
-export function mipChain(pixels: Uint8Array, size: number, srgb: boolean, mipmapped: boolean): MipLevel[] {
-  const levels: MipLevel[] = [{ data: new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength), width: size, height: size }];
-  for (let side = mipmapped ? size >> 1 : 0; side >= 1; side >>= 1) {
-    const above = levels[levels.length - 1].data,
-      row = side * 8;
-    const data = new Uint8ClampedArray(side * side * 4);
-    for (let y = 0, out = 0; y < side; y++)
-      for (let x = 0; x < side; x++, out += 4) {
-        const a = y * 2 * row + x * 8,
-          b = a + 4,
-          c = a + row,
-          d = c + 4;
-        for (let k = 0; k < 4; k++)
+export function mipChain(pixels: Uint8Array, width: number, height: number, srgb: boolean, mipmapped: boolean): MipLevel[] {
+  const levels: MipLevel[] = [{ data: new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength), width, height }];
+  while (mipmapped && Math.max(levels[levels.length - 1].width, levels[levels.length - 1].height) > 1) {
+    const above = levels[levels.length - 1];
+    const [w, h] = [Math.max(1, above.width >> 1), Math.max(1, above.height >> 1)];
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const [x0, x1] = [2 * x, Math.min(above.width - 1, 2 * x + 1)],
+          [y0, y1] = [2 * y, Math.min(above.height - 1, 2 * y + 1)];
+        const a = (y0 * above.width + x0) * 4,
+          b = (y0 * above.width + x1) * 4,
+          c = (y1 * above.width + x0) * 4,
+          d = (y1 * above.width + x1) * 4;
+        const out = (y * w + x) * 4;
+        for (let k = 0; k < 4; k++) {
+          const t = above.data;
           data[out + k] =
             srgb && k < 3
-              ? TO_SRGB[Math.round((TO_LINEAR[above[a + k]] + TO_LINEAR[above[b + k]] + TO_LINEAR[above[c + k]] + TO_LINEAR[above[d + k]]) * (STEPS / 4))]
-              : (above[a + k] + above[b + k] + above[c + k] + above[d + k] + 2) >> 2;
+              ? TO_SRGB[Math.round((TO_LINEAR[t[a + k]] + TO_LINEAR[t[b + k]] + TO_LINEAR[t[c + k]] + TO_LINEAR[t[d + k]]) * (STEPS / 4))]
+              : (t[a + k] + t[b + k] + t[c + k] + t[d + k] + 2) >> 2;
+        }
       }
-    levels.push({ data, width: side, height: side });
+    levels.push({ data, width: w, height: h });
   }
   return levels;
 }

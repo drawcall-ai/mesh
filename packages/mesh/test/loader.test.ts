@@ -36,7 +36,8 @@ function scene(): Group {
 const triangles = (geometry: BufferGeometry) => (geometry.index?.count ?? 0) / 3;
 const shape = (merged: MergedMesh) => ({
   materials: merged.materials,
-  meshes: merged.children.map((child) => (child instanceof Mesh ? [child.material.type, triangles(child.geometry), child.geometry.hasAttribute("ao")] : [])),
+  meshes: merged.children.map((child) => (child instanceof Mesh ? [child.material.type, triangles(child.geometry), child.geometry.hasAttribute("aoUv")] : [])),
+  occluded: merged.occlusion !== null,
 });
 
 test("stores a merged mesh's geometry once and its textures once per block format, and reads back the draws it built", async () => {
@@ -54,14 +55,19 @@ test("stores a merged mesh's geometry once and its textures once per block forma
   expect(shape(read)).toEqual(shape(built));
 });
 
-test("bakes AO into a map over the merged mesh, storing its geometry apart and sharing its textures", async () => {
+test("bakes AO into a map over the merged mesh, stored apart from the mesh without it, and reads it back", async () => {
   const plain = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "ao") });
   const before = (await saved()).length;
   const baked = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "ao"), ao: true });
-  expect(await saved()).toHaveLength(before + 1);
-  // The same bake under its options spelled out.
-  await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "ao"), ao: { radius: 1, density: 50 } });
-  expect(await saved()).toHaveLength(before + 1);
+  const entries = await saved();
+  expect(entries).toHaveLength(before + 3);
+  // The same bake under its options spelled out reads what it stored, without running the source.
+  const unrun = () => {
+    throw new Error("the stored mesh was built again");
+  };
+  const read = await new CachedMeshLoader().loadAsync({ source: inline(unrun, "ao"), ao: { radius: 1, density: 50 } });
+  expect(await saved()).toEqual(entries);
+  expect(shape(read)).toEqual(shape(baked));
   const [mesh] = baked.children;
   const [unbaked] = plain.children;
   if (!(mesh instanceof Mesh && mesh.material instanceof MergedMaterial && unbaked instanceof Mesh)) throw new Error("the merged mesh draws no table");

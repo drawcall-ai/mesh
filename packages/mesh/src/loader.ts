@@ -2,16 +2,18 @@ import { CacheEntry, type Value } from "@drawcall/cache";
 import { resolveAO, type AOOptions } from "@drawcall/ao/options";
 import { deviceOf } from "@drawcall/bindless";
 import { BLOCK_FORMATS, MergedMesh, blockFormatOf, type BlockFormat } from "@drawcall/merge";
-import { adapter, session, storesEveryFormat } from "#platform";
-import type { Object3D } from "three/webgpu";
+import { Loader, type LoadingManager, type Object3D } from "three/webgpu";
 import { decodeGeometry, decodeTextures, encodeGeometry, encodeTextures } from "./codec.ts";
+import { browser } from "./platform/browser.ts";
+import type { Platform } from "./platform/platform.ts";
 
 export interface MeshRequest {
   /**
-   * Creates the static scene to merge, its textures loaded. Write it inline in the load: the cache plugin warms it from
-   * its source in Node, so it may use only globals, its own declarations and what it imports dynamically.
+   * Creates the static scene to merge, its textures loaded, such as through the loader's manager. Write it inline in
+   * the load: the cache plugin warms it from its source in Node, so it may use only globals, its own declarations and
+   * what it imports dynamically.
    */
-  source: () => Object3D | Promise<Object3D>;
+  source: (context: { manager: LoadingManager }) => Object3D | Promise<Object3D>;
   /**
    * Bake ambient occlusion into an AO map over the merged mesh, which its materials apply to indirect light: `true`, or
    * options. Materials kept as they are, and transparent ones, receive none.
@@ -31,16 +33,34 @@ export interface CachedMeshLoaderOptions {
  * format, so browsers read the merged mesh in the format their GPU samples without running the source; a browser that
  * misses merges it for itself.
  */
-export class CachedMeshLoader {
-  constructor(private readonly options: CachedMeshLoaderOptions = {}) {}
+export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
+  /** Where the loader runs. */
+  protected readonly platform: Platform = browser;
+
+  constructor(
+    manager?: LoadingManager,
+    private readonly options: CachedMeshLoaderOptions = {},
+  ) {
+    super(manager);
+  }
+
+  /** Load as `loadAsync` does, calling back. */
+  override load(request: MeshRequest, onLoad: (mesh: MergedMesh) => void, _onProgress?: unknown, onError?: (error: unknown) => void): void {
+    this.loadAsync(request).then(onLoad, (error: unknown) => {
+      if (!onError) throw error;
+      onError(error);
+    });
+  }
 
   /** The merged mesh. It draws with WebGPURenderer on WebGPU only. */
-  async loadAsync({ source, ao = false }: MeshRequest): Promise<MergedMesh> {
+  override async loadAsync({ source, ao = false }: MeshRequest): Promise<MergedMesh> {
     const options = ao === false ? null : resolveAO(ao === true ? {} : ao);
-    const drawn = await drawnFormat();
+    const { session, storesEveryFormat } = this.platform;
+    const drawn = await drawnFormat(this.platform);
     const formats = storesEveryFormat ? [...BLOCK_FORMATS] : [drawn];
     const geometryEntry = this.entry({ source, ao: options });
-    const textureEntries = formats.map((format) => this.entry({ source, format }));
+    // The AO map is one of the textures.
+    const textureEntries = formats.map((format) => this.entry({ source, ao: options, format }));
     const [geometry, ...textures] = await Promise.all([geometryEntry, ...textureEntries].map((entry) => entry.load()));
     const at = formats.indexOf(drawn);
     const drawnTextures = textures[at];
@@ -49,12 +69,9 @@ export class CachedMeshLoader {
     const { build } = await import("@drawcall/merge/build");
     const merged = await session((renderer) =>
       scoped(deviceOf(renderer), async () => {
-        const built = await build(await source(), renderer, formats);
-        if (!options) return built;
-        // AO reads geometry alone, which every format shares.
-        const { bakeAO } = await import("@drawcall/ao");
-        const baked = await bakeAO(built[0].batches, deviceOf(renderer), options);
-        return built.map((data) => ({ ...data, ...baked }));
+        const bakeAO = options && (await import("@drawcall/ao")).bakeAO;
+        const object = await source({ manager: this.manager });
+        return build(object, renderer, formats, bakeAO ? (batches) => bakeAO(batches, deviceOf(renderer), options) : undefined);
       }),
     );
     if (geometry === undefined) await geometryEntry.save(await encodeGeometry(merged[0]));
@@ -89,14 +106,15 @@ async function scoped<T>(device: GPUDevice, work: () => Promise<T>): Promise<T> 
   return done;
 }
 
-let drawn: Promise<BlockFormat> | undefined;
+const drawn = new Map<Platform, Promise<BlockFormat>>();
 
-/** The block format the platform's adapter samples. */
-function drawnFormat(): Promise<BlockFormat> {
-  if (!drawn) {
-    drawn = adapter().then(({ features }) => blockFormatOf(features));
+/** The block format `platform`'s adapter samples. */
+function drawnFormat(platform: Platform): Promise<BlockFormat> {
+  let format = drawn.get(platform);
+  if (!format) {
+    drawn.set(platform, (format = platform.adapter().then(({ features }) => blockFormatOf(features))));
     // A failed lookup, such as while the GPU process restarts, is tried again by the next load.
-    drawn.catch(() => (drawn = undefined));
+    format.catch(() => drawn.delete(platform));
   }
-  return drawn;
+  return format;
 }

@@ -17,8 +17,7 @@ interface GeometryHeader {
   materials: Geometry["materials"];
   /** Each batch, its arrays as files. */
   batches: (Omit<BatchData, ArrayName> & { arrays: Partial<Record<ArrayName, number>> })[];
-  /** The AO map, its texels as a file. */
-  aoMap: { size: number; texels: number } | null;
+  aoMap: number | null;
 }
 
 interface TexturesHeader {
@@ -40,7 +39,7 @@ export async function encodeGeometry({ materials, batches, aoMap }: Geometry): P
       }
       return { material: batch.material, arrays };
     }),
-    aoMap: aoMap && { size: aoMap.size, texels: file(aoMap.texels) },
+    aoMap,
   };
   return pack(header, files);
 }
@@ -53,12 +52,11 @@ export async function decodeGeometry(bytes: Uint8Array): Promise<Geometry> {
   const batches = header.batches.map(({ arrays, material }): BatchData => {
     const [position, normal, index] = [view(Float32Array, arrays.position), view(Float32Array, arrays.normal), view(Uint32Array, arrays.index)];
     if (!position || !normal || !index) throw new Error("@drawcall/mesh: a stored batch has no geometry");
-    const [tangent, uv, aoUv] = [arrays.tangent, arrays.uv, arrays.aoUv].map((file) => view(Float32Array, file));
-    const [color, materialId] = [arrays.color, arrays.materialId].map((file) => view(Uint16Array, file));
-    return { material, position, normal, index, tangent, uv, color, materialId, aoUv };
+    const [tangent, uv] = [arrays.tangent, arrays.uv].map((file) => view(Float32Array, file));
+    const [materialId, aoUv] = [arrays.materialId, arrays.aoUv].map((file) => view(Uint16Array, file));
+    return { material, position, normal, index, tangent, uv, color: view(Uint8Array, arrays.color), materialId, aoUv };
   });
-  const { aoMap } = header;
-  return { materials: header.materials, batches, aoMap: aoMap && { size: aoMap.size, texels: files[aoMap.texels].slice() } };
+  return { materials: header.materials, batches, aoMap: header.aoMap };
 }
 
 export async function encodeTextures({ format, textures }: Textures): Promise<Uint8Array> {

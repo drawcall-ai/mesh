@@ -1,24 +1,21 @@
-import { attribute, float, mix, texture, uniform } from "three/tsl";
+import { attribute, float, mix, uniform } from "three/tsl";
 import {
   BufferAttribute,
   BufferGeometry,
   CompressedTexture,
-  DataTexture,
   Group,
-  LinearFilter,
-  LinearMipmapLinearFilter,
   MaterialLoader,
   Mesh,
   NoColorSpace,
+  RED_RGTC1_Format,
   RGBA_ASTC_4x4_Format,
   RGBA_BPTC_Format,
-  RedFormat,
   SRGBColorSpace,
   type Node,
   type UniformNode,
 } from "three/webgpu";
 import { MaterialTable, MergedMaterial } from "./material.ts";
-import type { AOMapData, BatchData, BlockFormat, MergedData, TextureData } from "./data.ts";
+import type { BatchData, BlockFormat, MergedData, TextureData } from "./data.ts";
 
 /** The name and `userData` a source material had, by material ID. */
 export interface MaterialInfo {
@@ -41,8 +38,6 @@ export class MergedMesh extends Group {
   readonly occlusion: Node<"float"> | null;
   /** How much of `occlusion` the materials apply, from 0 (none) to 1 (all, the default). */
   readonly aoIntensity: UniformNode<"float"> = uniform(1);
-  /** The AO map `occlusion` samples, a byte per texel, where the mesh was loaded with AO. */
-  readonly aoMap: DataTexture | null;
   private readonly table: MaterialTable;
 
   /** Made by `CachedMeshLoader`. */
@@ -53,8 +48,7 @@ export class MergedMesh extends Group {
       merged.textures.map((texture) => textureOf(merged.format, texture)),
     );
     this.materials = merged.materials.map(({ name, userData }) => ({ name, userData }));
-    this.aoMap = merged.aoMap && aoMapOf(merged.aoMap);
-    this.occlusion = this.aoMap && texture(this.aoMap, attribute<"vec2">("aoUv", "vec2")).x;
+    this.occlusion = merged.aoMap === null ? null : this.table.sample(merged.aoMap, attribute<"vec2">("aoUv", "vec2")).x;
     const applied = this.occlusion && mix(float(1), this.occlusion, this.aoIntensity);
     const loader = new MaterialLoader();
     for (const batch of merged.batches) {
@@ -88,7 +82,6 @@ export class MergedMesh extends Group {
         child.material.dispose();
       }
     this.table.dispose();
-    this.aoMap?.dispose();
   }
 }
 
@@ -101,27 +94,18 @@ function geometryOf(batch: BatchData): BufferGeometry {
   if (batch.uv) geometry.setAttribute("uv", new BufferAttribute(batch.uv, 2));
   if (batch.color) geometry.setAttribute("color", new BufferAttribute(batch.color, 4, true));
   if (batch.materialId) geometry.setAttribute("materialId", new BufferAttribute(batch.materialId, 1));
-  if (batch.aoUv) geometry.setAttribute("aoUv", new BufferAttribute(batch.aoUv, 2));
+  if (batch.aoUv) geometry.setAttribute("aoUv", new BufferAttribute(batch.aoUv, 2, true));
   geometry.computeBoundingSphere();
   return geometry;
 }
 
-function textureOf(format: BlockFormat, { name, srgb, size, sampler, levels }: TextureData): CompressedTexture {
-  const mipmaps = levels.map((data, level) => ({ data, width: Math.max(1, size >> level), height: Math.max(1, size >> level) }));
-  const texture = new CompressedTexture(mipmaps, size, size, format === "bc7" ? RGBA_BPTC_Format : RGBA_ASTC_4x4_Format);
+function textureOf(format: BlockFormat, { name, srgb, width, height, channels, sampler, levels }: TextureData): CompressedTexture {
+  const mipmaps = levels.map((data, level) => ({ data, width: Math.max(1, width >> level), height: Math.max(1, height >> level) }));
+  const blocks = format === "astc" ? RGBA_ASTC_4x4_Format : channels === 1 ? RED_RGTC1_Format : RGBA_BPTC_Format;
+  const texture = new CompressedTexture(mipmaps, width, height, blocks);
   texture.name = name;
   texture.colorSpace = srgb ? SRGBColorSpace : NoColorSpace;
   Object.assign(texture, sampler);
   texture.needsUpdate = true;
   return texture;
-}
-
-function aoMapOf({ size, texels }: AOMapData): DataTexture {
-  const map = new DataTexture(texels, size, size, RedFormat);
-  map.name = "ambient occlusion";
-  map.magFilter = LinearFilter;
-  map.minFilter = LinearMipmapLinearFilter;
-  map.generateMipmaps = true;
-  map.needsUpdate = true;
-  return map;
 }

@@ -1,5 +1,5 @@
 import { bindless, type BindlessTextures } from "@drawcall/bindless";
-import { Fn, attribute, float, mix, normalMap, positionLocal, storage, uv, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, attribute, float, mix, normalMap, positionLocal, storage, uint, uv, vec2, vec3, vec4 } from "three/tsl";
 import { MeshStandardNodeMaterial, StorageBufferAttribute, type Renderer, type CompressedTexture, type Node, type StorageBufferNode } from "three/webgpu";
 import { SLOTS, type MaterialData, type Slot } from "./data.ts";
 
@@ -65,6 +65,16 @@ export class MaterialTable {
       const point = vec3(uv(), 1);
       const at = vec2(this.factor(4 + 2 * s).xyz.dot(point), this.factor(5 + 2 * s).xyz.dot(point));
       return textures.sample(this.handleNode.element(materialId.mul(SLOTS.length).add(s)), at);
+    })();
+  }
+
+  /** Table texture `index`, sampled at `at` in each fragment. */
+  sample(index: number, at: Node<"vec2">): Node<"vec4"> {
+    return Fn((builder) => {
+      const textures = this.register(builder.renderer);
+      const registered = this.registered;
+      if (!registered) throw new Error("@drawcall/mesh: a merged mesh's textures did not register");
+      return textures.sample(uint(registered.byTexture[index]), at);
     })();
   }
 

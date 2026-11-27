@@ -1,7 +1,7 @@
 export interface AOOptions {
   /**
-   * How far occluders darken a surface, in the scene's units: from fully at contact to not at all from this distance.
-   * Defaults to 1, for scenes in metres.
+   * How far occluders darken a surface, in the scene's units: AO is the share of a surface point's view, weighted
+   * toward its normal, that no occluder blocks within this distance. Defaults to 1, for scenes in metres.
    */
   radius?: number;
   /** AO texels per unit of surface, which sets how sharp contact shadows are. Defaults to 50, 2 cm texels in metres. */

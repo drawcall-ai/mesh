@@ -1,89 +1,152 @@
 import type { BatchData } from "@drawcall/merge";
-import createXAtlas, { type XAtlasModule } from "xatlas-wasm";
+import { XATLAS_WASM } from "./xatlas.ts";
 
 /** The largest AO map, in texels a side: a lower density takes over beyond it. */
 const LARGEST = 4096;
-/** Texels between charts, so that bilinear filtering and the first mip levels never mix two of them. */
-const PADDING = 4;
-/** The share of an atlas xatlas fills with charts, about. */
-const FILL = 0.6;
+/** Texels between charts besides those bilinear filtering reads, which xatlas leaves: mip levels past the first mix charts. */
+const PADDING = 1;
+/** How much smaller open triangles are unwrapped, whose AO is 1 throughout: a texel or so per chart is enough. */
+const OPEN = 1 / 64;
 
-type Atlas = ReturnType<XAtlasModule["createAtlas"]>;
+type Call = (...args: number[]) => number;
 
-/** xatlas's WASM module, instantiated once, as three's decoders are. */
-let module: Promise<XAtlasModule> | undefined;
+/** xatlas's WebAssembly module: its memory, and its exported functions by name. */
+interface XAtlas {
+  memory: WebAssembly.Memory;
+  call: (name: string, ...args: number[]) => number;
+}
+
+/** xatlas's module, instantiated once, as three's decoders are. */
+let module: Promise<XAtlas> | undefined;
+
+/** One output mesh of an atlas: per vertex the input vertex it came from and its place in texels, and its triangles. */
+interface Unwrapped {
+  from: Uint32Array;
+  uv: Float32Array;
+  index: Uint32Array;
+}
 
 /**
- * `batches` unwrapped into one AO map of `density` texels per unit, the triangles that `sparse` picks at a quarter of
- * it, and everything at less where the map would outgrow LARGEST: xatlas cuts their surfaces into charts and packs
- * them, splitting vertices on chart seams. Each batch comes back with its arrays following its new vertices and their
- * place in the map as `aoUv`.
+ * `batches` unwrapped into one AO map of `density` texels per unit, the triangles that `open` picks at a 64th of it, and
+ * everything at less where the map would outgrow LARGEST a side: xatlas cuts their surfaces into charts and packs them
+ * into a map as small as they fit, splitting vertices on chart seams. Each batch comes back with its arrays following
+ * its new vertices and their place in the map as `aoUv`.
  */
 export async function unwrap(
   batches: BatchData[],
-  sparse: (batch: number, triangle: number) => boolean,
+  open: (batch: number, triangle: number) => boolean,
   density: number,
-): Promise<{ batches: BatchData[]; size: number }> {
-  const xatlas = await (module ??= createXAtlas());
-  // Each batch as two meshes, its dense triangles and its sparse ones, which xatlas sees shrunk to a quarter.
-  const groups = batches.flatMap((batch, b) =>
-    [false, true].map((isSparse) => {
-      const index: number[] = [];
-      for (let t = 0; t < batch.index.length / 3; t++) if (sparse(b, t) === isSparse) index.push(...batch.index.subarray(3 * t, 3 * t + 3));
-      const scale = isSparse ? 0.25 : 1;
-      return { batch: b, index: Uint32Array.from(index), positions: Float32Array.from(batch.position, (v) => v * scale), scale };
-    }),
-  );
-  const meshes = groups.filter(({ index }) => index.length);
-  const area = meshes.reduce((sum, { positions, index }) => sum + areaOf(positions, index), 0);
-  const size = Math.min(LARGEST, 2 ** Math.ceil(Math.log2(Math.max(4, Math.sqrt(area / FILL) * density))));
-  let texelsPerUnit = Math.min(density, Math.sqrt((FILL * size * size) / Math.max(area, 1e-9)));
-  for (let attempt = 0; ; attempt++) {
-    const atlas = xatlas.createAtlas();
-    try {
-      for (const { positions, index, batch } of meshes) {
-        const error = atlas.addMesh({ positions, normals: batches[batch].normal, indices: index });
-        if (error !== 0) throw new Error(`@drawcall/mesh: xatlas could not unwrap a merged batch: ${xatlas.addMeshErrorString(error)}`);
-      }
-      atlas.generate({}, { padding: PADDING, texelsPerUnit, resolution: size, bilinear: true });
-      if (atlas.atlasCount === 1)
-        return {
-          batches: batches.map((batch, b) =>
-            remap(
-              batch,
-              atlas,
-              meshes.flatMap((mesh, i) => (mesh.batch === b ? [i] : [])),
-              size,
-            ),
-          ),
-          size,
-        };
-    } finally {
-      atlas.destroy();
+): Promise<{ batches: BatchData[]; width: number; height: number }> {
+  const xatlas = await (module ??= instantiate());
+  // Each batch as two meshes, its triangles and its open ones, which xatlas sees shrunk.
+  const meshes = batches
+    .flatMap((batch, b) =>
+      [false, true].map((isOpen) => {
+        const index: number[] = [];
+        for (let t = 0; t < batch.index.length / 3; t++)
+          if (open(b, t) === isOpen) index.push(batch.index[3 * t], batch.index[3 * t + 1], batch.index[3 * t + 2]);
+        const scale = isOpen ? OPEN : 1;
+        return { batch: b, index: Uint32Array.from(index), positions: Float32Array.from(batch.position, (v) => v * scale) };
+      }),
+    )
+    .filter(({ index }) => index.length);
+  for (let texelsPerUnit = density; ;) {
+    const atlas = pack(
+      xatlas,
+      meshes.map(({ positions, index, batch }) => ({ positions, normals: batches[batch].normal, index })),
+      texelsPerUnit,
+    );
+    // Whole 4x4 blocks, as block compression needs.
+    const [width, height] = [atlas.width, atlas.height].map((side) => Math.ceil(side / 4) * 4);
+    if (Math.max(width, height) <= LARGEST) {
+      const of = (b: number) => meshes.flatMap((mesh, i) => (mesh.batch === b ? [atlas.meshes[i]] : []));
+      return { batches: batches.map((batch, b) => remap(batch, of(b), width, height)), width, height };
     }
-    if (attempt === 16) throw new Error(`@drawcall/mesh: xatlas could not pack the merged mesh into one ${size}² AO map`);
-    texelsPerUnit *= 0.9;
+    texelsPerUnit *= (0.98 * LARGEST) / Math.max(width, height);
   }
 }
 
 /**
- * `batch` on the vertices of xatlas's meshes `meshes` of it, one after another, each vertex taking the arrays of the
- * vertex it came from, and its place.
+ * `meshes` cut into charts and packed into one atlas of `texelsPerUnit`, `PADDING` texels apart: its size in texels
+ * and each mesh as xatlas splits it on chart seams.
  */
-function remap(batch: BatchData, atlas: Atlas, meshes: number[], size: number): BatchData {
+function pack(
+  { memory, call }: XAtlas,
+  meshes: { positions: Float32Array; normals: Float32Array; index: Uint32Array }[],
+  texelsPerUnit: number,
+): { width: number; height: number; meshes: Unwrapped[] } {
+  const atlas = call("xatlasCreate");
+  if (!atlas) throw new Error("@drawcall/mesh: xatlas could not create an atlas");
+  const freed: number[] = [];
+  const allocate = (bytes: number) => {
+    const pointer = call("malloc", bytes);
+    if (!pointer) throw new Error("@drawcall/mesh: xatlas ran out of memory");
+    freed.push(pointer);
+    return pointer;
+  };
+  const copy = (array: Float32Array | Uint32Array) => {
+    const pointer = allocate(array.byteLength);
+    new Uint8Array(memory.buffer, pointer, array.byteLength).set(new Uint8Array(array.buffer, array.byteOffset, array.byteLength));
+    return pointer;
+  };
+  try {
+    for (const { positions, normals, index } of meshes) {
+      const [p, n, i] = [copy(positions), copy(normals), copy(index)];
+      const decl = allocate(call("xatlasMeshDecl_size"));
+      call("xatlasMeshDeclInit", decl);
+      // xatlas::MeshDecl, 4 bytes per field: positions, normals, uvs, indices, faceIgnore, faceMaterial,
+      // faceVertexCount, vertexCount, three strides in bytes, indexCount, indexOffset, faceCount, indexFormat (1: 32-bit).
+      // Allocations can grow the memory, which detaches earlier views of it.
+      new Int32Array(memory.buffer, decl, 15).set([p, n, 0, i, 0, 0, 0, positions.length / 3, 12, 12, 0, index.length, 0, 0, 1]);
+      const error = call("xatlasAddMesh", atlas, decl, meshes.length);
+      if (error !== 0) throw new Error(`@drawcall/mesh: xatlas could not unwrap a merged batch (error ${error})`);
+    }
+    call("xatlasComputeCharts", atlas, 0);
+    const options = allocate(call("xatlasPackOptions_size"));
+    call("xatlasPackOptionsInit", options);
+    // xatlas::PackOptions: padding in texels, texelsPerUnit, and a resolution of 0, for one atlas as large as the
+    // charts need at that density.
+    const view = new DataView(memory.buffer, options);
+    view.setInt32(4, PADDING, true);
+    view.setFloat32(8, texelsPerUnit, true);
+    view.setInt32(12, 0, true);
+    call("xatlasPackCharts", atlas, options);
+    if (call("xatlasAtlas_getAtlasCount", atlas) !== 1) throw new Error("@drawcall/mesh: xatlas packed the merged mesh into more than one atlas");
+    const unwrapped = meshes.map((_, m): Unwrapped => {
+      const mesh = call("xatlasAtlas_getMesh", atlas, m);
+      const count = call("xatlasMesh_getVertexCount", mesh);
+      const vertices = call("xatlasMesh_getVertexArray", mesh);
+      const from = new Uint32Array(count),
+        uv = new Float32Array(count * 2);
+      for (let v = 0; v < count; v++) {
+        from[v] = call("xatlasVertex_getXref", vertices, v);
+        uv[2 * v] = call("xatlasVertex_getUV0", vertices, v);
+        uv[2 * v + 1] = call("xatlasVertex_getUV1", vertices, v);
+      }
+      const index = new Uint32Array(memory.buffer, call("xatlasMesh_getIndexArray", mesh), call("xatlasMesh_getIndexCount", mesh)).slice();
+      return { from, uv, index };
+    });
+    return { width: call("xatlasAtlas_getWidth", atlas), height: call("xatlasAtlas_getHeight", atlas), meshes: unwrapped };
+  } finally {
+    for (const pointer of freed) call("free", pointer);
+    call("xatlasDestroy", atlas);
+  }
+}
+
+/** `batch` on the vertices of its `meshes`, one after another, each vertex taking the arrays of the vertex it came from. */
+function remap(batch: BatchData, meshes: Unwrapped[], width: number, height: number): BatchData {
   const from: number[] = [],
     uvs: number[] = [],
     index: number[] = [];
-  for (const m of meshes) {
-    const mesh = atlas.getMesh(m);
+  for (const mesh of meshes) {
     const base = from.length;
-    for (const { xref, uv } of mesh.vertices) {
-      from.push(xref);
-      uvs.push(uv[0] / size, uv[1] / size);
-    }
-    for (const v of mesh.indices) index.push(base + v);
+    mesh.from.forEach((source, v) => {
+      from.push(source);
+      uvs.push(mesh.uv[2 * v] / width, mesh.uv[2 * v + 1] / height);
+    });
+    for (const v of mesh.index) index.push(base + v);
   }
-  const pick = <T extends Float32Array | Uint16Array>(array: T | null, itemSize: number, make: (length: number) => T): T | null => {
+  const pick = <T extends Float32Array | Uint16Array | Uint8Array>(array: T | null, itemSize: number, make: (length: number) => T): T | null => {
     if (!array) return null;
     const out = make(from.length * itemSize);
     from.forEach((source, i) => out.set(array.subarray(source * itemSize, source * itemSize + itemSize), i * itemSize));
@@ -91,27 +154,74 @@ function remap(batch: BatchData, atlas: Atlas, meshes: number[], size: number): 
   };
   const floats = (length: number) => new Float32Array(length);
   const shorts = (length: number) => new Uint16Array(length);
+  const bytes = (length: number) => new Uint8Array(length);
   return {
     ...batch,
     position: pick(batch.position, 3, floats) ?? new Float32Array(0),
     normal: pick(batch.normal, 3, floats) ?? new Float32Array(0),
     tangent: pick(batch.tangent, 4, floats),
     uv: pick(batch.uv, 2, floats),
-    color: pick(batch.color, 4, shorts),
+    color: pick(batch.color, 4, bytes),
     materialId: pick(batch.materialId, 1, shorts),
-    aoUv: Float32Array.from(uvs),
+    aoUv: Uint16Array.from(uvs, (v) => Math.round(v * 65535)),
     index: Uint32Array.from(index),
   };
 }
 
-/** The surface area of the triangles `index` names among `p`. */
-function areaOf(p: Float32Array, index: Uint32Array): number {
-  let area = 0;
-  for (let t = 0; t < index.length; t += 3) {
-    const [a, b, c] = [index[t], index[t + 1], index[t + 2]];
-    const u = [0, 1, 2].map((k) => p[3 * b + k] - p[3 * a + k]),
-      v = [0, 1, 2].map((k) => p[3 * c + k] - p[3 * a + k]);
-    area += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2;
-  }
-  return area;
+async function instantiate(): Promise<XAtlas> {
+  let memory: WebAssembly.Memory | undefined;
+  const heap = () => {
+    if (!memory) throw new Error("@drawcall/mesh: xatlas is not instantiated");
+    return memory;
+  };
+  // The few imports its Emscripten build needs.
+  const imports = {
+    env: {
+      _abort_js: () => {
+        throw new Error("@drawcall/mesh: xatlas aborted");
+      },
+      _emscripten_runtime_keepalive_clear: () => {},
+      _setitimer_js: () => 0,
+      emscripten_resize_heap: (requested: number) => {
+        heap().grow(Math.ceil(((requested >>> 0) - heap().buffer.byteLength) / 65536));
+        return 1;
+      },
+    },
+    wasi_snapshot_preview1: {
+      // xatlas prints nothing unless asked; report everything as written.
+      fd_write: (_fd: number, iovs: number, count: number, written: number) => {
+        const data = new DataView(heap().buffer);
+        let bytes = 0;
+        for (let i = 0; i < count; i++) bytes += data.getUint32(iovs + i * 8 + 4, true);
+        data.setUint32(written, bytes, true);
+        return 0;
+      },
+      proc_exit: (code: number) => {
+        throw new Error(`@drawcall/mesh: xatlas exited (${code})`);
+      },
+    },
+  };
+  const deflated = Uint8Array.from(atob(XATLAS_WASM), (c) => c.charCodeAt(0));
+  const bytes = await new Response(new Blob([deflated]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer();
+  const { exports } = (await WebAssembly.instantiate(bytes, imports)).instance;
+  const exported = exports.memory;
+  if (!(exported instanceof WebAssembly.Memory)) throw new Error("@drawcall/mesh: xatlas exports no memory");
+  memory = exported;
+  const functions = new Map<string, Call>();
+  const call = (name: string, ...args: number[]) => {
+    let f = functions.get(name);
+    if (!f) {
+      const value = exports[name];
+      if (typeof value !== "function") throw new Error(`@drawcall/mesh: xatlas exports no ${name}`);
+      f = (...a: number[]) => {
+        const result: unknown = Reflect.apply(value, undefined, a);
+        // Functions that return nothing give undefined.
+        return typeof result === "number" ? result : 0;
+      };
+      functions.set(name, f);
+    }
+    return f(...args);
+  };
+  call("__wasm_call_ctors");
+  return { memory: exported, call };
 }
