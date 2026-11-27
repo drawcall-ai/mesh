@@ -1,7 +1,10 @@
-import { TangentSpaceNormalMap, Texture, type Material, type MeshStandardMaterial } from "three/webgpu";
+import { RED_GREEN_RGTC2_Format, RG11_EAC_Format, RGFormat, TangentSpaceNormalMap, Texture, type Material, type MeshStandardMaterial } from "three/webgpu";
 import { SLOTS, SRGB, type MapData, type MaterialData, type SamplerData, type Slot } from "../data.js";
 
-/** A table texture to bake: each channel read from a component of a source texture, or a constant value. */
+/**
+ * A table texture to bake: each channel read from a component of a source texture, or a constant value. Component
+ * `"z"` is the z of the unit normal whose x and y the texture's first two components hold, as three rebuilds it.
+ */
 export interface Recipe {
   srgb: boolean;
   /** The side of the power-of-two square it is baked to, the smallest that holds its sources. */
@@ -12,7 +15,7 @@ export interface Recipe {
   channels: [Channel, Channel, Channel, Channel];
 }
 
-type Channel = { texture: Texture; component: 0 | 1 | 2 | 3 } | number;
+type Channel = { texture: Texture; component: 0 | 1 | 2 | 3 | "z" } | number;
 
 /** Pipeline state a table batch takes from its materials: materials that differ in it draw in batches of their own. */
 const STATE = [
@@ -38,6 +41,9 @@ const STATE = [
   "toneMapped",
   "blendAlpha",
 ] as const;
+
+/** The formats of normal maps with two channels, whose z three rebuilds. */
+const RG_FORMATS: number[] = [RGFormat, RED_GREEN_RGTC2_Format, RG11_EAC_Format];
 
 /** Maps a table material cannot hold. */
 const UNSUPPORTED = ["envMap", "lightMap", "bumpMap", "displacementMap", "alphaMap"] as const;
@@ -124,7 +130,12 @@ export class TableBuilder {
       { texture, component: 3 },
     ];
     if (material.map) map("map", checked(material.map, fail), rgba(material.map));
-    if (material.normalMap) map("normalMap", checked(material.normalMap, fail), rgba(material.normalMap));
+    if (material.normalMap) {
+      const normalMap = checked(material.normalMap, fail);
+      const channels = rgba(normalMap);
+      if (RG_FORMATS.includes(normalMap.format)) channels[2] = { texture: normalMap, component: "z" };
+      map("normalMap", normalMap, channels);
+    }
     if (material.emissiveMap) map("emissiveMap", checked(material.emissiveMap, fail), rgba(material.emissiveMap));
     // Occlusion from red, roughness from green and metalness from blue, as three reads them, packed into one texture;
     // a missing map leaves its factor as it is.

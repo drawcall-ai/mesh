@@ -1,4 +1,4 @@
-import { float, sRGBTransferOETF, screenCoordinate, texture as sample, vec3, vec4 } from "three/tsl";
+import { float, sqrt, sRGBTransferOETF, screenCoordinate, texture as sample, vec3, vec4 } from "three/tsl";
 import { NodeMaterial, QuadMesh, RenderTarget, type Node, type Texture, type WebGPURenderer } from "three/webgpu";
 import type { Recipe } from "./table.js";
 
@@ -15,7 +15,10 @@ export async function bake(renderer: WebGPURenderer, { size, srgb, channels }: R
     if (typeof channel === "number") return float(channel);
     let texel = reads.get(channel.texture);
     if (!texel) reads.set(channel.texture, (texel = sample(channel.texture, uv)));
-    return [texel.x, texel.y, texel.z, texel.w][channel.component];
+    if (channel.component !== "z") return [texel.x, texel.y, texel.z, texel.w][channel.component];
+    // Stored as a normal map stores its components, from [-1, 1] to [0, 1].
+    const xy = texel.xy.mul(2).sub(1);
+    return sqrt(xy.dot(xy).oneMinus().saturate()).mul(0.5).add(0.5);
   };
   const [r, g, b, a] = channels.map(read);
   // three samples colour as linear values; colour textures store them sRGB-encoded. @types/three leaves the transfer

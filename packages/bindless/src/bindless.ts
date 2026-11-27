@@ -70,25 +70,26 @@ const perDevice = new WeakMap<GPUDevice, { renderer: Renderer; textures: Bindles
  * configure. A device has them for one renderer, since a pass binds one resource table.
  */
 export function bindless(renderer: Renderer, options: BindlessOptions = {}): BindlessTextures {
-  const wanted = { reserve: options.reserve ?? 4, tables: options.tables ?? true };
   const device = deviceOf(renderer);
+  // What `options` give on this device: tables only where it has them, and resource tables reserve nothing.
+  const effective = ({ tables = true, reserve = 4 }: BindlessOptions): Required<BindlessOptions> => {
+    const tabled = tables && tableOf(device) !== undefined;
+    return { tables: tabled, reserve: tabled ? 0 : reserve };
+  };
   const existing = perDevice.get(device);
   if (existing) {
     if (existing.renderer !== renderer) throw new Error("@drawcall/bindless: this device's bindless textures belong to another renderer");
-    // Tables are asked for where the device has them, so asking for them on a device without matches arrays.
-    const differ =
-      // Resource tables reserve nothing.
-      (options.reserve !== undefined && !existing.textures.tables && options.reserve !== existing.options.reserve) ||
-      (options.tables !== undefined && (options.tables && tableOf(device) !== undefined) !== existing.options.tables);
-    if (differ)
+    const asked = effective({ tables: options.tables ?? existing.options.tables, reserve: options.reserve ?? existing.options.reserve });
+    if (asked.tables !== existing.options.tables || asked.reserve !== existing.options.reserve)
       throw new Error(`@drawcall/bindless: this renderer's textures were made with ${JSON.stringify(existing.options)}, not ${JSON.stringify(options)}`);
     return existing.textures;
   }
-  const table = wanted.tables ? tableOf(device) : undefined;
+  const made = effective(options);
+  const table = made.tables ? tableOf(device) : undefined;
   const { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } = device.limits;
   const textures = table
     ? new ResourceTableTextures(renderer, table)
-    : new ArrayTextures(renderer, Math.min(maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage) - wanted.reserve);
-  perDevice.set(device, { renderer, textures, options: { reserve: wanted.reserve, tables: textures.tables } });
+    : new ArrayTextures(renderer, Math.min(maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage) - made.reserve);
+  perDevice.set(device, { renderer, textures, options: made });
   return textures;
 }

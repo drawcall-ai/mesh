@@ -13,6 +13,7 @@ import {
   NoColorSpace,
   PlaneGeometry,
   RGBA_S3TC_DXT1_Format,
+  RGFormat,
   RepeatWrapping,
   SRGBColorSpace,
   SphereGeometry,
@@ -24,6 +25,16 @@ export function checker(size: number, cell: number, a: number[], b: number[], sr
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) data.set(((x / cell) ^ (y / cell)) & 1 ? a : b, (y * size + x) * 4);
   const texture = new DataTexture(data, size, size);
   texture.colorSpace = srgb ? SRGBColorSpace : NoColorSpace;
+  texture.wrapS = texture.wrapT = RepeatWrapping;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** A `size`² normal map of two channels, as BC5 files are, which three rebuilds z for: tilted both ways in squares of `cell` texels. */
+function rgNormals(size: number, cell: number): DataTexture {
+  const data = new Uint8Array(size * size * 2);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) data.set(((x / cell) ^ (y / cell)) & 1 ? [230, 200] : [26, 56], (y * size + x) * 2);
+  const texture = new DataTexture(data, size, size, RGFormat);
   texture.wrapS = texture.wrapT = RepeatWrapping;
   texture.needsUpdate = true;
   return texture;
@@ -43,7 +54,7 @@ function compressedStripes(size: number, a565: number, b565: number): Compressed
 }
 
 /**
- * A small static scene of what merges: textured boxes of different texture sizes, one map tiled and turned; a mirrored
+ * A small static scene of what merges: textured boxes of different texture sizes, one map tiled and turned, one normal-mapped in two channels; a mirrored
  * sphere with every map and tangents of its own; a double-sided leaf cut out by alpha testing and normal-mapped, with
  * tangents and without; vertex colours; instances; a plain material; a transparent standard material; a ground that
  * receives the shadows the others cast, and a slab that does not; a transparent physical material, which stays as it
@@ -65,7 +76,12 @@ export function scene(): Group {
     brick.map.minFilter = LinearMipmapLinearFilter;
     brick.map.generateMipmaps = true;
   }
-  const tiles = new MeshStandardMaterial({ name: "tiles", map: checker(16, 2, [40, 90, 200, 255], [230, 230, 230, 255], true), userData: { weather: 0.5 } });
+  const tiles = new MeshStandardMaterial({
+    name: "tiles",
+    map: checker(16, 2, [40, 90, 200, 255], [230, 230, 230, 255], true),
+    normalMap: rgNormals(16, 4),
+    userData: { weather: 0.5 },
+  });
   const box = new Mesh(new BoxGeometry(1, 1, 1), brick);
   box.position.set(-1.2, 0.5, 0);
   box.rotation.y = 0.4;
