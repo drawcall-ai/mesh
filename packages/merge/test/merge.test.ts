@@ -34,7 +34,7 @@ const triangles = (geometry: BufferGeometry) => (geometry.index?.count ?? 0) / 3
 
 test("merges the table's materials into a draw per pipeline state and tangents, and keeps a transparent physical material", async () => {
   const merged = await merge(scene());
-  const meshes = merged.children.filter((child) => child instanceof Mesh);
+  const meshes = merged.children.filter((child) => child instanceof Mesh).filter((mesh) => mesh.renderOrder === 0);
   expect(meshes).toHaveLength(6);
   const [table, leaf, tangentLeaf, panel, frost, glass] = meshes;
   expect(table.material).toBeInstanceOf(MergedMaterial);
@@ -55,6 +55,9 @@ test("merges the table's materials into a draw per pipeline state and tangents, 
   expect(merged.materials.find(({ name }) => name === "tiles")?.userData).toEqual({ weather: 0.5 });
   expect([table.castShadow, table.receiveShadow]).toEqual([true, true]);
   expect([glass.castShadow, glass.receiveShadow]).toEqual([false, false]);
+  // The opaque table draws without alpha testing draw their depth first.
+  const depths = merged.children.filter((child) => child instanceof Mesh).filter((mesh) => mesh.renderOrder === -1);
+  expect(depths.map((mesh) => [table.geometry, panel.geometry].indexOf(mesh.geometry))).toEqual([0, 1]);
   for (const name of ["position", "normal", "uv", "color", "materialId"])
     expect(table.geometry.getAttribute(name).count).toBe(table.geometry.getAttribute("position").count);
   merged.dispose();
@@ -79,5 +82,6 @@ test("merges a mesh of one material whole, whatever its geometry's groups, as th
   grouped.clearGroups();
   grouped.addGroup(0, 6, 0);
   const merged = await merge(new Group().add(new Mesh(grouped, new MeshStandardMaterial())));
-  expect(merged.children.map((child) => (child instanceof Mesh ? triangles(child.geometry) : 0))).toEqual([12]);
+  // The draw, and its depth first.
+  expect(merged.children.map((child) => (child instanceof Mesh ? triangles(child.geometry) : 0))).toEqual([12, 12]);
 });

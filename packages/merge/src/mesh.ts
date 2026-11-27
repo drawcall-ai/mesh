@@ -4,8 +4,10 @@ import {
   BufferGeometry,
   CompressedTexture,
   Group,
+  LessEqualDepth,
   MaterialLoader,
   Mesh,
+  MeshBasicNodeMaterial,
   NoColorSpace,
   RED_RGTC1_Format,
   RGBA_ASTC_4x4_Format,
@@ -24,8 +26,9 @@ export interface MaterialInfo {
 }
 
 /**
- * A merged mesh: a group of a mesh per batch, each one draw. Table batches draw with a `MergedMaterial`, which reads
- * each vertex's material from the table by its `materialId`.
+ * A merged mesh: a group of a mesh per batch, each one draw, and after each opaque table batch the depth-only draw of
+ * it that `prepass` makes, which draws first. Table batches draw with a `MergedMaterial`, which reads each vertex's material from the
+ * table by its `materialId`.
  */
 export class MergedMesh extends Group {
   /**
@@ -60,6 +63,7 @@ export class MergedMesh extends Group {
         mesh.castShadow = merged.materials.some((m, id) => ids.has(id) && m.castShadow);
         mesh.receiveShadow = merged.materials.some((m, id) => ids.has(id) && m.receiveShadow);
         this.add(mesh);
+        if (prepassed(material.state)) this.add(prepass(mesh.geometry, material.state));
       } else {
         const mesh = new Mesh(geometryOf(batch), loader.parse(material.kept));
         mesh.castShadow = material.castShadow;
@@ -83,6 +87,30 @@ export class MergedMesh extends Group {
       }
     this.table.dispose();
   }
+}
+
+/**
+ * Whether a table batch of `state` draws its depth first: an opaque one that writes depth and tests it as three does by
+ * default, and tests no alpha, which a depth-only draw would not cut out.
+ */
+function prepassed(state: Record<string, number | boolean>): boolean {
+  return !state.transparent && !state.alphaTested && state.depthTest !== false && state.depthWrite !== false && state.depthFunc === LessEqualDepth;
+}
+
+/**
+ * A depth-only draw of a table batch's `geometry` before every opaque draw. One draw has no order three can sort front
+ * to back, and shades every fragment that passes the depth drawn so far: with the depth drawn first, it shades each
+ * pixel once.
+ */
+function prepass(geometry: BufferGeometry, { polygonOffset, polygonOffsetFactor, polygonOffsetUnits }: Record<string, number | boolean>): Mesh {
+  const material = new MeshBasicNodeMaterial({ colorWrite: false });
+  material.polygonOffset = polygonOffset === true;
+  material.polygonOffsetFactor = Number(polygonOffsetFactor);
+  material.polygonOffsetUnits = Number(polygonOffsetUnits);
+  const depth = new Mesh(geometry, material);
+  depth.renderOrder = -1;
+  depth.raycast = () => {};
+  return depth;
 }
 
 function geometryOf(batch: BatchData): BufferGeometry {

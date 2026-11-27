@@ -86,8 +86,8 @@ try {
   const originalMs = performance.now() - started;
 
   // The weathering the house shades with nodes, shaded again per material from the strength the table kept, and only
-  // for materials that have it: its noise in every fragment of the one draw would cost more than merging saves. The
-  // branch is coherent, a material's fragments all taking it or not.
+  // for materials that have it, whose fragments alone take the branch. In the merged material's larger shader the
+  // noise still costs about twice what it does in the house's own materials.
   const strength = uniformArray<"float">(
     merged.materials.map((material) => Number(material.userData.weather ?? 0)),
     "float",

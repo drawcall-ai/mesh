@@ -45,7 +45,8 @@ test("stores a merged mesh's geometry and its textures as image files, and reads
   const built = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "stored") });
   const entries = await saved();
   expect(entries).toHaveLength(before + 2);
-  expect(built.children).toHaveLength(1);
+  // The table's draw and its depth first.
+  expect(built.children).toHaveLength(2);
   // Under the same identity, the cache key; reading it must not run the source.
   const unrun = () => {
     throw new Error("the stored mesh was built again");
