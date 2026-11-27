@@ -1,4 +1,4 @@
-import { VERTEX_ARRAYS, rebatch, type BakedData, type BatchData, type TextureImage, type VertexArray } from "@drawcall/merge";
+import { VERTEX_ARRAYS, rebatch, type BakedData, type BatchData, type DrawnBatch, type MergedData, type TextureImage, type VertexArray } from "@drawcall/merge";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { MeshoptEncoder } from "meshoptimizer/encoder";
 
@@ -18,13 +18,13 @@ export type ImageKind = "colour" | "data" | "grey";
  * Per vertex array, how meshoptimizer stores it: its bytes per vertex as stored and its filter. Positions and uvs keep
  * an 18- and a 20-bit mantissa, one exponent shared by a vertex's components: positions from their batch's centre, a
  * quarter of a millimetre 30 m from it however far the batch lies from the origin, and uvs a tenth of a texel of a
- * 2048² texture repeated 30 times. Normals and tangents keep 12 bits of octahedral angle, the w
- * of tangents their handedness.
+ * 2048² texture repeated 30 times. Normals and tangents keep 8 bits of octahedral angle, the w of tangents their
+ * handedness, and decode to a signed byte per component, as the GPU draws them.
  */
 const STORED = {
   position: { bytes: 12, filter: "EXPONENTIAL", bits: 18 },
-  normal: { bytes: 8, filter: "OCTAHEDRAL", bits: 12 },
-  tangent: { bytes: 8, filter: "OCTAHEDRAL", bits: 12 },
+  normal: { bytes: 4, filter: "OCTAHEDRAL", bits: 8 },
+  tangent: { bytes: 4, filter: "OCTAHEDRAL", bits: 8 },
   uv: { bytes: 8, filter: "EXPONENTIAL", bits: 20 },
   color: { bytes: 4, filter: "NONE", bits: 0 },
   // A uint16 per vertex, padded to the codec's 4 bytes.
@@ -37,7 +37,7 @@ type ArrayName = VertexArray | "index";
 interface GeometryHeader {
   materials: Geometry["materials"];
   /** Each batch, its counts of vertices and indices, the centre of its bounds, and its arrays as files. */
-  batches: (Omit<BatchData, ArrayName> & { vertices: number; indices: number; centre: number[]; arrays: Partial<Record<ArrayName, number>> })[];
+  batches: (Omit<BatchData, ArrayName | "origin"> & { vertices: number; indices: number; centre: number[]; arrays: Partial<Record<ArrayName, number>> })[];
   bakedMap: number | null;
 }
 
@@ -111,11 +111,11 @@ export async function encodeGeometry({ materials, batches, bakedMap }: Geometry)
 }
 
 /** A geometry entry's geometry. */
-export async function decodeGeometry(stored: Uint8Array): Promise<Geometry> {
+export async function decodeGeometry(stored: Uint8Array): Promise<Omit<MergedData, "format" | "textures">> {
   await MeshoptDecoder.ready;
   // The entry's version names this layout, so the header is one `encodeGeometry` wrote.
   const { header, files } = unpack<GeometryHeader>(await gunzip(stored));
-  const batches = header.batches.map(({ material, vertices, indices, centre, arrays }): BatchData => {
+  const batches = header.batches.map(({ material, vertices, indices, centre, arrays }): DrawnBatch => {
     const decoded = (name: VertexArray) => {
       const file = arrays[name];
       if (file === undefined) return null;
@@ -124,32 +124,26 @@ export async function decodeGeometry(stored: Uint8Array): Promise<Geometry> {
       MeshoptDecoder.decodeVertexBuffer(target, vertices, size, files[file], filter);
       return target;
     };
-    // Octahedral normals and tangents decode to signed 16-bit units, four per vertex.
-    const units = (data: Uint8Array | null, components: 3 | 4) => {
-      if (!data) return null;
-      const shorts = new Int16Array(data.buffer);
-      const out = new Float32Array(vertices * components);
-      for (let v = 0; v < vertices; v++) for (let k = 0; k < components; k++) out[components * v + k] = shorts[4 * v + k] / 32767;
-      return out;
-    };
+    // Octahedral normals and tangents decode to a signed byte per component, four per vertex.
+    const units = (data: Uint8Array | null) => data && new Int8Array(data.buffer);
     const floats = (data: Uint8Array | null) => data && new Float32Array(data.buffer);
     const shorts = (data: Uint8Array | null) => data && new Uint16Array(data.buffer);
-    const [position, normal, ids] = [floats(decoded("position")), units(decoded("normal"), 3), decoded("materialId")];
+    const [position, normal, ids] = [floats(decoded("position")), units(decoded("normal")), decoded("materialId")];
     if (!position || !normal || arrays.index === undefined) throw new Error("@drawcall/mesh: a stored batch has no geometry");
-    for (let i = 0; i < position.length; i++) position[i] += centre[i % 3];
     const index = new Uint32Array(indices);
     MeshoptDecoder.decodeIndexBuffer(new Uint8Array(index.buffer), indices, 4, files[arrays.index]);
     return {
       material,
       position,
       normal,
-      tangent: units(decoded("tangent"), 4),
+      tangent: units(decoded("tangent")),
       uv: floats(decoded("uv")),
       color: decoded("color"),
       materialId: ids && Uint16Array.from(new Uint32Array(ids.buffer)),
       bakedUv: shorts(decoded("bakedUv")),
       baked: decoded("baked"),
       index,
+      origin: centre,
     };
   });
   return { materials: header.materials, batches, bakedMap: header.bakedMap };

@@ -8,6 +8,7 @@ export {
   type BakedMap,
   type BakedData,
   type BatchData,
+  type DrawnBatch,
   type BlockFormat,
   type MergedData,
   type TextureData,

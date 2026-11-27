@@ -22,7 +22,7 @@ const merged = await new CachedMeshLoader().loadAsync({
 scene.add(merged);
 ```
 
-Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: it merges each load in Node during development and builds, and pages read the result without running `source`. Write one literal load per scene, with `source` inline and importing what it uses dynamically, as the cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` explains; editing the source's modules, or the `ao` option, merges again. Under a Vite `base`, pass the cache's URL, as in ``new CachedMeshLoader(manager, { basePath: `${import.meta.env.BASE_URL}_cache/` })``. Load texture files through three's loaders and use them unchanged, such as a WebP or JPEG as a material's `map`: the cache then stores the file as it is rather than encoding it again. A page that misses merges the scene itself, and bakes its AO, on its own GPU; unwrapping the AO map then blocks its main thread for seconds on a building, so let the plugin warm loads with AO. `source` gets the loader's `LoadingManager`, which it may load the scene's files through.
+Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: it merges each load in Node during development and builds, and pages read the result without running `source`. Write one literal load per scene, with `source` inline and importing what it uses dynamically, as the cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` explains; editing the source's modules, or the `ao` option, merges again. Under a Vite `base`, pass the cache's URL, as in ``new CachedMeshLoader(manager, { basePath: `${import.meta.env.BASE_URL}_cache/` })``. A page that misses merges the scene itself, and bakes its AO, on its own GPU; unwrapping the AO map then blocks its main thread for seconds on a building, so let the plugin warm loads with AO. `source` gets the loader's `LoadingManager`, which it may load the scene's files through.
 
 ## Build the source
 
@@ -76,7 +76,7 @@ merged.traverse((node) => {
 });
 ```
 
-Positions are in world space. Nodes that read `positionGeometry` see world positions, which match the source only where its meshes sat at the origin.
+Each draw keeps its positions relative to its own centre, where its mesh sits: read `positionWorld` for shading by position, as `positionGeometry` matches neither the source nor the world.
 
 ## Draw it
 
@@ -89,4 +89,4 @@ const renderer = new WebGPURenderer({ device: await bindlessDevice() });
 await renderer.init();
 ```
 
-Each opaque table draw without alpha testing draws its depth first, from a child mesh with `renderOrder` -1, so that it shades each pixel once. The child follows the merged material's `positionNode` and cuts out where its `alphaTestNode` or `maskNode` does, so discard fragments through those rather than inside another node. On a device with resource tables, three's `BundleGroup` cannot draw. A renderer on a device of your own needs the texture compression its adapter has, BC or else ASTC, as three requests by itself. Dispose a merged mesh before its renderer.
+An opaque table draw of more than 256 triangles without alpha testing draws its depth first, from a child mesh with `renderOrder` -1, so that it shades each pixel once. The child follows the merged material's `positionNode` and cuts out where its `alphaTestNode` or `maskNode` does, so discard fragments through those rather than inside another node. On a device with resource tables, three's `BundleGroup` cannot draw. A renderer on a device of your own needs the texture compression its adapter has, BC or else ASTC, as three requests by itself. Dispose a merged mesh before its renderer.

@@ -2,6 +2,8 @@ import { attribute, float, frontFacing, mix, select, uint, uniform } from "three
 import {
   BufferAttribute,
   BufferGeometry,
+  InterleavedBuffer,
+  InterleavedBufferAttribute,
   CompressedTexture,
   Group,
   LessEqualDepth,
@@ -16,7 +18,7 @@ import {
   type UniformNode,
 } from "three/webgpu";
 import { DepthMaterial, MaterialTable, MergedMaterial } from "./material.ts";
-import { type BatchData, type BlockFormat, type MergedData, type TextureData } from "./data.ts";
+import { type BlockFormat, type DrawnBatch, type MergedData, type TextureData } from "./data.ts";
 
 /** The name and `userData` a source material had, by material ID. */
 export interface MaterialInfo {
@@ -63,6 +65,7 @@ export class MergedMesh extends Group {
       const { material } = batch;
       if ("state" in material) {
         const mesh = new Mesh(geometryOf(batch), new MergedMaterial(this.table, material.state, batch.color !== null, batch.bakedUv && applied));
+        mesh.position.fromArray(batch.origin);
         // The draw casts and receives where any of its materials does; the material table does the rest per material.
         const ids = new Set(batch.materialId);
         mesh.castShadow = merged.materials.some((m, id) => ids.has(id) && m.castShadow);
@@ -77,6 +80,7 @@ export class MergedMesh extends Group {
         this.add(mesh);
       } else {
         const mesh = new Mesh(geometryOf(batch), loader.parse(material.kept));
+        mesh.position.fromArray(batch.origin);
         mesh.castShadow = material.castShadow;
         mesh.receiveShadow = material.receiveShadow;
         this.add(mesh);
@@ -121,23 +125,26 @@ function depthFirst(state: Record<string, number | boolean>, triangles: number):
  * byte per component, and each vertex's material ID and its corner AO, front and back from `baked`, in one `materialAO`
  * of 32 bits.
  */
-function geometryOf(batch: BatchData): BufferGeometry {
+function geometryOf(batch: DrawnBatch): BufferGeometry {
   const geometry = new BufferGeometry().setIndex(new BufferAttribute(batch.index, 1));
-  const units = (array: Float32Array) => Int8Array.from(array, (v) => Math.round(v * 127));
   const { position, normal, tangent, uv, color, materialId, bakedUv, baked } = batch;
   geometry.setAttribute("position", new BufferAttribute(position, 3));
-  geometry.setAttribute("normal", new BufferAttribute(units(normal), 3, true));
-  if (tangent) geometry.setAttribute("tangent", new BufferAttribute(units(tangent), 4, true));
+  // Four signed bytes a vertex, which normals as built are packed into.
+  const bytes = (array: Float32Array | Int8Array, size: number) => {
+    if (array instanceof Int8Array) return array;
+    const out = new Int8Array((array.length / size) * 4);
+    for (let i = 0; i < array.length; i++) out[4 * Math.floor(i / size) + (i % size)] = Math.round(array[i] * 127);
+    return out;
+  };
+  geometry.setAttribute("normal", new InterleavedBufferAttribute(new InterleavedBuffer(bytes(normal, 3), 4), 3, 0, true));
+  if (tangent) geometry.setAttribute("tangent", new BufferAttribute(bytes(tangent, 4), 4, true));
   if (uv) geometry.setAttribute("uv", new BufferAttribute(uv, 2));
   if (color) geometry.setAttribute("color", new BufferAttribute(color, 4, true));
-  if (materialId)
-    geometry.setAttribute(
-      "materialAO",
-      new BufferAttribute(
-        Uint32Array.from(materialId, (id, v) => id + (baked ? baked[4 * v] * 2 ** 16 + baked[4 * v + 1] * 2 ** 24 : 0xffff0000)),
-        1,
-      ),
-    );
+  if (materialId) {
+    const packed = new Uint32Array(materialId.length);
+    for (let v = 0; v < packed.length; v++) packed[v] = materialId[v] + (baked ? baked[4 * v] * 2 ** 16 + baked[4 * v + 1] * 2 ** 24 : 0xffff0000);
+    geometry.setAttribute("materialAO", new BufferAttribute(packed, 1));
+  }
   if (bakedUv) geometry.setAttribute("bakedUv", new BufferAttribute(bakedUv, 2, true));
   geometry.computeBoundingSphere();
   return geometry;

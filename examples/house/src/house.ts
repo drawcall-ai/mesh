@@ -1,5 +1,5 @@
 import { publicURL } from "@drawcall/cache";
-import { Fn, clamp, max, mix, mx_noise_float, positionGeometry, smoothstep, vec3 } from "three/tsl";
+import { Fn, clamp, max, mix, mx_noise_float, positionWorld, smoothstep, vec3 } from "three/tsl";
 import { LoadingManager, Mesh, MeshStandardMaterial, MeshStandardNodeMaterial, PlaneGeometry, type Group, type Material, type Node } from "three/webgpu";
 import { detailed, house as variant } from "../public/suburban-house/model.ts";
 import { Materials, surface } from "../public/suburban-house/materials.ts";
@@ -50,10 +50,10 @@ class TableMaterials extends Materials {
 
 /**
  * The house's weathering of `strength`, from its materials.ts, which does not export it: broad blotches, rain
- * streaks and splash dirt along the bottom, in object space with the origin on the ground.
+ * streaks and splash dirt along the bottom, in world space, where the house stands at the origin on the ground.
  */
 export const weather = Fn(([strength]: [Node<"float">]) => {
-  const p = positionGeometry;
+  const p = positionWorld;
   const noise = (q: Node<"vec3">) => mx_noise_float(q, 0.5, 0.5);
   const blotch = noise(p.mul(0.6))
     .mul(0.55)

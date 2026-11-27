@@ -22,7 +22,7 @@ export interface MergedData {
   /** The material table, by material ID. */
   materials: MaterialData[];
   textures: TextureData[];
-  batches: BatchData[];
+  batches: DrawnBatch[];
   /** Index into `textures` of the baked map's front, its back the next, which batches with `bakedUv` and `baked` sample, if any. */
   bakedMap: number | null;
 }
@@ -115,7 +115,7 @@ export interface TextureImage extends Omit<TextureData, "levels"> {
 }
 
 /** A merged mesh as built, its textures as images that are block-compressed for the GPU that draws them. */
-export type BakedData = Omit<MergedData, "format" | "textures"> & { images: TextureImage[] };
+export type BakedData = Omit<MergedData, "format" | "textures" | "batches"> & { batches: BatchData[]; images: TextureImage[] };
 
 /**
  * What one draw draws with: the table, under pipeline state of its own, or a material kept as it was, as its JSON,
@@ -161,7 +161,15 @@ export interface BatchData {
    */
   baked: Uint8Array | null;
   index: Uint32Array;
+  /** The point positions are relative to: the origin as built, the centre of the batch's bounds as stored. */
+  origin: number[];
 }
+
+/**
+ * A batch as drawn: as built, or as stored, whose normals and tangents decode to four signed bytes each, as the GPU
+ * draws them.
+ */
+export type DrawnBatch = Omit<BatchData, "normal" | "tangent"> & { normal: Float32Array | Int8Array; tangent: Float32Array | Int8Array | null };
 
 /** `batch` on new vertices, drawn by `index`: vertex i takes the arrays of source vertex `from[i]`. */
 export function rebatch(batch: BatchData, index: Uint32Array, from: ArrayLike<number>): BatchData {

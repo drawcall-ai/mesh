@@ -82,15 +82,21 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     const textureEntry = (index: number) => this.entry({ source, ao: options, part: "texture", index });
     // The small textures entry first, then every texture side by side with the geometry, each compressed as soon as
     // its files decode; those of a single colour are made here.
-    const geometry = geometryEntry.load();
+    // The geometry decodes as soon as it arrives, and each texture downloads and decodes while the device gets ready.
+    const geometry = geometryEntry.load().then((bytes) => bytes && decodeGeometry(bytes));
     const listed = await texturesEntry.load();
+    const images = listed
+      ? decodeTextures(listed).map(async (fill, index) => {
+          const bytes = fill ? undefined : await textureEntry(index).load();
+          return fill ?? (bytes && (await decodeImage(bytes, decodeFile)));
+        })
+      : undefined;
     const reading =
-      listed &&
+      images &&
       scoped(await device, () =>
         Promise.all(
-          decodeTextures(listed).map(async (fill, index) => {
-            const bytes = fill ? undefined : await textureEntry(index).load();
-            const image = fill ?? (bytes && (await decodeImage(bytes, decodeFile)));
+          images.map(async (pending) => {
+            const image = await pending;
             return image && (await encoder).encode(image);
           }),
         ),
@@ -99,8 +105,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     const read = await reading;
     const textures = read?.filter((texture) => texture !== undefined);
     // A cache missing the mesh's geometry or some of its textures merges it again.
-    if (stored && textures && textures.length === read?.length)
-      return new MergedMesh({ ...(await decodeGeometry(stored)), format: (await encoder).format, textures });
+    if (stored && textures && textures.length === read?.length) return new MergedMesh({ ...stored, format: (await encoder).format, textures });
     const { build } = await import("@drawcall/merge/build");
     const baked = await session((renderer) =>
       scoped(deviceOf(renderer), async () => {
@@ -133,7 +138,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** The entry of what `dependencies` derive, by name. Bump the version when the build, the AO bake or a stored layout changes. */
   private entry(dependencies: Record<string, Value>): CacheEntry {
     return new CacheEntry({
-      version: "@drawcall/mesh@11",
+      version: "@drawcall/mesh@12",
       basePath: this.options.basePath,
       dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, { value }])),
     });

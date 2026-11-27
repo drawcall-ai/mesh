@@ -18,6 +18,7 @@ function batchOf(geometry: BufferGeometry, id: number, transparent = false, side
     materialId: new Uint16Array(count).fill(id),
     bakedUv: null,
     baked: null,
+    origin: [0, 0, 0],
     index: Uint32Array.from(geometry.index?.array ?? []),
   };
 }

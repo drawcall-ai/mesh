@@ -38,6 +38,7 @@ export class BatchBuilder {
       bakedUv: null,
       baked: null,
       index: new Uint32Array(this.index),
+      origin: [0, 0, 0],
     };
   }
 
