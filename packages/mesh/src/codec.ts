@@ -1,7 +1,7 @@
 import type { BatchData, MergedData } from "./data.js";
 
-// Layout, gzip-compressed: the byte length of a JSON header (uint32), the header, then files back to back: every batch's
-// arrays and every texture's mip levels, which the header names by their file's index. Browsers check the gzip
+// Layout, gzip-compressed: the byte length of a JSON header (uint32), the header, then files back to back: every
+// batch's arrays and every texture's mip levels, which the header names by their file's index. Browsers check the gzip
 // trailer's CRC when they inflate, so a corrupt entry fails to decode instead of decoding wrong.
 
 const ARRAYS = ["position", "normal", "tangent", "uv", "color", "materialId", "index"] as const;

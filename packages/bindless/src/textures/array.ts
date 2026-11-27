@@ -5,8 +5,8 @@ import { bytesOf, extentOf, isCompressed, mipLevels } from "../formats.js";
 import { destroyLater, deviceOf, gpuTextureOf, requireFragment, samplerOf } from "../three.js";
 import type { BindlessTextures } from "../bindless.js";
 
-// The polyfill: textures of one format, size, mip levels and sampler share a texture array, and a handle names an array and a
-// layer. Sampling branches on the array, so each pixel reads one texture.
+// The polyfill: textures of one format, size, mip levels and sampler share a texture array, and a handle names an array
+// and a layer. Sampling branches on the array, so each pixel reads one texture.
 
 /**
  * Texture arrays grow by this factor to hold more layers, copying the layers they hold, and shrink to the layers they

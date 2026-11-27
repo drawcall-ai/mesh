@@ -300,6 +300,7 @@ test("texture arrays refuse a texture that needs more arrays than a shader may s
 
 test("a renderer has one set of bindless textures", async () => {
   const made = await renderer();
+  expect(() => bindless(made, { reserve: -1 })).toThrow(/whole number/);
   const textures = bindless(made, { tables: false });
   expect(bindless(made)).toBe(textures);
   // Asking for tables on a device without them asks for what it has.

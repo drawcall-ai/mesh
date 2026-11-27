@@ -38,9 +38,9 @@ export interface BindlessTextures {
   release(handle: number): void;
   /**
    * The texture `handle` names, sampled at `uv` in a fragment shader, with its sampler's wrapping, filtering and
-   * anisotropy. With texture arrays, a material compiled before textures of a new format, size, mip levels or sampler were
-   * registered samples them once it is compiled again, and building the node trims each array after its last layer in
-   * use.
+   * anisotropy. With texture arrays, a material compiled before textures of a new format, size, mip levels or sampler
+   * were registered samples them once it is compiled again, and building the node trims each array after its last layer
+   * in use.
    */
   sample(handle: Node<"uint">, uv: Node<"vec2">): Node<"vec4">;
   /** Let go of every registered texture and free its memory. Registering afterwards starts afresh. */
@@ -73,8 +73,13 @@ const perDevice = new WeakMap<GPUDevice, { renderer: Renderer; textures: Bindles
  */
 export function bindless(renderer: Renderer, options: BindlessOptions = {}): BindlessTextures {
   const device = deviceOf(renderer);
-  // What `options` give on this device: tables only where it has them, and resource tables reserve nothing.
+  const { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } = device.limits;
+  const limit = Math.min(maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage);
+  // What `options` give on this device: tables only where it has them, and resource tables reserve nothing. A reserve is
+  // checked either way, so that a page that runs with tables also runs without.
   const effective = ({ tables = true, reserve = 4 }: BindlessOptions): Required<BindlessOptions> => {
+    if (!(Number.isInteger(reserve) && reserve >= 0 && reserve < limit))
+      throw new Error(`@drawcall/bindless: reserve ${reserve} must be a whole number below the ${limit} textures and samplers a shader may sample`);
     const tabled = tables && tableOf(device) !== undefined;
     return { tables: tabled, reserve: tabled ? 0 : reserve };
   };
@@ -88,10 +93,6 @@ export function bindless(renderer: Renderer, options: BindlessOptions = {}): Bin
   }
   const made = effective(options);
   const table = made.tables ? tableOf(device) : undefined;
-  const { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } = device.limits;
-  const limit = Math.min(maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage);
-  if (!(Number.isInteger(made.reserve) && made.reserve >= 0 && made.reserve < limit))
-    throw new Error(`@drawcall/bindless: reserve ${made.reserve} must be a whole number below the ${limit} textures and samplers a shader may sample`);
   const textures = table ? new ResourceTableTextures(renderer, table) : new ArrayTextures(renderer, limit - made.reserve);
   perDevice.set(device, { renderer, textures, options: made });
   return textures;
