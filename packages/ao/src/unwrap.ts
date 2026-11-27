@@ -11,7 +11,7 @@ const LARGEST = 8192;
  * levels keep charts apart.
  */
 const PADDING = 4;
-/** The AO map's mip levels: those its padding keeps apart, so that no texel of the coarsest mixes charts. */
+/** The AO map's finest mip levels, which its padding keeps charts apart in. */
 export const LEVELS = Math.log2(PADDING) + 1;
 /**
  * The side of the white block that triangles taking their AO at their corners point at, and of the map's dimensions a

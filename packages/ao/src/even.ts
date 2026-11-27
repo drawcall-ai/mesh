@@ -4,13 +4,14 @@ import type { Tracer } from "./trace/tracer.ts";
 /** AO below which a triangle's samples count as dark: what the map's bytes store as 0 to 3. */
 const DARK = 4 / 255;
 /** Samples per radius along a triangle's longest side, and at most along it. */
-const [PER_RADIUS, MOST] = [4, 8];
+const [PER_RADIUS, MOST] = [4, 16];
 
 /**
- * Per receiver, its triangles of those `sampled` gives whose AO is even throughout, with that AO: 0 for those every
+ * Per receiver, its triangles of those `sampled` gives whose AO is even throughout, with that AO: 1 for those every
+ * sample traces open, no ray meeting anything within `radius`, such as most of a large ground, 0 for those every
  * sample traces dark and in view, as on the undersides of tiles, and 1 for those every sample traces inside a solid,
  * whose AO never shows. The samples lie on a lattice over each triangle, its corners and sides included, which a face
- * it meets or open air brightens first; one is taken per quarter `radius` along its longest side. A triangle partly
+ * it meets or open air brightens first; one is taken per quarter radius along its longest side. A triangle partly
  * inside and partly dark is neither, as its visible part may not be dark throughout. Receivers `twoSided` gives are
  * traced from both sides.
  */
@@ -48,14 +49,15 @@ export async function evenTriangles(
     const even = new Map<number, number>();
     triangles.forEach(([first, count], t) => {
       if (!count) return;
-      let [dark, inside] = [true, true];
+      let [open, dark, inside] = [true, true, true];
       for (let s = first; s < first + count; s++) {
         const hides = Number.isNaN(traced[s]);
+        open &&= traced[s] === 1;
         dark &&= !hides && traced[s] < DARK;
         inside &&= hides;
       }
-      if (dark) even.set(t, 0);
-      else if (inside) even.set(t, 1);
+      if (open || inside) even.set(t, 1);
+      else if (dark) even.set(t, 0);
     });
     return even;
   });

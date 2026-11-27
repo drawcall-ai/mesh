@@ -12,7 +12,7 @@ const MENDED = 1e-4;
  * a grid plane, at a point computed from its two ends alone, so that two cut triangles sharing an edge share its
  * points; the triangles they leave T-junctions with are for `mend` to split. New vertices interpolate every array.
  */
-export function cut(batches: BatchData[], cell: number): BatchData[] {
+export function cut(batches: BatchData[], cell: number): Pieces[] {
   // Smaller triangles take few texels whether or not they are open.
   const large = (p: Float32Array, a: number, b: number, c: number) =>
     [0, 1, 2].some((k) => Math.max(p[3 * a + k], p[3 * b + k], p[3 * c + k]) - Math.min(p[3 * a + k], p[3 * b + k], p[3 * c + k]) > 2 * cell);
@@ -20,11 +20,23 @@ export function cut(batches: BatchData[], cell: number): BatchData[] {
 }
 
 /**
- * `batches` with T-junctions split and triangles thinner than a share of `radius` left out, as `Remesher.mend` does, in
- * the scene's units, as the radius is.
+ * `pieces` with T-junctions split and triangles thinner than a share of `radius` left out, as `Remesher.mend` does, in
+ * the scene's units, as the radius is; each piece still knows the triangle it came from.
  */
-export function mend(batches: BatchData[], radius: number): BatchData[] {
-  return batches.map((batch) => new Remesher(batch).mend(radius * MENDED));
+export function mend(pieces: Pieces[], radius: number): Pieces[] {
+  return pieces.map(({ batch, origins }) => {
+    const mended = new Remesher(batch).mend(radius * MENDED);
+    return { batch: mended.batch, origins: mended.origins.map((t) => origins[t]) };
+  });
+}
+
+/**
+ * A batch remeshed, its vertices those it had and new ones after them, and per triangle the triangle of the batch it
+ * came from.
+ */
+export interface Pieces {
+  batch: BatchData;
+  origins: Uint32Array;
 }
 
 /** A polygon's corner: a vertex, and the original edges of its triangle that it lies on. */
@@ -57,11 +69,15 @@ class Remesher {
     this.count = batch.position.length / 3;
   }
 
-  cut(large: (p: Float32Array, a: number, b: number, c: number) => boolean, cell: number): BatchData {
+  cut(large: (p: Float32Array, a: number, b: number, c: number) => boolean, cell: number): Pieces {
     const { index } = this.batch;
     const out: number[] = [];
-    const fan = (polygon: Corner[]) => {
-      for (let i = 1; i + 1 < polygon.length; i++) out.push(polygon[0].v, polygon[i].v, polygon[i + 1].v);
+    const origins: number[] = [];
+    const fan = (polygon: Corner[], origin: number) => {
+      for (let i = 1; i + 1 < polygon.length; i++) {
+        out.push(polygon[0].v, polygon[i].v, polygon[i + 1].v);
+        origins.push(origin);
+      }
     };
     for (let t = 0; t < index.length; t += 3) {
       const [a, b, c] = [index[t], index[t + 1], index[t + 2]];
@@ -88,10 +104,10 @@ class Remesher {
           ],
         },
       ];
-      if (large(this.batch.position, a, b, c)) for (const polygon of this.clip(triangle, cell)) fan(polygon);
-      else out.push(a, b, c);
+      if (large(this.batch.position, a, b, c)) for (const polygon of this.clip(triangle, cell)) fan(polygon, t / 3);
+      else fan(triangle, t / 3);
     }
-    return this.output(out);
+    return this.output(out, origins);
   }
 
   /**
@@ -100,7 +116,7 @@ class Remesher {
    * `tolerance`, which draw next to nothing: the two sides of such a T-junction would otherwise not count as joined,
    * and unwrap into charts of their own.
    */
-  mend(tolerance: number): BatchData {
+  mend(tolerance: number): Pieces {
     const { index } = this.batch;
     const p = this.values.position;
     // Distinct positions, by their first vertex, in cells about as wide as the batch's typical edge, so that a cell
@@ -128,7 +144,8 @@ class Remesher {
       return null;
     };
     const out: number[] = [];
-    const split = (a: number, b: number, c: number): void => {
+    const origins: number[] = [];
+    const split = (a: number, b: number, c: number, origin: number): void => {
       const area = Math.hypot(
         ...[0, 1, 2].map((k) => {
           const [i, j] = [(k + 1) % 3, (k + 2) % 3];
@@ -152,20 +169,21 @@ class Remesher {
         const hit = inside(u, w);
         if (!hit) continue;
         const v = this.between(u, w, hit.t);
-        split(u, v, o);
-        split(v, w, o);
+        split(u, v, o, origin);
+        split(v, w, o, origin);
         return;
       }
       out.push(a, b, c);
+      origins.push(origin);
     };
-    for (let t = 0; t < index.length; t += 3) split(index[t], index[t + 1], index[t + 2]);
-    return this.output(out);
+    for (let t = 0; t < index.length; t += 3) split(index[t], index[t + 1], index[t + 2], t / 3);
+    return this.output(out, origins);
   }
 
-  /** The batch on the vertices made so far, drawing `index`. */
-  private output(index: number[]): BatchData {
+  /** The batch on the vertices made so far, drawing `index`, with the triangle each came from. */
+  private output(index: number[], origins: number[]): Pieces {
     const { position, normal, tangent, uv, color, materialId } = this.values;
-    return {
+    const batch: BatchData = {
       ...this.batch,
       position: Float32Array.from(position),
       normal: Float32Array.from(normal),
@@ -175,6 +193,7 @@ class Remesher {
       materialId: materialId ? Uint16Array.from(materialId) : null,
       index: Uint32Array.from(index),
     };
+    return { batch, origins: Uint32Array.from(origins) };
   }
 
   /** `polygon` clipped into the cells of the grid, by the planes of x, then y, then z, each in ascending order. */

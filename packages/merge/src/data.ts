@@ -29,17 +29,17 @@ export interface MergedData {
 
 /**
  * Ambient occlusion over a merged mesh's surfaces as baked: a `width`×`height` map of a byte per texel, 0 (occluded)
- * to 255 (open), in rows from v = 0, which table materials apply to indirect light. Its sides are multiples of four
- * times its coarsest level's texel, so that every level is whole 4x4 blocks.
+ * to 255 (open), in rows from v = 0, which table materials apply to indirect light, times each vertex's own. Its sides
+ * are multiples of 4, as block compression needs.
  */
 export interface AOMapData {
   width: number;
   height: number;
-  /** Its mip levels' texels, from the finest, each level averaging every chart apart from the others. */
+  /** Its mip levels' texels, from the finest down to 1×1, the finest few averaging every chart apart from the others. */
   levels: Uint8Array[];
 }
 
-/** One table row: a source material with the shadow flags of the meshes that used it, on one side for a normal-mapped one. */
+/** One table row: a source material with the shadow flags of the meshes that used it. */
 export interface MaterialData {
   name: string;
   /** The source material's `userData`, which must be JSON. */

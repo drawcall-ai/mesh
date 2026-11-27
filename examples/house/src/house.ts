@@ -25,7 +25,8 @@ export async function house({ merge }: { merge: boolean }): Promise<Group> {
   const building = detailed(materials, variant(0));
   const lawn = new Mesh(new PlaneGeometry(36, 36).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "lawn", color: "#6f7d4f", roughness: 1 }));
   lawn.receiveShadow = true;
-  const fence = picketFence(surface(materials, "wood_table_001", { color: "#ebe8e0", normalScale: 0.4 }), 14);
+  // White paint over the grain of wood.
+  const fence = picketFence(surface(materials, "wood_table_001", { color: "#ebe8e0", albedo: false, normalScale: 0.4 }), 14);
   fence.position.set(-16.8, 0, 13);
   building.add(lawn, fence, await garden(manager, new URL("/models/", root)));
   await materials.ready();

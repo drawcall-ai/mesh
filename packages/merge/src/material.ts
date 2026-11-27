@@ -26,8 +26,6 @@ const STRIDE = 5 + 2 * SLOTS.length;
  * the bindless textures of the renderer that first compiles a material of it.
  */
 export class MaterialTable {
-  /** The slots any material has a texture in, which every material of the table then samples. */
-  readonly slots: Slot[];
   /** Per material the handle of its texture in each slot, once registered. */
   private readonly handles: Uint32Array;
   private readonly handleBuffer: StorageBufferAttribute;
@@ -41,7 +39,6 @@ export class MaterialTable {
     private readonly materials: MaterialData[],
     private compressed: CompressedTexture[],
   ) {
-    this.slots = SLOTS.filter((slot) => materials.some((material) => material.maps[slot]));
     this.handles = new Uint32Array(materials.length * SLOTS.length);
     const factors = new Float32Array(materials.length * STRIDE * 4);
     materials.forEach((m, i) => {
@@ -148,10 +145,11 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
   /** Made by a `MergedMesh`. */
   constructor(table: MaterialTable, state: Record<string, number | boolean>, vertexColors: boolean, occlusion: Node<"float"> | null) {
     super();
-    const { alphaTested, ...values } = state;
+    const { alphaTested, maps, ...values } = state;
     this.setValues(values);
     this.vertexColors = vertexColors;
-    const has = (slot: Slot) => table.slots.includes(slot);
+    // The slots every material of the draw has a texture in, which it alone samples.
+    const has = (slot: Slot) => (Number(maps) & (1 << SLOTS.indexOf(slot))) !== 0;
     const [base, light, surface, flags, specular] = [0, 1, 2, 3, 4].map((k) => table.factor(k));
     const map = has("map") ? table.texel("map") : vec4(1);
     const orm = has("ormMap") ? table.texel("ormMap") : vec4(1);

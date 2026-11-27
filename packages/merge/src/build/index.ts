@@ -52,8 +52,7 @@ export async function build(object: Object3D, renderer: WebGPURenderer, occlude?
       batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept(), false)).add(part, 0);
     }
   }
-  table.fillDefaults();
-  const built = [...batches.values()].map((builder) => builder.build(table.recipes.length > 0));
+  const built = [...batches.values()].map((builder) => builder.build());
   const images: TextureImage[] = [];
   for (const recipe of table.recipes) {
     const { srgb, size, mipmapped, sampler } = recipe;

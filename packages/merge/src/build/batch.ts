@@ -24,14 +24,15 @@ export class BatchBuilder {
     this.table = "state" in material;
   }
 
-  /** The batch's arrays; where the table has textures, every vertex of a table batch has a uv, which only they read. */
-  build(tableTextured: boolean): BatchData {
+  /** The batch's arrays; every vertex of a table batch whose materials have textures has a uv, which only they read. */
+  build(): BatchData {
+    const textured = "state" in this.material && Number(this.material.state.maps) > 0;
     return {
       material: this.material,
       position: new Float32Array(this.position),
       normal: new Float32Array(this.normal),
       tangent: this.tangents ? new Float32Array(this.tangent) : null,
-      uv: tableTextured && this.table ? new Float32Array(this.uv) : null,
+      uv: textured ? new Float32Array(this.uv) : null,
       color: this.colored ? Uint8Array.from(this.color, (v) => Math.round(v * 255)) : null,
       materialId: this.table ? new Uint16Array(this.materialId) : null,
       aoUv: null,

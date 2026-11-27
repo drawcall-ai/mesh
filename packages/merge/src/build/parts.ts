@@ -26,10 +26,17 @@ export interface Part {
   receiveShadow: boolean;
 }
 
+/**
+ * Triangles instanced meshes may expand to before merging warns: each copy is stored and drawn whole, so many copies
+ * take more memory and download than the draws they save, which an instanced mesh beside the merged mesh keeps.
+ */
+const INSTANCED = 1_000_000;
+
 /** The visible meshes of `object` as parts in world space; instanced meshes give a part per instance and range. */
 export function partsOf(object: Object3D): Part[] {
   object.updateMatrixWorld(true);
   const parts: Part[] = [];
+  let instanced = 0;
   object.traverseVisible((node) => {
     const name = node.name || node.type;
     if (node instanceof Line || node instanceof Points || node instanceof Sprite)
@@ -60,6 +67,7 @@ export function partsOf(object: Object3D): Part[] {
         // three draws a group only with a visible material of its own.
         const material = Array.isArray(node.material) ? (materialIndex === undefined ? undefined : node.material[materialIndex]) : node.material;
         if (!material?.visible) continue;
+        if (node instanceof InstancedMesh) instanced += count / 3;
         parts.push({
           name,
           geometry,
@@ -72,5 +80,9 @@ export function partsOf(object: Object3D): Part[] {
         });
       }
   });
+  if (instanced > INSTANCED)
+    console.warn(
+      `@drawcall/mesh: instanced meshes expand to ${Math.round(instanced).toLocaleString("en-US")} triangles in the merged mesh; keep large sets of instances as instanced meshes beside it`,
+    );
   return parts;
 }

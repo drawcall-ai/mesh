@@ -61,7 +61,8 @@ const fmt = (n: number) => n.toLocaleString("en-US");
 const mb = (bytes: number) => `${(bytes / 2 ** 20).toFixed(1)} MB`;
 
 try {
-  const renderer = new WebGPURenderer({ canvas, antialias: true, device: await bindlessDevice() });
+  // Timestamp queries time each frame on the GPU, where the device has them.
+  const renderer = new WebGPURenderer({ canvas, antialias: true, device: await bindlessDevice(), trackTimestamp: true });
   await renderer.init();
   // Before a merged material first compiles, which would make them with the default options.
   const textures = bindless(renderer, { tables });
@@ -175,7 +176,10 @@ try {
       }
     return { meanError: sum / count, psnr: 10 * Math.log10((255 * 255) / (squares / count)) };
   };
-  /** GPU and CPU time of a frame of `view`, over 60 frames drawn back to back into a target, which a read waits for. */
+  /**
+   * The GPU and the CPU time of a frame of `view`, medians over 30 frames drawn into a target: the GPU's from timestamp
+   * queries, NaN without them, and the CPU's the time `render` takes to record and submit the frame.
+   */
   const frameTime = async (view: View) => {
     show(view);
     const draw = () => {
@@ -184,11 +188,16 @@ try {
       renderer.setRenderTarget(null);
     };
     draw();
-    await renderer.readRenderTargetPixelsAsync(targets[0], 0, 0, 1, 1);
-    const start = performance.now();
-    for (let i = 0; i < 60; i++) draw();
-    await renderer.readRenderTargetPixelsAsync(targets[0], 0, 0, 1, 1);
-    return (performance.now() - start) / 60;
+    await renderer.resolveTimestampsAsync("render");
+    const [gpu, cpu]: number[][] = [[], []];
+    for (let i = 0; i < 30; i++) {
+      const start = performance.now();
+      draw();
+      cpu.push(performance.now() - start);
+      gpu.push((await renderer.resolveTimestampsAsync("render")) ?? NaN);
+    }
+    const median = (times: number[]) => times.sort((a, b) => a - b)[times.length >> 1];
+    return { gpu: median(gpu), cpu: median(cpu) };
   };
 
   let view: View = "ao";
@@ -229,7 +238,8 @@ try {
     ["", "Original", "Merged + AO"],
     ["Draw calls per frame", fmt(before.drawCalls), fmt(after.drawCalls)],
     ["Triangles per frame", fmt(before.triangles), fmt(after.triangles)],
-    ["Frame time", `${originalFrame.toFixed(2)} ms`, `${mergedFrame.toFixed(2)} ms`],
+    ["GPU time per frame", `${originalFrame.gpu.toFixed(2)} ms`, `${mergedFrame.gpu.toFixed(2)} ms`],
+    ["CPU time per frame", `${originalFrame.cpu.toFixed(2)} ms`, `${mergedFrame.cpu.toFixed(2)} ms`],
     ["Texture memory", mb(originalTextureBytes), mb(textures.byteLength)],
     ["Geometry memory", mb(geometryBytes(original)), mb(geometryBytes(merged))],
     ["Loaded in", `${fmt(Math.round(originalMs))} ms`, `${fmt(Math.round(mergedMs))} ms`],

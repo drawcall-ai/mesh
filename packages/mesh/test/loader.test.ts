@@ -56,9 +56,9 @@ test("stores a merged mesh's geometry, and each texture as image files, and read
   const before = (await saved()).length;
   const built = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "stored") });
   const entries = await saved();
-  // The geometry and the brick's map; the default map the ground samples, of one colour, the geometry holds.
+  // The geometry and the brick's map; the plain ground and the textured brick draw apart.
   expect(entries).toHaveLength(before + 2);
-  expect(built.children).toHaveLength(1);
+  expect(built.children).toHaveLength(2);
   // Under the same identity, the cache key; reading it must not run the source.
   const unrun = () => {
     throw new Error("the stored mesh was built again");
@@ -82,15 +82,16 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   const read = await new CachedMeshLoader().loadAsync({ source: inline(unrun, "ao"), ao: { radius: 1, density: 50 } });
   expect(await saved()).toEqual(entries);
   expect(shape(read)).toEqual(shape(baked));
-  const [mesh] = baked.children;
-  const [unbaked] = plain.children;
-  if (!(mesh instanceof Mesh && mesh.material instanceof MergedMaterial && unbaked instanceof Mesh)) throw new Error("the merged mesh draws no table");
-  expect(mesh.geometry.getAttribute("aoUv").count).toBe(mesh.geometry.getAttribute("position").count);
+  const total = (merged: MergedMesh) => merged.children.reduce((sum, child) => sum + (child instanceof Mesh ? triangles(child.geometry) : 0), 0);
+  for (const mesh of baked.children) {
+    if (!(mesh instanceof Mesh && mesh.material instanceof MergedMaterial)) throw new Error("the merged mesh draws no table");
+    expect(mesh.geometry.getAttribute("aoUv").count).toBe(mesh.geometry.getAttribute("position").count);
+  }
   expect(baked.occlusion).not.toBeNull();
   expect(plain.occlusion).toBeNull();
-  // The map carries AO, so the triangles stay the merge's, the 4 m ground too small to cut on the grid of open parts,
-  // but for the two corners of the box on the ground's diagonal, which split both ground triangles there twice.
-  expect(triangles(mesh.geometry)).toBe(triangles(unbaked.geometry) + 4);
+  // The map carries AO, so the triangles stay the merge's: the 4 m ground is too small to cut on the grid, and draws
+  // apart from the box, with no T-junctions with it to split.
+  expect(total(baked)).toBe(total(plain));
   expect(baked.materials).toEqual(plain.materials);
   await expect(new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "radius"), ao: { radius: 0 } })).rejects.toThrow(/AO radius/);
 });

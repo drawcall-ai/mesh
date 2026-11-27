@@ -161,10 +161,11 @@ test("lets rays through an alpha-tested occluder as often as alpha testing cuts 
   expect(through).toBeGreaterThan(under + 0.25);
 });
 
-test("traces a double-sided surface from both sides, whichever way its normals point", async () => {
-  // A box turned inside out, its triangles wound and its normals pointing inward, as some scans are.
+test("takes a double-sided surface's front, or its back where the front is enclosed", async () => {
+  // A box turned inside out, its triangles wound and its normals pointing inward, as some scans are, and smaller than
+  // the radius, so that its inside is enclosed.
   const inverted = () => {
-    const box = new BoxGeometry(0.6, 0.6, 0.6).translate(0, 0.3, 0);
+    const box = new BoxGeometry(0.4, 0.4, 0.4, 4, 4, 4).translate(0, 0.2, 0);
     const index = box.index?.array ?? [];
     box.setIndex(Array.from(index, (_, i) => index[i % 3 === 1 ? i + 1 : i % 3 === 2 ? i - 1 : i]));
     const normal = box.getAttribute("normal");
@@ -175,10 +176,22 @@ test("traces a double-sided surface from both sides, whichever way its normals p
   const top = async (side: number) => {
     const { batches, aoMap } = await bake([floor, batchOf(inverted(), 1, false, side)]);
     const box = batches[1];
-    const above = vertices(box).filter(({ y }) => y > 0.59);
+    // The inside of the top, whose normals point down into the box; along its edges the box's corners darken it.
+    const above = vertices(box).filter(({ x, y, z, v }) => y > 0.39 && Math.max(Math.abs(x), Math.abs(z)) < 0.15 && box.normal[3 * v + 1] < -0.5);
     return Math.min(...above.map(({ v }) => aoAt(aoMap, box, v)));
   };
   // Single-sided, its top looks into the box; double-sided, out at the sky.
   expect(await top(FrontSide)).toBeLessThan(0.2);
   expect(await top(DoubleSide)).toBeGreaterThan(0.75);
+});
+
+test("keeps the contact shadow on a double-sided floor", async () => {
+  const box = batchOf(new BoxGeometry(0.4, 0.4, 0.4).translate(0, 0.2, 0), 1);
+  const foot = async (side: number) => {
+    const { batches, aoMap } = await bake([batchOf(new PlaneGeometry(4, 4).rotateX(-Math.PI / 2), 0, false, side), box]);
+    return aoAtPoint(aoMap, batches[0], 0.22, 0);
+  };
+  const front = await foot(FrontSide);
+  expect(front).toBeLessThan(0.6);
+  expect(Math.abs((await foot(DoubleSide)) - front)).toBeLessThan(0.05);
 });

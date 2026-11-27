@@ -1,4 +1,4 @@
-import { BLOCK, type Block, type UnwrappedBatch } from "./unwrap.ts";
+import { BLOCK, LEVELS, type Block, type UnwrappedBatch } from "./unwrap.ts";
 
 /** The texels of a `width`×`height` AO map that bilinear filtering reads on charts, and where on their surfaces each lies. */
 export interface Texels {
@@ -20,8 +20,9 @@ export interface Texels {
  * from both sides on the batches `twoSided` gives.
  */
 export function texelsOf(batches: UnwrappedBatch[], width: number, height: number, twoSided: (batch: number) => boolean): Texels {
-  // Per texel its distance in texels to the triangle it is traced on, and where in the points that sample sits.
-  const distance = new Float32Array(width * height).fill(Infinity);
+  // Per texel its distance in texels to the triangle it is traced on, in 254ths of a texel, 255 for none within one,
+  // and where in the points that sample sits.
+  const distance = new Uint8Array(width * height).fill(255);
   const slot = new Int32Array(width * height).fill(-1);
   const charts = new Int32Array(width * height).fill(-1);
   const indices: number[] = [];
@@ -50,8 +51,9 @@ export function texelsOf(batches: UnwrappedBatch[], width: number, height: numbe
           if (distance[texel] === 0) continue;
           const d = closest(ax, ay, bx, by, cx, cy, area, x + 0.5, y + 0.5, weights);
           // Bilinear filtering reads texels within one of a sampled point.
-          if (d >= Math.min(distance[texel], 1)) continue;
-          distance[texel] = d;
+          const steps = Math.floor(d * 254);
+          if (d >= 1 || steps >= distance[texel]) continue;
+          distance[texel] = steps;
           charts[texel] = chart;
           if (slot[texel] < 0) {
             slot[texel] = indices.length;
@@ -141,15 +143,17 @@ function side(k: number, x: number, y: number, ux: number, uy: number, vx: numbe
 const FILL = 8;
 
 /**
- * The AO map's mip levels, `levels` of them, from the traced texels, per texel its AO or NaN inside a solid, as
+ * The AO map's mip levels, down to 1×1, from the traced texels, per texel its AO or NaN inside a solid, as
  * `Tracer.trace` gives them, and the white block at `block`. The visible texels are first smoothed within their chart. Texels
  * inside solids and the padding around charts then take the mean of their known neighbours of the same chart, spreading a
  * few texels: the visible surface next to a buried one carries its AO rather than black. Each coarser level averages
- * each texel's chart alone, its chart the one most of the texels it covers belong to, and fills its padding again.
+ * each texel's chart alone, its chart the one most of the texels it covers belong to, and fills its padding again
+ * while the padding keeps charts apart.
  * Texels no visible one reaches, such as charts wholly inside solids, are 1, which costs the stored map nothing.
  */
-export function aoMapOf({ width, height, indices, charts }: Texels, traced: Float32Array, block: Block, levels: number): Uint8Array[] {
-  let level: Level = { width, height, ao: new Float32Array(width * height).fill(1), known: new Uint8Array(width * height), charts: charts.slice() };
+export function aoMapOf({ width, height, indices, charts }: Texels, traced: Float32Array, block: Block): Uint8Array[] {
+  // The texels' charts become the finest level's, which fill and the blocks add to.
+  let level: Level = { width, height, ao: new Float32Array(width * height).fill(1), known: new Uint8Array(width * height), charts };
   indices.forEach((texel, i) => {
     if (Number.isNaN(traced[i])) return;
     level.ao[texel] = traced[i];
@@ -166,9 +170,10 @@ export function aoMapOf({ width, height, indices, charts }: Texels, traced: Floa
   smooth(level);
   fill(level, FILL);
   const out = [bytesOf(level)];
-  while (out.length < levels) {
+  while (level.width > 1 || level.height > 1) {
     level = halve(level);
-    fill(level, 2);
+    // Past the levels the padding keeps apart, charts meet, where the map is seen from too far for it to show.
+    if (out.length < LEVELS) fill(level, 2);
     out.push(bytesOf(level));
   }
   return out;
@@ -205,9 +210,10 @@ function fill({ width, height, ao, known, charts }: Level, passes: number): void
       }
   };
   for (let texel = 0; texel < width * height; texel++) if (known[texel] && charts[texel] >= 0) queueAround(texel);
-  const values = new Float32Array(width * height);
   for (let pass = 0; pass < passes && size; pass++) {
     const current = frontier.slice(0, size);
+    // The AO each texel filled this pass takes, by its place among them.
+    const values = new Float32Array(size);
     size = 0;
     let filled = 0;
     for (const texel of current) {
@@ -228,12 +234,12 @@ function fill({ width, height, ao, known, charts }: Level, passes: number): void
           count++;
         }
       if (!count) continue;
-      values[texel] = sum / count;
+      values[filled] = sum / count;
       charts[texel] = chart;
       current[filled++] = texel;
     }
     for (let i = 0; i < filled; i++) {
-      ao[current[i]] = values[current[i]];
+      ao[current[i]] = values[i];
       known[current[i]] = 1;
     }
     for (let i = 0; i < filled; i++) queueAround(current[i]);
@@ -245,10 +251,14 @@ function fill({ width, height, ao, known, charts }: Level, passes: number): void
  * and 1 to a corner: the rays of neighbouring texels point different ways, and the average evens out their noise.
  */
 function smooth({ width, height, ao, known, charts }: Level): void {
-  const smoothed = ao.slice();
-  for (let y = 0; y < height; y++)
+  // The rows above and at the one being smoothed as they were, and the row smoothed, so that only rows are copied.
+  let [above, at] = [new Float32Array(width), ao.slice(0, width)];
+  const smoothed = new Float32Array(width);
+  for (let y = 0; y < height; y++) {
+    const rows = [above, at];
     for (let x = 0; x < width; x++) {
       const texel = y * width + x;
+      smoothed[x] = ao[texel];
       if (!known[texel]) continue;
       let sum = 0,
         weights = 0;
@@ -257,12 +267,14 @@ function smooth({ width, height, ao, known, charts }: Level): void {
           const next = ny * width + nx;
           if (!known[next] || charts[next] !== charts[texel]) continue;
           const weight = 4 >> (Math.abs(nx - x) + Math.abs(ny - y));
-          sum += weight * ao[next];
+          sum += weight * (ny > y ? ao[next] : rows[ny - y + 1][nx]);
           weights += weight;
         }
-      smoothed[texel] = sum / weights;
+      smoothed[x] = sum / weights;
     }
-  ao.set(smoothed);
+    [above, at] = [at, y + 1 < height ? ao.slice((y + 1) * width, (y + 2) * width) : at];
+    ao.set(smoothed, y * width);
+  }
 }
 
 /** The next coarser level of `level`: each texel the mean of the known texels it covers of the chart most of them belong to. */

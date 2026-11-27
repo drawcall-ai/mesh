@@ -31,8 +31,7 @@ export interface MaterialInfo {
 export class MergedMesh extends Group {
   /**
    * The source materials of the table, by material ID: one row per material and the shadow flags of the meshes that
-   * used it, and another for the back faces of a normal-mapped one without tangents, so a material can appear more than
-   * once.
+   * used it, so a material can appear more than once.
    */
   readonly materials: MaterialInfo[];
   /** The ambient occlusion of the table's surfaces, from 0 (occluded) to 1, where the mesh was loaded with AO. */
@@ -100,8 +99,8 @@ function depthFirst(state: Record<string, number | boolean>): boolean {
 
 function geometryOf(batch: BatchData): BufferGeometry {
   const geometry = new BufferGeometry().setIndex(new BufferAttribute(batch.index, 1));
-  // Colours and places in the AO map are stored normalized. AO, a byte per vertex, draws as a float: WebGPU has no
-  // vertex format of one byte.
+  // Colours and places in the AO map are stored normalized. AO, a byte per vertex, draws as a float, as three draws an
+  // attribute of one component in 32 bits only, which a vertex takes at least anyway.
   for (const [name, size] of VERTEX_ARRAYS) {
     const array = batch[name];
     if (!array) continue;

@@ -11,6 +11,8 @@ const CALL = 1 << 20;
 const OFFSET = 0.0005;
 /** The share of a point's rays meeting a back face first past which it lies inside a solid, hidden. */
 const HIDDEN = 0.5;
+/** AO below which a side is enclosed, as by the inside of a double-sided model turned inside out: a ray in 128 escapes. */
+const ENCLOSED = 1 / 128;
 const WORKGROUP = 64;
 
 const SHADER = /* wgsl */ `
@@ -183,8 +185,8 @@ export class Tracer {
   /**
    * Per point of `points`, a point of a surface and its unit normal (x, y, z, nx, ny, nz each), its AO from 0
    * (occluded) to 1, or NaN where it lies inside a solid, as most of its rays meet back faces first. Points
-   * `twoSided` gives are traced from both sides of their surface and take the brighter side of those not inside a
-   * solid: a double-sided surface shows the side that faces open air, whichever way its normal points.
+   * `twoSided` gives take their front's AO, or their back's where the front is inside a solid or enclosed, every ray
+   * meeting a face, as a double-sided surface whose normals point inward shows its back.
    */
   async trace(points: ArrayLike<number>, twoSided: (point: number) => boolean = () => false): Promise<Float32Array> {
     const count = points.length / 6;
@@ -207,8 +209,9 @@ export class Tracer {
     for (let first = 0; first < traced; first += CALL) rays.set(await this.traceCall(origins.slice(first * 6, Math.min(traced, first + CALL) * 6)), first * 2);
     const ao = new Float32Array(count).fill(NaN);
     sides.forEach((i, side) => {
-      if (rays[2 * side + 1] >= HIDDEN) return;
-      ao[i] = Number.isNaN(ao[i]) ? rays[2 * side] : Math.max(ao[i], rays[2 * side]);
+      const value = rays[2 * side + 1] >= HIDDEN ? NaN : rays[2 * side];
+      // A point's front comes first; its back replaces it where the front shows nothing.
+      if (Number.isNaN(ao[i]) || (ao[i] < ENCLOSED && !Number.isNaN(value))) ao[i] = value;
     });
     return ao;
   }

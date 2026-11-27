@@ -8,7 +8,7 @@ import {
   type Material,
   type MeshStandardMaterial,
 } from "three/webgpu";
-import { SLOTS, SRGB, type MapData, type MaterialData, type SamplerData, type Slot } from "../data.ts";
+import { SRGB, type MapData, type MaterialData, type SamplerData, type Slot } from "../data.ts";
 
 /**
  * A table texture to bake: each channel read from a component of a source texture, or a constant value. Component
@@ -72,9 +72,14 @@ export function inTable(material: Material): material is MeshStandardMaterial {
   return PHYSICAL.every((feature) => !material[feature]);
 }
 
-/** The pipeline state of a table material, which keys its batch. */
+/**
+ * The pipeline state of a table material, which keys its batch, with the slots it has a texture in as `maps`, a bit per
+ * slot of `SLOTS`: a batch samples only the slots its materials have, so that plain materials draw without sampling.
+ */
 export function stateOf(material: MeshStandardMaterial): Record<string, number | boolean> {
-  const state: Record<string, number | boolean> = { alphaTested: material.alphaTest > 0, blendColor: material.blendColor.getHex() };
+  const textured = [material.map, material.normalMap, material.aoMap ?? material.roughnessMap ?? material.metalnessMap, material.emissiveMap];
+  const maps = textured.reduce((bits, texture, slot) => (texture ? bits | (1 << slot) : bits), 0);
+  const state: Record<string, number | boolean> = { alphaTested: material.alphaTest > 0, blendColor: material.blendColor.getHex(), maps };
   for (const key of STATE) {
     const value: unknown = material[key];
     if (typeof value === "number" || typeof value === "boolean") state[key] = value;
@@ -101,20 +106,6 @@ export class TableBuilder {
       this.rows.set(key, id);
     }
     return id;
-  }
-
-  /**
-   * Point every material without a texture in a slot that another uses at a default one of a single colour, white or a
-   * flat normal, 4² with one sampler, since one texel holds it: texture arrays then hold the defaults of a colour space
-   * in an array of their own.
-   */
-  fillDefaults(): void {
-    for (const slot of SLOTS) {
-      if (!this.materials.some((material) => material.maps[slot])) continue;
-      const channels: Recipe["channels"] = slot === "normalMap" ? [128 / 255, 128 / 255, 1, 1] : [1, 1, 1, 1];
-      const recipe: Recipe = { srgb: SRGB[slot], size: 4, mipmapped: true, sampler: samplerDataOf(new Texture()), channels };
-      for (const material of this.materials) material.maps[slot] ??= { texture: this.add(recipe), transform: [1, 0, 0, 0, 1, 0] };
-    }
   }
 
   private row(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean): MaterialData {

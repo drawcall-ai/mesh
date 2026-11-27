@@ -172,9 +172,10 @@ export function scene(): Group {
   flatStripes.minFilter = LinearMipmapLinearFilter;
   const slab = new Mesh(new BoxGeometry(0.6, 0.04, 0.6), new MeshStandardMaterial({ name: "slab", map: flatStripes }));
   slab.position.set(1.0, 0.02, 0.3);
-  // A box of two materials by its faces' groups, drawn from its second face to its fifth, as a model's mesh may be.
+  // A box of two materials by its faces' groups, drawn from the middle of its first face to the middle of its last, as a
+  // model's mesh may be.
   const sides = new BoxGeometry(0.3, 0.3, 0.3);
-  sides.setDrawRange(6, 24);
+  sides.setDrawRange(3, 30);
   const patched = new Mesh(sides, [brick, brick, tiles, brick, tiles, brick]);
   patched.position.set(0.4, 0.15, 1.6);
   // Stripes a texel wide, tiled, which the ground's far side reads from its smallest mip levels, as their averages.

@@ -44,21 +44,22 @@ const merge = async (object: Object3D) => {
 };
 const triangles = (geometry: BufferGeometry) => (geometry.index?.count ?? 0) / 3;
 
-test("merges the table's materials into a draw per pipeline state, side and tangents, and keeps a transparent coated physical material", async () => {
+test("merges the table's materials into a draw per pipeline state, side, textures and tangents, and keeps a transparent coated physical material", async () => {
   const merged = await merge(scene());
   const meshes = merged.children.filter((child) => child instanceof Mesh);
-  expect(meshes).toHaveLength(6);
-  const [table, leaf, tangentLeaf, panel, frost, glass] = meshes;
-  expect(table.material).toBeInstanceOf(MergedMaterial);
+  expect(meshes).toHaveLength(8);
+  // By the slots their materials have textures in: base colour and roughness, base colour and normals, base colour.
+  const [brick, tiles, leaf, tangentLeaf, table, panel, frost, glass] = meshes;
+  for (const opaque of [brick, tiles, table]) expect(opaque.material).toBeInstanceOf(MergedMaterial);
   for (const alphaTested of [leaf, tangentLeaf]) expect(alphaTested.material.alphaTestNode).not.toBeNull();
   for (const tangents of [tangentLeaf, panel]) expect(tangents.geometry.getAttribute("tangent")).toBeDefined();
   expect(frost.material.transparent).toBe(true);
   expect(glass.material.type).toBe("MeshPhysicalMaterial");
   expect(glass.material.transparent).toBe(true);
-  // Two boxes of 12 triangles, a box of vertex colours, three instanced spheres of 168 triangles, the slab, the ground,
-  // four faces of the two-material box; the hidden box goes. The double-sided leaves draw apart, both sides of each of
-  // their triangles; the panel's sphere has 960.
-  expect(triangles(table.geometry)).toBe(12 + 12 + 12 + 3 * 168 + 12 + 2 + 8);
+  // Each box of 12 triangles and what the two-material box draws of it; a box of vertex colours, three instanced spheres
+  // of 168 triangles, the slab and the ground; the hidden box goes. The double-sided leaves draw apart, both sides of each
+  // of their triangles; the panel's sphere has 960.
+  expect([brick, tiles, table].map(({ geometry }) => triangles(geometry))).toEqual([12 + 6, 12 + 4, 12 + 3 * 168 + 12 + 2]);
   expect([leaf, tangentLeaf].map(({ geometry }) => triangles(geometry))).toEqual([2, 2]);
   for (const alphaTested of [leaf, tangentLeaf]) expect(alphaTested.material.side).toBe(DoubleSide);
   expect(triangles(panel.geometry)).toBe(960);
@@ -69,7 +70,7 @@ test("merges the table's materials into a draw per pipeline state, side and tang
   expect([glass.castShadow, glass.receiveShadow]).toEqual([false, false]);
   // The opaque table draws, the alpha-tested leaves too, draw their depth first, cut out as they are.
   const depths = meshes.map((mesh) => mesh.children.filter((child) => child instanceof Mesh).length);
-  expect(depths).toEqual([1, 1, 1, 1, 0, 0]);
+  expect(depths).toEqual([1, 1, 1, 1, 1, 1, 0, 0]);
   const [leafDepth] = leaf.children;
   if (!(leafDepth instanceof Mesh)) throw new Error("the leaf draws no depth first");
   expect(leafDepth.material.alphaTestNode).toBe(leaf.material.alphaTestNode);
@@ -118,7 +119,7 @@ test("tells the AO bake how much of each alpha-tested triangle alpha testing kee
   });
   // The two leaves, whose map is a checker of opaque and clear squares; the other batches test no alpha.
   const cut = shares.filter((share) => share !== null);
-  expect(shares).toHaveLength(6);
+  expect(shares).toHaveLength(8);
   expect(cut).toHaveLength(2);
   for (const share of cut) for (const kept of share) expect(kept).toBeCloseTo(0.5, 1);
 });
