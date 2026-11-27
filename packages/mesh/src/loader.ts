@@ -31,7 +31,8 @@ export interface CachedMeshLoaderOptions {
 }
 
 /**
- * Merges a static scene into as few draws as its materials allow, optionally with baked ambient occlusion, stored
+ * Merges a static scene into as few draws as its materials allow, optionally with baked light, AO outside or an
+ * inside's sky light and lamps, stored
  * in @drawcall/cache keyed by the source function and the bake options: its geometry, and its textures as image files,
  * which each page block-compresses on its GPU, BC7 or ASTC 4x4. The cache plugin warms each literal
  * `new CachedMeshLoader().loadAsync({ ... })` in Node, so browsers read the merged mesh without running the source; a
@@ -83,9 +84,8 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     const geometryEntry = this.entry({ source, baking, part: "geometry" });
     const texturesEntry = this.entry({ source, baking, part: "textures" });
     const textureEntry = (index: number) => this.entry({ source, baking, part: "texture", index });
-    // The small textures entry first, then every texture side by side with the geometry, each compressed as soon as
-    // its files decode; those of a single colour are made here.
-    // The geometry decodes as soon as it arrives, and each texture downloads and decodes while the device gets ready.
+    // The geometry decodes as soon as it arrives; after the small textures entry, every texture downloads beside it and
+    // is compressed as soon as it decodes, those of a single colour made here.
     const geometry = geometryEntry.load().then((bytes) => bytes && decodeGeometry(bytes, decodeFile));
     const listed = await texturesEntry.load();
     const images = listed

@@ -199,8 +199,8 @@
           <p class="lede">
             The Drawcall Market's suburban house, a mesh per material with Poly Haven PBR textures, in a garden of scanned models: a tree and shrubs with
             alpha-tested leaves, a car, furniture, a gnome and plants, and a picket fence. Its outside and its rooms merge apart into a draw per pipeline state:
-            outside with ambient occlusion baked into an AO map, inside with AO out through the windows and its ceiling lamps baked into a lightmap, reflecting
-            its own room. Drag to orbit.
+            outside with ambient occlusion baked into an AO map, inside with the sky's light through the windows and its ceiling lamps baked into a lightmap,
+            reflecting its own room. Drag to orbit.
           </p>
         </header>
         <div class="group">
@@ -246,11 +246,11 @@
             <li>The house's weathering, which it shades with nodes, is kept per material and shaded again on the merged material.</li>
             <li>
               AO is traced among the merged triangles on the GPU: large surfaces such as walls and the lawn get texels of their own in an AO map, and the small
-              triangles of the scanned models get their AO at their corners, on a ramp in the same map. The merged materials apply it to indirect light.
+              triangles of the scanned models get their AO at their vertices. The merged materials apply it to indirect light.
             </li>
             <li>
-              Inside, AO is the share of each point's view that leaves through the windows, which shades the sky's light; the sun shines in with its shadow map.
-              The lamps' light, direct and bounced once with shadows, is baked into a lightmap beside the AO map, which a slider dims.
+              Inside, the sky's light through the windows, direct and bounced, is baked into an HDR lightmap with the lamps' light, direct with soft shadows and
+              bounced, which a slider dims; the sun shines in with its shadow map.
             </li>
           </ol>
         </div>
