@@ -19,7 +19,7 @@ await renderer.init();
 const textures = bindless(renderer);
 ```
 
-A device has bindless textures for one renderer, for as long as it lives. On any other device, or with `bindless(renderer, { tables: false })`, textures share texture arrays. Handles and sampling are the same either way, and results nearly so, since texture arrays stretch textures, as below. On a device from `bindlessDevice()` that has resource tables, three's `BundleGroup` cannot draw at all, whatever `tables` says.
+A device has bindless textures for one renderer, for as long as it lives. On any other device, or with `bindless(renderer, { tables: false })`, textures share texture arrays. Handles and sampling are the same either way, and results nearly so, since texture arrays stretch textures, as below shows. On a device from `bindlessDevice()` that has resource tables, three's `BundleGroup` cannot draw at all, whatever `tables` says.
 
 ## Register, then compile
 
@@ -37,4 +37,4 @@ Treat handles as opaque and keep them only while registered, since a released ha
 
 ## Limits of texture arrays
 
-Each array costs one sampled texture and one sampler of the device's per-shader limits, which `bindlessDevice` raises to the adapter's, and textures share an array only when format, size, mip levels and sampler all match. Raise `reserve` when a material binds more textures of its own than shadow maps and an environment, or its pipeline fails to compile. An array, once opened, counts until `dispose`, even when every texture in it was released. Give a group of textures one size and one sampler to keep them in one array; uncompressed sizes up to the same power of two share one.
+Each array costs one sampled texture and one sampler of the device's per-shader limits, which `bindlessDevice` raises to the adapter's, and textures share an array only when format, size, mip levels and sampler all match. Every other texture a fragment shader binds counts against `reserve`: the environment, each shadow-casting light's map and any textures of the material's own; raise `reserve` to that count, or the pipeline fails to compile. An array, once opened, counts until `dispose`, even when every texture in it was released. Give a group of textures one size and one sampler to keep them in one array; an uncompressed texture is stretched to the smallest power-of-two square that holds it, so sizes up to the same power of two share one.

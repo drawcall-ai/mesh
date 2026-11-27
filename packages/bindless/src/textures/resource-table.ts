@@ -24,7 +24,7 @@ export function attachTable(device: GPUDevice): void {
   if (!device.features.has(FEATURE)) return;
   const table = device.createResourceTable?.({ size: SIZE, label: "@drawcall/bindless" });
   if (!table) throw new Error("@drawcall/bindless: this browser has the resource table feature but not createResourceTable");
-  attach(device, table);
+  bindEverywhere(device, table);
   tableOfDevice.set(device, table);
 }
 
@@ -139,7 +139,7 @@ const isWGSL = (builder: unknown): builder is WGSLBuilder => typeof builder === 
  * its pipelines and passes itself, and a pipeline that uses the table needs both, for as long as it is used. Passes in
  * render bundles get none.
  */
-function attach(device: GPUDevice, table: GPUResourceTable): void {
+function bindEverywhere(device: GPUDevice, table: GPUResourceTable): void {
   const createPipelineLayout = device.createPipelineLayout.bind(device);
   device.createPipelineLayout = (descriptor) => createPipelineLayout({ ...descriptor, usesResourceTable: true });
   const createCommandEncoder = device.createCommandEncoder.bind(device);

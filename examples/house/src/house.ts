@@ -4,8 +4,7 @@ import { LoadingManager, MeshStandardNodeMaterial, type Group, type Material, ty
 import { detailed, house as variant } from "../public/suburban-house/model.ts";
 import { Materials } from "../public/suburban-house/materials.ts";
 
-// The Drawcall Market's suburban house, built from its source as its source.glts builds it: a mesh per material, with
-// Poly Haven textures.
+// The Drawcall Market's suburban house, built from its source: a mesh per material, with Poly Haven textures.
 
 /**
  * House variant 0 with its textures loaded. Its weathered surfaces shade grime with nodes; `merge` keeps their

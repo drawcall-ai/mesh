@@ -18,7 +18,7 @@ export async function build(object: Object3D, renderer: WebGPURenderer, formats:
   device.pushErrorScope("out-of-memory");
   device.pushErrorScope("validation");
   const merged = merge(object, renderer, formats);
-  // The scopes close whether or not the merge failed; a failed merge reports its own error.
+  // The scopes close whether or not the merge failed; a GPU error, which a failed merge may follow from, wins.
   await merged.catch(() => {});
   await device.queue.onSubmittedWorkDone();
   const invalid = await device.popErrorScope();
