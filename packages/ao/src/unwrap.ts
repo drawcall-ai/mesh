@@ -3,10 +3,11 @@ import { XATLAS_WASM } from "./xatlas.ts";
 
 /** The largest AO map, in texels a side: a lower density takes over beyond it. */
 const LARGEST = 4096;
-/** Texels between charts besides those bilinear filtering reads, which xatlas leaves: mip levels past the first mix charts. */
-const PADDING = 1;
-/** How much smaller open triangles are unwrapped, whose AO is 1 throughout: a texel or so per chart is enough. */
-const OPEN = 1 / 64;
+/**
+ * Texels between charts besides those bilinear filtering reads, which xatlas leaves: the first log2(PADDING) + 1 mip
+ * levels keep charts apart, and the AO map has no more.
+ */
+export const PADDING = 2;
 
 type Call = (...args: number[]) => number;
 
@@ -19,48 +20,54 @@ interface XAtlas {
 /** xatlas's module, instantiated once, as three's decoders are. */
 let module: Promise<XAtlas> | undefined;
 
-/** One output mesh of an atlas: per vertex the input vertex it came from and its place in texels, and its triangles. */
+/**
+ * One output mesh of an atlas: per vertex the input vertex it came from, its place in texels and its chart, unique
+ * across the atlas, and its triangles.
+ */
 interface Unwrapped {
   from: Uint32Array;
   uv: Float32Array;
+  chart: Uint32Array;
   index: Uint32Array;
 }
 
+/** A batch unwrapped: with `aoUv`, and per triangle its chart, or -1 for the open triangles of the white block. */
+export interface UnwrappedBatch {
+  batch: BatchData;
+  charts: Int32Array;
+}
+
 /**
- * `batches` unwrapped into one AO map of `density` texels per unit, the triangles that `open` picks at a 64th of it, and
- * everything at less where the map would outgrow LARGEST a side: xatlas cuts their surfaces into charts and packs them
- * into a map as small as they fit, splitting vertices on chart seams. Each batch comes back with its arrays following
- * its new vertices and their place in the map as `aoUv`.
+ * `batches` unwrapped into one AO map of `density` texels per unit, or less where the map would outgrow LARGEST a
+ * side: xatlas cuts their surfaces into charts and packs them into a map as small as they fit, splitting vertices on
+ * chart seams. The triangles that `open` picks, whose AO is 1 throughout, take no charts: their vertices all point at
+ * a white block in a row of blocks below the charts. Each batch comes back with its arrays following its new vertices
+ * and their place in the map as `aoUv`.
  */
 export async function unwrap(
   batches: BatchData[],
   open: (batch: number, triangle: number) => boolean,
   density: number,
-): Promise<{ batches: BatchData[]; width: number; height: number }> {
+): Promise<{ batches: UnwrappedBatch[]; width: number; height: number; white: [number, number] }> {
   const xatlas = await (module ??= instantiate());
-  // Each batch as two meshes, its triangles and its open ones, which xatlas sees shrunk.
-  const meshes = batches
-    .flatMap((batch, b) =>
-      [false, true].map((isOpen) => {
-        const index: number[] = [];
-        for (let t = 0; t < batch.index.length / 3; t++)
-          if (open(b, t) === isOpen) index.push(batch.index[3 * t], batch.index[3 * t + 1], batch.index[3 * t + 2]);
-        const scale = isOpen ? OPEN : 1;
-        return { batch: b, index: Uint32Array.from(index), positions: Float32Array.from(batch.position, (v) => v * scale) };
-      }),
-    )
-    .filter(({ index }) => index.length);
+  const triangles = batches.map((batch, b) => {
+    const [charted, opened]: number[][] = [[], []];
+    for (let t = 0; t < batch.index.length / 3; t++) (open(b, t) ? opened : charted).push(t);
+    return { charted, opened };
+  });
+  const meshes = batches.flatMap((batch, b) => {
+    const index = Uint32Array.from(triangles[b].charted.flatMap((t) => [batch.index[3 * t], batch.index[3 * t + 1], batch.index[3 * t + 2]]));
+    return index.length ? [{ batch: b, index, positions: batch.position, normals: batch.normal }] : [];
+  });
   for (let texelsPerUnit = density; ;) {
-    const atlas = pack(
-      xatlas,
-      meshes.map(({ positions, index, batch }) => ({ positions, normals: batches[batch].normal, index })),
-      texelsPerUnit,
-    );
-    // Whole 4x4 blocks, as block compression needs.
-    const [width, height] = [atlas.width, atlas.height].map((side) => Math.ceil(side / 4) * 4);
+    const atlas = pack(xatlas, meshes, texelsPerUnit);
+    // Whole 4x4 blocks, as block compression needs, and a row of them below for the white block.
+    const width = Math.max(4, Math.ceil(atlas.width / 4) * 4),
+      height = Math.ceil(atlas.height / 4) * 4 + 4;
     if (Math.max(width, height) <= LARGEST) {
+      const white: [number, number] = [0, height - 4];
       const of = (b: number) => meshes.flatMap((mesh, i) => (mesh.batch === b ? [atlas.meshes[i]] : []));
-      return { batches: batches.map((batch, b) => remap(batch, of(b), width, height)), width, height };
+      return { batches: batches.map((batch, b) => remap(batch, of(b), triangles[b].opened, width, height, white)), width, height, white };
     }
     texelsPerUnit *= (0.98 * LARGEST) / Math.max(width, height);
   }
@@ -72,7 +79,7 @@ export async function unwrap(
  */
 function pack(
   { memory, call }: XAtlas,
-  meshes: { positions: Float32Array; normals: Float32Array; index: Uint32Array }[],
+  meshes: readonly { positions: Float32Array; normals: Float32Array; index: Uint32Array }[],
   texelsPerUnit: number,
 ): { width: number; height: number; meshes: Unwrapped[] } {
   const atlas = call("xatlasCreate");
@@ -110,21 +117,28 @@ function pack(
     view.setInt32(4, PADDING, true);
     view.setFloat32(8, texelsPerUnit, true);
     view.setInt32(12, 0, true);
+    // rotateChartsToAxis off: a chart turned to its hull's axis, such as a wall's under a gable, puts the straight
+    // contact shadows along its bands askew to the texels, which staircases them.
+    view.setUint8(20, 0);
     call("xatlasPackCharts", atlas, options);
     if (call("xatlasAtlas_getAtlasCount", atlas) !== 1) throw new Error("@drawcall/mesh: xatlas packed the merged mesh into more than one atlas");
+    let charts = 0;
     const unwrapped = meshes.map((_, m): Unwrapped => {
       const mesh = call("xatlasAtlas_getMesh", atlas, m);
       const count = call("xatlasMesh_getVertexCount", mesh);
       const vertices = call("xatlasMesh_getVertexArray", mesh);
       const from = new Uint32Array(count),
-        uv = new Float32Array(count * 2);
+        uv = new Float32Array(count * 2),
+        chart = new Uint32Array(count);
       for (let v = 0; v < count; v++) {
         from[v] = call("xatlasVertex_getXref", vertices, v);
         uv[2 * v] = call("xatlasVertex_getUV0", vertices, v);
         uv[2 * v + 1] = call("xatlasVertex_getUV1", vertices, v);
+        chart[v] = charts + call("xatlasVertex_getChartIndex", vertices, v);
       }
+      charts += call("xatlasMesh_getChartCount", mesh);
       const index = new Uint32Array(memory.buffer, call("xatlasMesh_getIndexArray", mesh), call("xatlasMesh_getIndexCount", mesh)).slice();
-      return { from, uv, index };
+      return { from, uv, chart, index };
     });
     return { width: call("xatlasAtlas_getWidth", atlas), height: call("xatlasAtlas_getHeight", atlas), meshes: unwrapped };
   } finally {
@@ -133,11 +147,15 @@ function pack(
   }
 }
 
-/** `batch` on the vertices of its `meshes`, one after another, each vertex taking the arrays of the vertex it came from. */
-function remap(batch: BatchData, meshes: Unwrapped[], width: number, height: number): BatchData {
+/**
+ * `batch` on the vertices of its `meshes`, one after another, each vertex taking the arrays of the vertex it came from,
+ * then on vertices of its own for each of its `opened` triangles, which point at the white block.
+ */
+function remap(batch: BatchData, meshes: Unwrapped[], opened: number[], width: number, height: number, white: [number, number]): UnwrappedBatch {
   const from: number[] = [],
     uvs: number[] = [],
-    index: number[] = [];
+    index: number[] = [],
+    charts: number[] = [];
   for (const mesh of meshes) {
     const base = from.length;
     mesh.from.forEach((source, v) => {
@@ -145,7 +163,15 @@ function remap(batch: BatchData, meshes: Unwrapped[], width: number, height: num
       uvs.push(mesh.uv[2 * v] / width, mesh.uv[2 * v + 1] / height);
     });
     for (const v of mesh.index) index.push(base + v);
+    for (let t = 0; t < mesh.index.length; t += 3) charts.push(mesh.chart[mesh.index[t]]);
   }
+  for (const t of opened)
+    for (let q = 0; q < 3; q++) {
+      index.push(from.length);
+      from.push(batch.index[3 * t + q]);
+      uvs.push((white[0] + 2) / width, (white[1] + 2) / height);
+    }
+  charts.push(...opened.map(() => -1));
   const pick = <T extends Float32Array | Uint16Array | Uint8Array>(array: T | null, itemSize: number, make: (length: number) => T): T | null => {
     if (!array) return null;
     const out = make(from.length * itemSize);
@@ -155,7 +181,7 @@ function remap(batch: BatchData, meshes: Unwrapped[], width: number, height: num
   const floats = (length: number) => new Float32Array(length);
   const shorts = (length: number) => new Uint16Array(length);
   const bytes = (length: number) => new Uint8Array(length);
-  return {
+  const remapped = {
     ...batch,
     position: pick(batch.position, 3, floats) ?? new Float32Array(0),
     normal: pick(batch.normal, 3, floats) ?? new Float32Array(0),
@@ -166,6 +192,7 @@ function remap(batch: BatchData, meshes: Unwrapped[], width: number, height: num
     aoUv: Uint16Array.from(uvs, (v) => Math.round(v * 65535)),
     index: Uint32Array.from(index),
   };
+  return { batch: remapped, charts: Int32Array.from(charts) };
 }
 
 async function instantiate(): Promise<XAtlas> {

@@ -5,7 +5,7 @@ description: Merge a static three.js scene (primitives and loaded models with PB
 
 # @drawcall/mesh
 
-`CachedMeshLoader` turns a static scene into a `MergedMesh`: a group with one mesh per draw. Every standard material lands in a material table that one draw reads per vertex, so a room, a building or a level of dozens of textured materials draws in one call, and its textures are stored as BC7 or ASTC blocks of a byte per texel. With `ao`, it also bakes ambient occlusion into an AO map over the merged geometry, which the merged materials apply to indirect light. It suits scenery that never moves. Merged objects cannot move, hide, be culled or be picked one by one, so keep those as ordinary meshes beside the merged mesh. It draws with `WebGPURenderer` on WebGPU only.
+`CachedMeshLoader` turns a static scene into a `MergedMesh`: a group with one mesh per draw. Every standard material lands in a material table that one draw reads per vertex, so a room, a building or a level of dozens of textured materials draws in one call, and its textures are compressed on the GPU as BC7 or ASTC blocks of a byte per texel. With `ao`, it also bakes ambient occlusion into an AO map over the merged geometry, which the merged materials apply to indirect light. It suits scenery that never moves. Merged objects cannot move, hide, be culled or be picked one by one, so keep those as ordinary meshes beside the merged mesh. It draws with `WebGPURenderer` on WebGPU only.
 
 ## Write the load
 
@@ -22,7 +22,7 @@ const merged = await new CachedMeshLoader().loadAsync({
 scene.add(merged);
 ```
 
-Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: it merges each load in Node during development and builds, and pages read the result without running `source`. Write one literal load per scene, with `source` inline and importing what it uses dynamically, as the cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` explains; editing the source's modules, or the `ao` option, merges again. Under a Vite `base`, pass the cache's URL, as in ``new CachedMeshLoader(manager, { basePath: `${import.meta.env.BASE_URL}_cache/` })``. Node stores the scene's geometry once and its textures once per block format, and a page reads only the textures its GPU samples. A page that misses merges the scene itself, and bakes its AO, on its own GPU; unwrapping the AO map then blocks its main thread for seconds on a building, so let the plugin warm loads with AO. `source` gets the loader's `LoadingManager`, which it may load the scene's files through.
+Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: it merges each load in Node during development and builds, and pages read the result without running `source`. Write one literal load per scene, with `source` inline and importing what it uses dynamically, as the cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` explains; editing the source's modules, or the `ao` option, merges again. Under a Vite `base`, pass the cache's URL, as in ``new CachedMeshLoader(manager, { basePath: `${import.meta.env.BASE_URL}_cache/` })``. Node stores the scene's geometry and its textures as image files, which each page compresses for its GPU as it loads. A page that misses merges the scene itself, and bakes its AO, on its own GPU; unwrapping the AO map then blocks its main thread for seconds on a building, so let the plugin warm loads with AO. `source` gets the loader's `LoadingManager`, which it may load the scene's files through.
 
 ## Build the source
 
@@ -38,9 +38,9 @@ Textures are stretched to the smallest power-of-two square that holds them, neve
 
 ## Bake ambient occlusion
 
-`ao` traces occlusion among the scene's opaque triangles on the GPU into an AO map over the merged mesh, which its materials sample through a second set of coordinates. Any geometry works, open or closed, overlapping or not, and the triangles stay the merge's. Transparent materials and materials kept as they are neither occlude nor receive AO; alpha-tested ones occlude as solid. The map is compressed, half a byte to a byte per texel: `density` sets its texels per unit, and a scene too large for a map of 4096 texels a side gets fewer. A large triangle that nothing comes within the radius of has AO of 1 throughout and takes almost no texels, so model a large ground as a part around the buildings, a radius wider than them, and a ring of parts beyond it, rather than as one big plane that the buildings' AO reaches.
+`ao` bakes ambient occlusion among the scene's opaque triangles into an AO map over the merged mesh. Use it for static scenes that have no AO of their own, such as buildings and rooms modelled in code or kitbashed from parts: contact shadows where parts meet ground them. Any geometry works, open or closed, overlapping or not. Transparent materials and materials kept as they are neither occlude nor receive AO; alpha-tested ones occlude as solid.
 
-AO darkens only indirect light, from hemisphere lights and the environment, the way three applies an `aoMap`, so a scene lit by directional lights alone looks unchanged. Scale `radius` and `density` with the scene. Give the scene its ground in the source: a house without one floats, with no contact shadow along its base.
+AO darkens only indirect light, from hemisphere lights and the environment, the way three applies an `aoMap`: a scene lit mostly by a strong sun shows little of it, so give the sky and environment light a fair share. Scale `radius` and `density` with the scene. Give the scene its ground in the source: a house without one floats, with no contact shadow along its base.
 
 `occlusion` on the merged mesh reads the AO, for views of AO alone or shading of your own, and `aoIntensity` scales how much of it the materials apply, such as 0 to compare without it.
 

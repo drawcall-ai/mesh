@@ -1,6 +1,6 @@
 import { bindless, bindlessDevice, deviceOf } from "@drawcall/bindless";
-import { BLOCK_FORMATS, MergedMesh } from "@drawcall/merge";
-import { build } from "@drawcall/merge/build";
+import { MergedMesh, type BlockFormat } from "@drawcall/merge";
+import { build, encode } from "@drawcall/merge/build";
 import { DirectionalLight, HemisphereLight, PerspectiveCamera, RenderTarget, Scene, WebGPURenderer, type Object3D } from "three/webgpu";
 import { expect, test } from "vitest";
 import { scene } from "./scene.ts";
@@ -52,8 +52,13 @@ for (const tables of [false, true])
     expect(bindless(renderer, { tables }).tables).toBe(tables);
     const before = await draw(renderer, scene());
     // Every block format the device samples.
-    const formats = BLOCK_FORMATS.filter((format) => device.features.has(format === "bc7" ? "texture-compression-bc" : "texture-compression-astc"));
-    const merged = (await build(scene(), renderer, formats)).map((data) => new MergedMesh(data));
+    const formats = (["bc7", "astc"] as const).filter((format) =>
+      device.features.has(format === "bc7" ? "texture-compression-bc" : "texture-compression-astc"),
+    );
+    const baked = await build(scene(), renderer);
+    const merged = await Promise.all(
+      formats.map(async (format: BlockFormat) => new MergedMesh({ ...baked, format, textures: await encode(renderer, baked.images, format) })),
+    );
     // Losing any map, transform or shadow flag of the scene moves over 0.5% of the pixels; compression moves far fewer.
     for (const after of merged) {
       expect(outliers(before, await draw(renderer, after))).toBeLessThan(0.002);

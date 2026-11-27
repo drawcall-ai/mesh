@@ -1,14 +1,12 @@
-import type { BatchData, BlockFormat, MergedData } from "@drawcall/merge";
+import type { BakedData, BatchData, TextureImage } from "@drawcall/merge";
 
-// A merged mesh is stored as two entries: its geometry and material table, which every block format shares, and its
-// textures in one block format. Each is gzip-compressed: the byte length of a JSON header (uint32), the header, then
-// files back to back, which the header names by their index. Browsers check the gzip trailer's CRC when they inflate,
-// so a corrupt entry fails to decode instead of decoding wrong.
+// A merged mesh is stored as two entries: its geometry and material table, and its textures as image files, which
+// pages block-compress for their GPU. Each is gzip-compressed: the byte length of a JSON header (uint32), the header,
+// then files back to back, which the header names by their index. Browsers check the gzip trailer's CRC when they
+// inflate, so a corrupt entry fails to decode instead of decoding wrong.
 
 /** A merged mesh's geometry and material table. */
-export type Geometry = Pick<MergedData, "materials" | "batches" | "aoMap">;
-/** A merged mesh's textures in one block format. */
-export type Textures = Pick<MergedData, "format" | "textures">;
+export type Geometry = Omit<BakedData, "images">;
 
 const ARRAYS = ["position", "normal", "tangent", "uv", "color", "materialId", "aoUv", "index"] as const;
 type ArrayName = (typeof ARRAYS)[number];
@@ -20,10 +18,9 @@ interface GeometryHeader {
   aoMap: number | null;
 }
 
-interface TexturesHeader {
-  format: BlockFormat;
-  /** Each texture, its levels as files. */
-  textures: (Omit<Textures["textures"][number], "levels"> & { levels: number[] })[];
+interface ImagesHeader {
+  /** Each image, its texels as an image file. */
+  images: (Omit<TextureImage, "pixels"> & { file: number })[];
 }
 
 export async function encodeGeometry({ materials, batches, aoMap }: Geometry): Promise<Uint8Array> {
@@ -59,19 +56,24 @@ export async function decodeGeometry(bytes: Uint8Array): Promise<Geometry> {
   return { materials: header.materials, batches, aoMap: header.aoMap };
 }
 
-export async function encodeTextures({ format, textures }: Textures): Promise<Uint8Array> {
+/** `images` as image files `encodeImage` writes: lossless for the one-channel AO map, whose values are data. */
+export async function encodeImages(
+  images: readonly TextureImage[],
+  encodeImage: (texels: Uint8Array, width: number, height: number, lossless: boolean) => Promise<Uint8Array>,
+): Promise<Uint8Array> {
   const files: Uint8Array[] = [];
-  const header: TexturesHeader = {
-    format,
-    textures: textures.map((texture) => ({ ...texture, levels: texture.levels.map((level) => files.push(level) - 1) })),
-  };
+  const header: ImagesHeader = { images: [] };
+  for (const { pixels, ...image } of images) {
+    if (!(pixels instanceof Uint8Array)) throw new Error("@drawcall/mesh: a decoded texture cannot be stored again");
+    header.images.push({ ...image, file: files.push(await encodeImage(pixels, image.width, image.height, image.channels === 1)) - 1 });
+  }
   return pack(header, files);
 }
 
-export async function decodeTextures(bytes: Uint8Array): Promise<Textures> {
-  // The entry's version names this layout, so the header is one `encodeTextures` wrote.
-  const { header, files } = await unpack<TexturesHeader>(bytes);
-  return { format: header.format, textures: header.textures.map((texture) => ({ ...texture, levels: texture.levels.map((level) => files[level]) })) };
+export async function decodeImages(bytes: Uint8Array, decodeImage: (file: Uint8Array) => Promise<Uint8Array | ImageBitmap>): Promise<TextureImage[]> {
+  // The entry's version names this layout, so the header is one `encodeImages` wrote.
+  const { header, files } = await unpack<ImagesHeader>(bytes);
+  return Promise.all(header.images.map(async ({ file, ...image }) => ({ ...image, pixels: await decodeImage(files[file]) })));
 }
 
 async function pack(header: object, files: Uint8Array[]): Promise<Uint8Array> {

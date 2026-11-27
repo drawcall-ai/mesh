@@ -219,7 +219,10 @@
           <div class="label">How it is merged</div>
           <ol>
             <li>Every mesh is placed in world space and appended to one geometry, each vertex with the ID of its material.</li>
-            <li>The materials' factors and texture handles form a table the shader reads per pixel; textures are stored as BC7 and ASTC blocks.</li>
+            <li>
+              The materials' factors and texture handles form a table the shader reads per pixel; textures are cached as WebP and compressed to BC7 or ASTC
+              blocks on the GPU as the page loads.
+            </li>
             <li>The house's weathering, which it shades with nodes, is kept per material and shaded again on the merged material.</li>
             <li>
               The merged surfaces are unwrapped into one AO map, whose texels are traced among the merged triangles on the GPU; the merged materials apply it to

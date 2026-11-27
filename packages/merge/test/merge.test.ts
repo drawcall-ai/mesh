@@ -1,6 +1,6 @@
 import { deviceOf } from "@drawcall/bindless";
 import { MergedMaterial, MergedMesh, blockFormatOf } from "@drawcall/merge";
-import { build } from "@drawcall/merge/build";
+import { build, encode } from "@drawcall/merge/build";
 import { color } from "three/tsl";
 import {
   BatchedMesh,
@@ -26,7 +26,10 @@ await renderer.init();
 afterAll(() => renderer.dispose());
 
 const format = blockFormatOf(deviceOf(renderer).features);
-const merge = async (object: Object3D) => new MergedMesh((await build(object, renderer, [format]))[0]);
+const merge = async (object: Object3D) => {
+  const baked = await build(object, renderer);
+  return new MergedMesh({ ...baked, format, textures: await encode(renderer, baked.images, format) });
+};
 const triangles = (geometry: BufferGeometry) => (geometry.index?.count ?? 0) / 3;
 
 test("merges the table's materials into a draw per pipeline state and tangents, and keeps a transparent physical material", async () => {

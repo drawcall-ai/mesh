@@ -10,6 +10,7 @@ import {
   Mesh,
   MeshBasicNodeMaterial,
   NodeMaterial,
+  NoToneMapping,
   PCFShadowMap,
   PMREMGenerator,
   PerspectiveCamera,
@@ -47,12 +48,13 @@ controls.target.set(0.08, 5.14, 0.23);
 controls.enableDamping = true;
 controls.maxPolarAngle = Math.PI * 0.49;
 controls.update();
-const sun = new DirectionalLight("white", 3);
+const sun = new DirectionalLight("white", 2.2);
 sun.position.set(12, 18, 9);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, near: 1, far: 60 });
-scene.add(sun, new HemisphereLight("#dbe6f5", "#5b5140", 1.5));
+// Sky and bounce light strong enough beside the sun for AO, which darkens only them, to read.
+scene.add(sun, new HemisphereLight("#dbe6f5", "#5b5140", 2.4));
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 const mb = (bytes: number) => `${(bytes / 2 ** 20).toFixed(1)} MB`;
@@ -68,7 +70,7 @@ try {
   renderer.shadowMap.type = PCFShadowMap;
   // Image-based light, as a scene's environment, which merged materials take as their sources did.
   scene.environment = new PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.5;
+  scene.environmentIntensity = 0.8;
 
   let started = performance.now();
   const merged = await new CachedMeshLoader().loadAsync({
@@ -106,8 +108,9 @@ try {
   scene.add(original, merged);
   const { occlusion } = merged;
   if (!occlusion) throw new Error("the house loaded without AO");
-  // AO alone, unlit, its values shown about as they are stored rather than as linear light, which the screen brightens.
-  const aoOnly = new MeshBasicNodeMaterial({ toneMapped: false });
+  // AO alone, unlit and shown without tone mapping, its values about as they are stored rather than as linear light,
+  // which the screen brightens.
+  const aoOnly = new MeshBasicNodeMaterial();
   aoOnly.colorNode = vec3(occlusion.pow(2.2));
 
   type View = "ao" | "merged" | "original" | "occlusion" | "difference";
@@ -116,6 +119,7 @@ try {
     original.visible = view === "original";
     merged.visible = !original.visible;
     merged.aoIntensity.value = view === "ao" || view === "occlusion" ? 1 : 0;
+    renderer.toneMapping = view === "occlusion" ? NoToneMapping : ACESFilmicToneMapping;
     // The AO view shows the draws that sample the AO map, alone.
     for (const [mesh, material] of draws) mesh.material = view === "occlusion" ? aoOnly : material;
     for (const child of merged.children) child.visible = view !== "occlusion" || (child instanceof Mesh && child.geometry.hasAttribute("aoUv"));

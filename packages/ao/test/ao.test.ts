@@ -34,30 +34,36 @@ const aoAt = ({ width, height, texels }: AOMapData, batch: BatchData, v: number)
 const vertices = (batch: BatchData) =>
   Array.from({ length: batch.position.length / 3 }, (_, v) => ({ x: batch.position[3 * v], y: batch.position[3 * v + 1], z: batch.position[3 * v + 2], v }));
 
-test("bakes an AO map, darker where an occluder stands, keeping every triangle and what the batches drew", async () => {
+/** The AO map's value, from 0 to 1, at the point (x, z) of a horizontal `batch`, interpolated as the GPU does. */
+const aoAtPoint = ({ width, height, texels }: AOMapData, batch: BatchData, x: number, z: number) => {
+  const { position: p, index, aoUv } = batch;
+  if (!aoUv) throw new Error("the batch has no place in the AO map");
+  for (let t = 0; t < index.length; t += 3) {
+    const [a, b, c] = [index[t], index[t + 1], index[t + 2]];
+    const area = (p[3 * b] - p[3 * a]) * (p[3 * c + 2] - p[3 * a + 2]) - (p[3 * c] - p[3 * a]) * (p[3 * b + 2] - p[3 * a + 2]);
+    const wb = ((x - p[3 * a]) * (p[3 * c + 2] - p[3 * a + 2]) - (p[3 * c] - p[3 * a]) * (z - p[3 * a + 2])) / area;
+    const wc = ((p[3 * b] - p[3 * a]) * (z - p[3 * a + 2]) - (x - p[3 * a]) * (p[3 * b + 2] - p[3 * a + 2])) / area;
+    if (wb < 0 || wc < 0 || wb + wc > 1) continue;
+    const [u, v] = [0, 1].map((k) => ((1 - wb - wc) * aoUv[2 * a + k] + wb * aoUv[2 * b + k] + wc * aoUv[2 * c + k]) / 65535);
+    return texels[Math.floor(v * height) * width + Math.floor(u * width)] / 255;
+  }
+  throw new Error(`no triangle of the batch covers ${x}, ${z}`);
+};
+
+test("bakes an AO map, darker where an occluder stands, keeping what the batches drew", async () => {
   // A 4 m floor of two triangles, a box standing on it, and a pane of glass over it.
   const floor = batchOf(new PlaneGeometry(4, 4).rotateX(-Math.PI / 2), 0);
   const box = batchOf(new BoxGeometry(0.4, 0.4, 0.4).translate(0, 0.2, 0), 1);
   const glass = batchOf(new PlaneGeometry(1, 1).translate(0, 0.5, 0), 2, true);
   const { batches, aoMap } = await bakeAO([floor, box, glass], device, resolveAO({}));
   const [ground, , pane] = batches;
-  expect(ground.index.length).toBe(floor.index.length);
   expect(pane).toBe(glass);
-  // Two centimetres a texel: the floor and the box cover about 18 m², which xatlas packs into a map of about 64k texels.
+  // Two centimetres a texel: the floor and the box cover about 18 m², which xatlas packs into a map of some 65k texels.
   expect(aoMap.width * aoMap.height).toBeLessThan(2 * 18 * 50 ** 2);
-  // Along the box's foot, compared with the floor's corners.
-  const { width, height, texels } = aoMap;
-  const at = (x: number, z: number) => {
-    // The floor's uv runs with position, so its place in the map does too: interpolate it from its corners.
-    const corners = vertices(ground);
-    const weights = corners.map(({ x: cx, z: cz }) => Math.max(0, 1 - Math.abs(x - cx) / 4) * Math.max(0, 1 - Math.abs(z - cz) / 4));
-    const [u, v] = [0, 1].map((k) => corners.reduce((sum, { v: i }, j) => sum + (weights[j] * (ground.aoUv?.[2 * i + k] ?? 0)) / 65535, 0));
-    return texels[Math.floor(v * height) * width + Math.floor(u * width)] / 255;
-  };
-  expect(at(0.22, 0)).toBeLessThan(0.6);
-  expect(at(1.8, 1.8)).toBeGreaterThan(0.95);
-  expect(Math.min(...vertices(ground).map(({ v }) => aoAt(aoMap, ground, v)))).toBeGreaterThan(0.9);
-  // Every array follows the vertices xatlas split: the floor's uv still runs with position.
+  // Along the box's foot, compared with the floor's corners, more than a radius from it.
+  expect(aoAtPoint(aoMap, ground, 0.22, 0)).toBeLessThan(0.6);
+  expect(aoAtPoint(aoMap, ground, 1.9, 1.9)).toBe(1);
+  // The floor is cut on the grid, every array interpolated: its uv still runs with position.
   for (const { x, z, v } of vertices(ground)) {
     expect(ground.uv?.[2 * v]).toBeCloseTo((x + 2) / 4, 5);
     expect(ground.uv?.[2 * v + 1]).toBeCloseTo((2 - z) / 4, 5);
@@ -76,13 +82,13 @@ test("gives the faces of a solid sunk into another, where they are hidden, the A
   expect(Math.min(...hidden.map(({ v }) => aoAt(aoMap, sunk, v)))).toBeGreaterThan(0.3);
 });
 
-test("gives a large surface nothing comes near almost no texels, since its AO is 1 throughout", async () => {
-  const floor = batchOf(new PlaneGeometry(4, 4).rotateX(-Math.PI / 2), 0);
+test("gives the parts of a large surface that nothing comes near no texels of their own, since their AO is 1", async () => {
   const box = batchOf(new BoxGeometry(0.4, 0.4, 0.4).translate(0, 0.2, 0), 1);
-  // A 40 m field far beyond the radius of anything.
-  const field = batchOf(new PlaneGeometry(40, 40).rotateX(-Math.PI / 2).translate(100, 0, 0), 2);
-  const alone = (await bakeAO([floor, box], device, resolveAO({}))).aoMap;
-  const { batches, aoMap } = await bakeAO([floor, box, field], device, resolveAO({}));
-  expect(aoMap.width * aoMap.height).toBeLessThan(1.5 * alone.width * alone.height);
-  expect(Math.min(...vertices(batches[2]).map(({ v }) => aoAt(aoMap, batches[2], v)))).toBe(1);
+  // One 40 m plane under the box, whose AO the box reaches only near it.
+  const field = batchOf(new PlaneGeometry(40, 40).rotateX(-Math.PI / 2), 0);
+  const { batches, aoMap } = await bakeAO([field, box], device, resolveAO({}));
+  // Unwrapped whole, the field alone would take 40² × 50² = 4M texels.
+  expect(aoMap.width * aoMap.height).toBeLessThan(200_000);
+  expect(aoAtPoint(aoMap, batches[0], 15, -12)).toBe(1);
+  expect(aoAtPoint(aoMap, batches[0], 0.22, 0)).toBeLessThan(0.6);
 });

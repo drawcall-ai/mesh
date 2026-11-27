@@ -10,9 +10,8 @@ export type Slot = (typeof SLOTS)[number];
 /** Whether a slot's texels are sRGB-encoded colour, as opposed to linear data. */
 export const SRGB: Record<Slot, boolean> = { map: true, normalMap: false, ormMap: false, emissiveMap: true };
 
-/** The GPU block formats table textures are stored in: every WebGPU adapter samples BC7 or else ASTC 4x4. */
-export const BLOCK_FORMATS = ["bc7", "astc"] as const;
-export type BlockFormat = (typeof BLOCK_FORMATS)[number];
+/** The GPU block formats table textures are drawn in: every WebGPU adapter samples BC7 or else ASTC 4x4. */
+export type BlockFormat = "bc7" | "astc";
 
 /** The block format a GPU of these features samples. */
 export const blockFormatOf = (features: ReadonlySet<string>): BlockFormat => (features.has("texture-compression-bc") ? "bc7" : "astc");
@@ -35,6 +34,8 @@ export interface MergedData {
 export interface AOMapData {
   width: number;
   height: number;
+  /** The mip levels its charts' padding keeps apart, which it is given at most. */
+  levels: number;
   texels: Uint8Array;
 }
 
@@ -87,6 +88,22 @@ export interface TextureData {
   /** The blocks of its mip levels: the first alone, or every level down to 1×1 where three gave its sources levels. */
   levels: Uint8Array[];
 }
+
+/**
+ * A table texture as baked, before block compression for a GPU: RGBA8 texels, `width`×`height` in rows from v = 0,
+ * whole 4x4 blocks.
+ */
+export interface TextureImage extends Omit<TextureData, "levels"> {
+  /** The mip levels to give it: its first alone, every level down to 1×1, or for the AO map the few its padding allows. */
+  levels: number;
+  /** Whether every texel's alpha is 1, which encodes faster. */
+  opaque: boolean;
+  /** Its RGBA8 texels, or the bitmap a page decoded them to. */
+  pixels: Uint8Array | ImageBitmap;
+}
+
+/** A merged mesh as built, its textures as images that are block-compressed for the GPU that draws them. */
+export type BakedData = Omit<MergedData, "format" | "textures"> & { images: TextureImage[] };
 
 /**
  * What one draw draws with: the table, under pipeline state of its own, or a material kept as it was, as its JSON,

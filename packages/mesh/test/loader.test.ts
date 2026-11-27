@@ -40,11 +40,11 @@ const shape = (merged: MergedMesh) => ({
   occluded: merged.occlusion !== null,
 });
 
-test("stores a merged mesh's geometry once and its textures once per block format, and reads back the draws it built", async () => {
+test("stores a merged mesh's geometry and its textures as image files, and reads back the draws it built", async () => {
   const before = (await saved()).length;
   const built = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "stored") });
   const entries = await saved();
-  expect(entries).toHaveLength(before + 3);
+  expect(entries).toHaveLength(before + 2);
   expect(built.children).toHaveLength(1);
   // Under the same identity, the cache key; reading it must not run the source.
   const unrun = () => {
@@ -60,7 +60,7 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   const before = (await saved()).length;
   const baked = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "ao"), ao: true });
   const entries = await saved();
-  expect(entries).toHaveLength(before + 3);
+  expect(entries).toHaveLength(before + 2);
   // The same bake under its options spelled out reads what it stored, without running the source.
   const unrun = () => {
     throw new Error("the stored mesh was built again");
@@ -74,7 +74,7 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   expect(mesh.geometry.getAttribute("aoUv").count).toBe(mesh.geometry.getAttribute("position").count);
   expect(baked.occlusion).not.toBeNull();
   expect(plain.occlusion).toBeNull();
-  // The map carries AO, so the triangles stay the merge's.
+  // The map carries AO, so the triangles stay the merge's: the 4 m ground is too small to cut on the grid of open parts.
   expect(triangles(mesh.geometry)).toBe(triangles(unbaked.geometry));
   expect(baked.materials).toEqual(plain.materials);
   await expect(new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "radius"), ao: { radius: 0 } })).rejects.toThrow(/AO radius/);
@@ -88,6 +88,6 @@ test("stores byte-identical entries for the same source", async () => {
     return Promise.all((await readdir(cache)).sort().map((name) => readFile(join(cache, name))));
   };
   const first = await entries();
-  expect(first).toHaveLength(3);
+  expect(first).toHaveLength(2);
   expect(await entries()).toEqual(first);
 });

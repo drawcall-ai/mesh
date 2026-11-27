@@ -1,7 +1,7 @@
-import { ASTC4x4Encoder, BC4Encoder, BC7Encoder, padToBlockMultiple, type Encoder, type MipLevel } from "gputex";
+import { ASTC4x4Encoder, BC4Encoder, BC7Encoder, generateGpuMipChain, padToBlockMultiple, type Encoder, type MipLevel } from "gputex";
 import { deviceOf } from "@drawcall/bindless";
 import type { WebGPURenderer } from "three/webgpu";
-import type { BlockFormat } from "../data.ts";
+import type { BlockFormat, TextureImage } from "../data.ts";
 
 // Table textures as GPU blocks, encoded by gputex's compute shaders on the device that baked them. BC7 and ASTC 4x4
 // both take a byte per texel, a quarter of RGBA8; BC4, for one channel, half a byte.
@@ -15,20 +15,34 @@ export class BlockEncoder {
     this.device = deviceOf(renderer);
   }
 
-  /** The blocks of every level of a mip chain of `channels` in the table's `format`, as `TextureData` describes it. */
-  async encode(format: BlockFormat, chain: MipLevel[], channels: 1 | 4): Promise<Uint8Array[]> {
-    const kind = format === "astc" ? "astc" : channels === 1 ? "bc4" : "bc7";
+  /**
+   * The blocks of the first `levels` mip levels of `image`, as `TextureImage` describes it, in the table's `format`.
+   * Texels have their chain averaged on the CPU, sRGB as linear light; a decoded bitmap has it box-filtered on the GPU,
+   * which a page does to keep a load short.
+   */
+  async encode(format: BlockFormat, { pixels, width, height, srgb, channels, levels, opaque }: TextureImage): Promise<Uint8Array[]> {
+    const encoder = this.encoderFor(format === "astc" ? "astc" : channels === 1 ? "bc4" : "bc7");
+    if (pixels instanceof Uint8Array) {
+      const { levels: encoded } = await encoder.encodeMipChainToBytes(mipChain(pixels, width, height, srgb, levels).map(padToBlockMultiple), { opaque });
+      return encoded.map(({ data }) => data);
+    }
+    const chain = await generateGpuMipChain(this.device, pixels);
+    try {
+      const { levels: encoded } = await encoder.encodeMipChainFromTexture(chain, { opaque });
+      return encoded.slice(0, levels).map(({ data }) => data);
+    } finally {
+      chain.destroy();
+    }
+  }
+
+  private encoderFor(kind: "bc7" | "bc4" | "astc"): Encoder {
     let encoder = this.encoders.get(kind);
     if (!encoder) {
       const device = this.device;
       encoder = kind === "bc7" ? new BC7Encoder({ device }) : kind === "bc4" ? new BC4Encoder({ device }) : new ASTC4x4Encoder({ device });
       this.encoders.set(kind, encoder);
     }
-    const texels = chain[0].data;
-    let opaque = true;
-    for (let i = 3; i < texels.length && opaque; i += 4) opaque = texels[i] === 255;
-    const { levels } = await encoder.encodeMipChainToBytes(chain.map(padToBlockMultiple), { opaque });
-    return levels.map(({ data }) => data);
+    return encoder;
   }
 
   destroy(): void {
@@ -38,12 +52,12 @@ export class BlockEncoder {
 }
 
 /**
- * The mip levels of a `width`×`height` RGBA8 image: the image alone, or with `mipmapped` every level down to 1×1, each
- * texel the mean of the up to four above it; sRGB colour is averaged as linear light, as GPUs filter it.
+ * The first `count` mip levels of a `width`×`height` RGBA8 image, each texel the mean of the up to four above it; sRGB
+ * colour is averaged as linear light, as GPUs filter it.
  */
-export function mipChain(pixels: Uint8Array, width: number, height: number, srgb: boolean, mipmapped: boolean): MipLevel[] {
+export function mipChain(pixels: Uint8Array, width: number, height: number, srgb: boolean, count: number): MipLevel[] {
   const levels: MipLevel[] = [{ data: new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength), width, height }];
-  while (mipmapped && Math.max(levels[levels.length - 1].width, levels[levels.length - 1].height) > 1) {
+  while (levels.length < count) {
     const above = levels[levels.length - 1];
     const [w, h] = [Math.max(1, above.width >> 1), Math.max(1, above.height >> 1)];
     const data = new Uint8ClampedArray(w * h * 4);
