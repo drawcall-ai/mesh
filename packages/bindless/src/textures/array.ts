@@ -9,8 +9,8 @@ import type { BindlessTextures } from "../bindless.js";
 // and a layer. Sampling branches on the array, so each pixel reads one texture.
 
 /**
- * Texture arrays grow by this factor to hold more layers, copying the layers they hold, and shrink to the layers they
- * hold when a shader samples them: registering every texture before the first draw leaves no layer free.
+ * Texture arrays grow by this factor to hold more layers, copying the layers they hold, and shrink to their last layer
+ * in use when a material compiles: registering every texture before the first draw leaves no layer free.
  */
 const GROWTH = 2;
 const FIRST_CAPACITY = 4;
