@@ -97,7 +97,8 @@ export function doorUnit(
 ) {
   const fw = 0.08;
   const z = -0.14;
-  rectFrame(parts, frame, o.x, o.y, o.w, o.h + fw, fw, 0.09, z);
+  // 1 mm low, so that the head's underside shows below the opening's head rather than z-fighting with it once merged
+  rectFrame(parts, frame, o.x, o.y - 0.001, o.w, o.h + fw, fw, 0.09, z);
   const lw = o.w - 2 * fw;
   const lh = o.h - fw;
   const lz = z - 0.005;
@@ -116,12 +117,14 @@ export function doorUnit(
   parts.add(brass(materials), box(0.04, 0.2, 0.012).translate(o.x + lw / 2 - 0.08, ly + 1.05, lz + 0.03));
   parts.add(brass(materials), new THREE.CylinderGeometry(0.011, 0.011, 0.13, 10).rotateZ(Math.PI / 2).translate(o.x + lw / 2 - 0.12, ly + 1.08, lz + 0.07));
   parts.add(brass(materials), box(0.22, 0.05, 0.012).translate(o.x, ly + 0.9, lz + 0.03));
-  // threshold and steps down from the floor level (o.y) to the ground
-  parts.add(stone, box(o.w + 0.1, 0.04, wallThickness).translate(o.x, o.y - 0.02, -wallThickness / 2 + 0.02));
+  // threshold and steps down from the floor level (o.y) to the ground; the threshold stands 1 mm proud of the opening's
+  // floor it overlaps, which would otherwise z-fight with it once merged into one draw
+  parts.add(stone, box(o.w + 0.1, 0.041, wallThickness).translate(o.x, o.y - 0.0195, -wallThickness / 2 + 0.02));
   const rise = o.y / Math.max(1, Math.round(o.y / 0.17));
   const steps = Math.round(o.y / rise);
   for (let i = 0; i < steps; i++) {
-    const top = o.y - i * rise;
+    // the top step as proud as the threshold, above the plinth's top it overlaps
+    const top = o.y - i * rise + (i === 0 ? 0.001 : 0);
     const depth = 0.55 + i * 0.3;
     parts.add(stone, box(o.w + 0.6 + i * 0.1, top, depth).translate(o.x, top / 2, depth / 2));
   }
