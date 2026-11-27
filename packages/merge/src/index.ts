@@ -2,6 +2,7 @@ export { MergedMesh, type MaterialInfo } from "./mesh.ts";
 export { MergedMaterial, materialId } from "./material.ts";
 export {
   blockFormatOf,
+  rebatch,
   type AOMapData,
   type BakedData,
   type BatchData,

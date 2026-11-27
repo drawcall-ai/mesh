@@ -1,4 +1,4 @@
-import type { BatchData } from "@drawcall/merge";
+import { rebatch, type BatchData } from "@drawcall/merge";
 import { XATLAS_WASM } from "./xatlas.ts";
 
 /** The largest AO map, in texels a side: a lower density takes over beyond it. */
@@ -8,16 +8,13 @@ const LARGEST = 4096;
  * levels keep charts apart.
  */
 const PADDING = 4;
-/**
- * The AO map's mip levels: one more than its padding keeps apart, whose texels still mostly cover charts of their own,
- * so that distant surfaces read a coarse level rather than sparse texels of a fine one.
- */
-export const LEVELS = Math.log2(PADDING) + 2;
+/** The AO map's mip levels: those its padding keeps apart, so that no texel of the coarsest mixes charts. */
+export const LEVELS = Math.log2(PADDING) + 1;
 /**
  * The side of the white and the black block, and of the map's dimensions a multiple: a whole block of 4×4 texels, as
  * block compression needs, at every level, and on the coarsest a block around each block's centre.
  */
-export const WHITE = 4 << (LEVELS - 1);
+export const BLOCK = 4 << (LEVELS - 1);
 
 type Call = (...args: number[]) => number;
 
@@ -79,15 +76,15 @@ export async function unwrap(
   });
   // A row below for the blocks.
   const sides = (atlas: { width: number; height: number }) => ({
-    width: Math.max(2, Math.ceil(atlas.width / WHITE)) * WHITE,
-    height: Math.ceil(atlas.height / WHITE) * WHITE + WHITE,
+    width: Math.max(2, Math.ceil(atlas.width / BLOCK)) * BLOCK,
+    height: Math.ceil(atlas.height / BLOCK) * BLOCK + BLOCK,
   });
   const atlas = pack(xatlas, meshes, density, (packed) => {
     const { width, height } = sides(packed);
     return Math.max(width, height) <= LARGEST ? 1 : (0.95 * LARGEST) / Math.max(width, height);
   });
   const { width, height } = sides(atlas);
-  const blocks: Record<Block, [number, number]> = { white: [0, height - WHITE], black: [WHITE, height - WHITE] };
+  const blocks: Record<Block, [number, number]> = { white: [0, height - BLOCK], black: [BLOCK, height - BLOCK] };
   const of = (b: number) => meshes.flatMap((mesh, i) => (mesh.batch === b ? [atlas.meshes[i]] : []));
   return { batches: batches.map((batch, b) => remap(batch, of(b), triangles[b].blocked, width, height, blocks)), width, height, blocks };
 }
@@ -123,7 +120,8 @@ function pack(
       const decl = allocate(call("xatlasMeshDecl_size"));
       call("xatlasMeshDeclInit", decl);
       // xatlas::MeshDecl, 4 bytes per field: positions, normals, uvs, indices, faceIgnore, faceMaterial,
-      // faceVertexCount, vertexCount, three strides in bytes, indexCount, indexOffset, faceCount, indexFormat (1: 32-bit).
+      // faceVertexCount, vertexCount, three strides in bytes, indexCount, indexOffset, faceCount, indexFormat
+      // (1: 32-bit).
       // Allocations can grow the memory, which detaches earlier views of it.
       new Int32Array(memory.buffer, decl, 15).set([p, n, 0, i, 0, 0, 0, positions.length / 3, 12, 12, 0, index.length, 0, 0, 1]);
       const error = call("xatlasAddMesh", atlas, decl, meshes.length);
@@ -204,29 +202,10 @@ function remap(
     for (let q = 0; q < 3; q++) {
       index.push(from.length);
       from.push(batch.index[3 * t + q]);
-      uvs.push((blocks[which][0] + WHITE / 2) / width, (blocks[which][1] + WHITE / 2) / height);
+      uvs.push((blocks[which][0] + BLOCK / 2) / width, (blocks[which][1] + BLOCK / 2) / height);
     }
   charts.push(...blocked.map(() => -1));
-  const pick = <T extends Float32Array | Uint16Array | Uint8Array>(array: T | null, itemSize: number, make: (length: number) => T): T | null => {
-    if (!array) return null;
-    const out = make(from.length * itemSize);
-    from.forEach((source, i) => out.set(array.subarray(source * itemSize, source * itemSize + itemSize), i * itemSize));
-    return out;
-  };
-  const floats = (length: number) => new Float32Array(length);
-  const shorts = (length: number) => new Uint16Array(length);
-  const bytes = (length: number) => new Uint8Array(length);
-  const remapped = {
-    ...batch,
-    position: pick(batch.position, 3, floats) ?? new Float32Array(0),
-    normal: pick(batch.normal, 3, floats) ?? new Float32Array(0),
-    tangent: pick(batch.tangent, 4, floats),
-    uv: pick(batch.uv, 2, floats),
-    color: pick(batch.color, 4, bytes),
-    materialId: pick(batch.materialId, 1, shorts),
-    aoUv: Uint16Array.from(uvs, (v) => Math.round(v * 65535)),
-    index: Uint32Array.from(index),
-  };
+  const remapped = { ...rebatch(batch, Uint32Array.from(index), from), aoUv: Uint16Array.from(uvs, (v) => Math.round(v * 65535)) };
   return { batch: remapped, charts: Int32Array.from(charts) };
 }
 

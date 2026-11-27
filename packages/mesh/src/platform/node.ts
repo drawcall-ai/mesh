@@ -6,9 +6,9 @@ import { compression, type Platform } from "./platform.ts";
 let sessions: Promise<unknown> = Promise.resolve();
 
 /**
- * Loading in Node, as the cache plugin runs it: on @drawcall/webgpu's adapter, the GPU or its CPU renderer, whose canvas
- * also gives three's loaders the image decoding and globals of a browser, with sharp for texture files. Builds take
- * turns: a canvas installs those globals for the process.
+ * Loading in Node, as the cache plugin runs it: on @drawcall/webgpu's adapter, the GPU or its CPU renderer, whose
+ * canvas also gives three's loaders the image decoding and globals of a browser, with sharp for texture files. Builds
+ * take turns: a canvas installs those globals for the process.
  */
 export const node: Platform = {
   async device() {

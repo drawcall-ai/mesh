@@ -129,3 +129,40 @@ export interface BatchData {
   aoUv: Uint16Array | null;
   index: Uint32Array;
 }
+
+/**
+ * `batch` on new vertices, drawn by `index`: vertex i takes the arrays of source vertex `from[i]`, or, where `toward`
+ * is given, interpolates them `t[i]` of the way to `toward[i]`, its material ID still `from[i]`'s.
+ */
+export function rebatch(
+  batch: BatchData,
+  index: Uint32Array,
+  from: ArrayLike<number>,
+  toward?: { vertex: ArrayLike<number>; t: ArrayLike<number> },
+): BatchData {
+  const count = from.length;
+  // Integers, whether interpolated or kept, rounded to the nearest step.
+  const fill = <T extends Float32Array | Uint16Array | Uint8Array>(source: T, out: T, size: number, interpolate: boolean): T => {
+    const round = out instanceof Float32Array ? (x: number) => x : Math.round;
+    for (let v = 0; v < count; v++) {
+      const [a, t] = [from[v], toward && interpolate ? toward.t[v] : 0];
+      const b = toward ? toward.vertex[v] : a;
+      for (let k = 0; k < size; k++)
+        out[v * size + k] = t ? round(source[a * size + k] + t * (source[b * size + k] - source[a * size + k])) : source[a * size + k];
+    }
+    return out;
+  };
+  const floats = (source: Float32Array, size: number) => fill(source, new Float32Array(count * size), size, true);
+  const optional = <T extends Float32Array | Uint16Array | Uint8Array>(source: T | null, make: (source: T) => T) => source && make(source);
+  return {
+    ...batch,
+    position: floats(batch.position, 3),
+    normal: floats(batch.normal, 3),
+    tangent: optional(batch.tangent, (source) => floats(source, 4)),
+    uv: optional(batch.uv, (source) => floats(source, 2)),
+    color: optional(batch.color, (source) => fill(source, new Uint8Array(count * 4), 4, true)),
+    materialId: optional(batch.materialId, (source) => fill(source, new Uint16Array(count), 1, false)),
+    aoUv: optional(batch.aoUv, (source) => fill(source, new Uint16Array(count * 2), 2, true)),
+    index,
+  };
+}

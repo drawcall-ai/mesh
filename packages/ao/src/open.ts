@@ -47,7 +47,8 @@ export function openTriangles(receivers: BatchData[], occluders: BatchData[], ra
       const length = Math.hypot(nx, ny, nz);
       if (!length) continue;
       const offset = (nx * triangle[0] + ny * triangle[1] + nz * triangle[2]) / length;
-      // In the triangle's plane, as it and the rest of its flat face are, or wholly behind it, an occluder hides nothing.
+      // In the triangle's plane, as it and the rest of its flat face are, or wholly behind it, an occluder hides
+      // nothing.
       const ahead = (c: number) => (nx * corners[c] + ny * corners[c + 1] + nz * corners[c + 2]) / length - offset > 1e-4 * radius;
       let near = false;
       for (let x = cell(box[0]); x <= cell(box[3]) && !near; x++)

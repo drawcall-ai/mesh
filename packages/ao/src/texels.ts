@@ -126,13 +126,13 @@ function side(k: number, x: number, y: number, ux: number, uy: number, vx: numbe
 const FILL = 8;
 
 /**
- * The AO map's mip levels, `levels` of them, from the traced texels: per texel its AO and the share of its rays that met
- * a back face first, as `Tracer.trace` gives them, and the white and the black block of `blockSize` texels at `blocks`. Texels inside
- * solids, whose AO was traced from within, and the padding around charts take the mean of their known neighbours of
- * the same chart, spreading a few texels: the visible surface next to a buried one then carries its AO rather than
- * black. The visible texels are first smoothed within their chart. Each coarser level averages each texel's chart alone, its chart the one most of the texels it covers belong to,
- * and fills its padding again. Texels no visible one reaches, such as charts wholly inside solids, are 1, which costs
- * the stored map nothing.
+ * The AO map's mip levels, `levels` of them, from the traced texels: per texel its AO and the share of its rays that
+ * met a back face first, as `Tracer.trace` gives them, and the white and the black block of `blockSize` texels at
+ * `blocks`. The visible texels are first smoothed within their chart. Texels inside solids, whose AO was traced from
+ * within, and the padding around charts then take the mean of their known neighbours of the same chart, spreading a
+ * few texels: the visible surface next to a buried one carries its AO rather than black. Each coarser level averages
+ * each texel's chart alone, its chart the one most of the texels it covers belong to, and fills its padding again.
+ * Texels no visible one reaches, such as charts wholly inside solids, are 1, which costs the stored map nothing.
  */
 export function aoMapOf(
   { width, height, indices, charts }: Texels,

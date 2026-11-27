@@ -26,15 +26,15 @@ export function cut(batches: BatchData[], cell: number): BatchData[] {
   // Smaller triangles take few texels whether or not they are open.
   const large = (p: Float32Array, a: number, b: number, c: number) =>
     [0, 1, 2].some((k) => Math.max(p[3 * a + k], p[3 * b + k], p[3 * c + k]) - Math.min(p[3 * a + k], p[3 * b + k], p[3 * c + k]) > 2 * cell);
-  return batches.map((batch) => new Cutter(batch, cell).cut(large));
+  return batches.map((batch) => new Remesher(batch).cut(large, cell));
 }
 
 /**
- * `batches` with T-junctions split and triangles thinner than a share of `radius` left out, as `Cutter.mend` does, in
+ * `batches` with T-junctions split and triangles thinner than a share of `radius` left out, as `Remesher.mend` does, in
  * the scene's units, as the radius is.
  */
 export function mend(batches: BatchData[], radius: number): BatchData[] {
-  return batches.map((batch) => new Cutter(batch, radius).mend(radius * MENDED));
+  return batches.map((batch) => new Remesher(batch).mend(radius * MENDED, radius));
 }
 
 /** A polygon's corner: a vertex, and the original edges of its triangle that it lies on. */
@@ -47,24 +47,27 @@ interface Corner {
 const sideOf = (a: Corner, b: Corner): [number, number] | null =>
   a.on.find(([x, y]) => b.on.some(([u, w]) => (x === u && y === w) || (x === w && y === u))) ?? null;
 
-/** One batch as its triangles are cut. */
-class Cutter {
-  private readonly arrays: { name: (typeof ARRAYS)[number][0]; size: number; values: number[] }[] = [];
+/** One batch as its triangles are cut or mended, on vertices it adds to as it goes. */
+class Remesher {
+  /** The batch's vertex arrays as they grow, those it has. */
+  private readonly values: { position: number[]; normal: number[] } & Partial<Record<(typeof ARRAYS)[number][0], number[]>>;
   private readonly made = new Map<string, number>();
   private count: number;
 
-  constructor(
-    private readonly batch: BatchData,
-    private readonly cell: number,
-  ) {
-    for (const [name, size] of ARRAYS) {
-      const array = batch[name];
-      if (array) this.arrays.push({ name, size, values: Array.from(array) });
-    }
+  constructor(private readonly batch: BatchData) {
+    const values = (array: ArrayLike<number> | null) => (array ? Array.from(array) : undefined);
+    this.values = {
+      position: Array.from(batch.position),
+      normal: Array.from(batch.normal),
+      tangent: values(batch.tangent),
+      uv: values(batch.uv),
+      color: values(batch.color),
+      materialId: values(batch.materialId),
+    };
     this.count = batch.position.length / 3;
   }
 
-  cut(large: (p: Float32Array, a: number, b: number, c: number) => boolean): BatchData {
+  cut(large: (p: Float32Array, a: number, b: number, c: number) => boolean, cell: number): BatchData {
     const { index } = this.batch;
     const out: number[] = [];
     const fan = (polygon: Corner[]) => {
@@ -95,7 +98,7 @@ class Cutter {
           ],
         },
       ];
-      if (large(this.batch.position, a, b, c)) for (const polygon of this.clip(triangle)) fan(polygon);
+      if (large(this.batch.position, a, b, c)) for (const polygon of this.clip(triangle, cell)) fan(polygon);
       else out.push(a, b, c);
     }
     return this.output(out);
@@ -107,23 +110,17 @@ class Cutter {
    * `tolerance`, which draw next to nothing: the two sides of such a T-junction would otherwise not count as joined,
    * and unwrap into charts of their own.
    */
-  mend(tolerance: number): BatchData {
+  mend(tolerance: number, cell: number): BatchData {
     const { index } = this.batch;
-    const p = this.arrays[0].values;
-    // Distinct positions in a grid of cells as wide as the Cutter's, by their first vertex. A cell's key hashes its
-    // indices, so that cells of any index fit; cells sharing a key only add candidates, which are tested anyway.
-    const cells = new Map<number, number[]>();
+    const p = this.values.position;
+    // Distinct positions, by their first vertex.
     const seen = new Set<string>();
-    const key = (x: number, y: number, z: number) => Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791);
-    const cellOf = (x: number, y: number, z: number) => key(Math.floor(x / this.cell), Math.floor(y / this.cell), Math.floor(z / this.cell));
+    const grid = new PointGrid(cell);
     for (let v = 0; v < p.length / 3; v++) {
       const position = [0, 1, 2].map((k) => Math.round(p[3 * v + k] / tolerance)).join();
       if (seen.has(position)) continue;
       seen.add(position);
-      const cell = cellOf(p[3 * v], p[3 * v + 1], p[3 * v + 2]);
-      const list = cells.get(cell);
-      if (list) list.push(v);
-      else cells.set(cell, [v]);
+      grid.add(v, p[3 * v], p[3 * v + 1], p[3 * v + 2]);
     }
     // A position strictly inside the edge from a to b, with how far along it, if any.
     const inside = (a: number, b: number): { v: number; t: number } | null => {
@@ -131,17 +128,15 @@ class Cutter {
       const [dx, dy, dz] = [p[3 * b] - ax, p[3 * b + 1] - ay, p[3 * b + 2] - az];
       const length = Math.hypot(dx, dy, dz);
       if (length < 2 * tolerance) return null;
-      const cell = (from: number, to: number, side: -1 | 1) =>
-        Math.floor(((side < 0 ? Math.min(from, to) : Math.max(from, to)) + side * tolerance) / this.cell);
-      for (let x = cell(ax, ax + dx, -1); x <= cell(ax, ax + dx, 1); x++)
-        for (let y = cell(ay, ay + dy, -1); y <= cell(ay, ay + dy, 1); y++)
-          for (let z = cell(az, az + dz, -1); z <= cell(az, az + dz, 1); z++)
-            for (const v of cells.get(key(x, y, z)) ?? []) {
-              const [wx, wy, wz] = [p[3 * v] - ax, p[3 * v + 1] - ay, p[3 * v + 2] - az];
-              const t = (wx * dx + wy * dy + wz * dz) / (length * length);
-              if (t * length < tolerance || (1 - t) * length < tolerance) continue;
-              if (Math.hypot(wx - t * dx, wy - t * dy, wz - t * dz) < tolerance) return { v, t };
-            }
+      const box = [ax, ay, az, ax + dx, ay + dy, az + dz];
+      const lo = [0, 1, 2].map((k) => Math.min(box[k], box[k + 3]) - tolerance);
+      const hi = [0, 1, 2].map((k) => Math.max(box[k], box[k + 3]) + tolerance);
+      for (const v of grid.within(lo, hi)) {
+        const [wx, wy, wz] = [p[3 * v] - ax, p[3 * v + 1] - ay, p[3 * v + 2] - az];
+        const t = (wx * dx + wy * dy + wz * dz) / (length * length);
+        if (t * length < tolerance || (1 - t) * length < tolerance) continue;
+        if (Math.hypot(wx - t * dx, wy - t * dy, wz - t * dz) < tolerance) return { v, t };
+      }
       return null;
     };
     const out: number[] = [];
@@ -181,32 +176,28 @@ class Cutter {
 
   /** The batch on the vertices made so far, drawing `index`. */
   private output(index: number[]): BatchData {
-    const typed = <T extends Float32Array | Uint16Array | Uint8Array>(name: (typeof ARRAYS)[number][0], make: (values: number[]) => T): T | null => {
-      const array = this.arrays.find((entry) => entry.name === name);
-      return array ? make(array.values) : null;
-    };
-    const floats = (values: number[]) => Float32Array.from(values);
+    const { position, normal, tangent, uv, color, materialId } = this.values;
     return {
       ...this.batch,
-      position: typed("position", floats) ?? new Float32Array(0),
-      normal: typed("normal", floats) ?? new Float32Array(0),
-      tangent: typed("tangent", floats),
-      uv: typed("uv", floats),
-      color: typed("color", (values) => Uint8Array.from(values, Math.round)),
-      materialId: typed("materialId", (values) => Uint16Array.from(values)),
+      position: Float32Array.from(position),
+      normal: Float32Array.from(normal),
+      tangent: tangent ? Float32Array.from(tangent) : null,
+      uv: uv ? Float32Array.from(uv) : null,
+      color: color ? Uint8Array.from(color, Math.round) : null,
+      materialId: materialId ? Uint16Array.from(materialId) : null,
       index: Uint32Array.from(index),
     };
   }
 
   /** `polygon` clipped into the cells of the grid, by the planes of x, then y, then z, each in ascending order. */
-  private clip(polygon: Corner[]): Corner[][] {
+  private clip(polygon: Corner[], cell: number): Corner[][] {
     let polygons = [polygon];
     for (let axis = 0; axis < 3; axis++) {
       const next: Corner[][] = [];
       for (let piece of polygons) {
         const values = piece.map(({ v }) => this.coordinate(v, axis));
-        for (let k = Math.floor(Math.min(...values) / this.cell) + 1; k * this.cell < Math.max(...values); k++) {
-          const [below, above] = this.split(piece, axis, k * this.cell);
+        for (let k = Math.floor(Math.min(...values) / cell) + 1; k * cell < Math.max(...values); k++) {
+          const [below, above] = this.split(piece, axis, k * cell);
           if (below.length >= 3) next.push(below);
           piece = above;
         }
@@ -255,14 +246,43 @@ class Cutter {
 
   /** A new vertex `t` of the way from `a` to `b`, every array interpolated, the material ID `a`'s. */
   private between(a: number, b: number, t: number): number {
-    for (const { name, size, values } of this.arrays)
-      for (let k = 0; k < size; k++)
-        values.push(name === "materialId" ? values[size * a] : values[size * a + k] + t * (values[size * b + k] - values[size * a + k]));
+    for (const [name, size] of ARRAYS) {
+      const values = this.values[name];
+      if (values)
+        for (let k = 0; k < size; k++)
+          values.push(name === "materialId" ? values[size * a] : values[size * a + k] + t * (values[size * b + k] - values[size * a + k]));
+    }
     return this.count++;
   }
 
   private coordinate(v: number, axis: number): number {
-    const position = this.arrays[0].values;
-    return position[3 * v + axis];
+    return this.values.position[3 * v + axis];
+  }
+}
+
+/**
+ * Points in a grid of cells `cell` wide. A cell's key hashes its indices, so that cells of any index fit; cells sharing
+ * a key only add candidates, which callers test anyway.
+ */
+class PointGrid {
+  private readonly cells = new Map<number, number[]>();
+
+  constructor(private readonly cell: number) {}
+
+  add(point: number, x: number, y: number, z: number): void {
+    const key = this.key(Math.floor(x / this.cell), Math.floor(y / this.cell), Math.floor(z / this.cell));
+    const list = this.cells.get(key);
+    if (list) list.push(point);
+    else this.cells.set(key, [point]);
+  }
+
+  /** The points of the cells the box from `lo` to `hi` meets, and maybe others. */
+  *within(lo: number[], hi: number[]): Generator<number> {
+    const [l, h] = [lo, hi].map((corner) => corner.map((c) => Math.floor(c / this.cell)));
+    for (let x = l[0]; x <= h[0]; x++) for (let y = l[1]; y <= h[1]; y++) for (let z = l[2]; z <= h[2]; z++) yield* this.cells.get(this.key(x, y, z)) ?? [];
+  }
+
+  private key(x: number, y: number, z: number): number {
+    return Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791);
   }
 }
