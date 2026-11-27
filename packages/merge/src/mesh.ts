@@ -1,4 +1,4 @@
-import { Fn, attribute, float, frontFacing, mix, select, uniform, vec2 } from "three/tsl";
+import { Fn, attribute, float, frontFacing, mix, sRGBTransferEOTF, select, uniform, vec2 } from "three/tsl";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -17,7 +17,8 @@ import {
   type Node,
   type UniformNode,
 } from "three/webgpu";
-import { DepthMaterial, MaterialTable, MergedMaterial } from "./material.ts";
+import { DepthMaterial, MaterialTable, MergedMaterial, type Interior } from "./material.ts";
+import { Reflections, type ReflectionData } from "./reflections.ts";
 import { type BlockFormat, type DrawnBatch, type MergedData, type TextureData } from "./data.ts";
 
 /** The name and `userData` a source material had, by material ID. */
@@ -40,10 +41,14 @@ export class MergedMesh extends Group {
   readonly occlusion: Node<"float"> | null;
   /** How much of `occlusion` the materials apply, from 0 (none) to 1 (all, the default). */
   readonly aoIntensity: UniformNode<"float"> = uniform(1);
+  /** How bright the baked lamps of an interior shine, 1 as baked: 0 turns them off. */
+  readonly lampIntensity: UniformNode<"float"> = uniform(1);
+  /** The room an interior reflects, where it was loaded with reflections: where it is captured, and `update` to capture it again. */
+  readonly reflections: Reflections | null;
   private readonly table: MaterialTable;
 
   /** Made by `CachedMeshLoader`. */
-  constructor(merged: MergedData) {
+  constructor(merged: MergedData, reflections: ReflectionData | null = null) {
     super();
     this.table = new MaterialTable(
       merged.materials,
@@ -63,11 +68,30 @@ export class MergedMesh extends Group {
     )();
     this.occlusion = merged.bakedMap === null ? null : this.table.sample(merged.bakedMap, at).x.mul(corner);
     const applied = this.occlusion && mix(float(1), this.occlusion, this.aoIntensity);
+    // The lamps' irradiance: the lightmap's where the AO map's is, times the light each vertex carries, both sRGB-encoded.
+    const { lightmap } = merged;
+    const irradiance =
+      lightmap &&
+      this.table
+        .sample(lightmap.texture, at)
+        .xyz.mul(sRGBTransferEOTF(attribute<"vec4">("lit", "vec4").xyz) as Node<"vec3">)
+        .mul(this.lampIntensity.mul(lightmap.scale));
+    this.reflections = reflections && new Reflections(this, reflections);
+    const interior: Interior | null = lightmap || this.reflections ? { irradiance, radiance: this.reflections?.radiance ?? null } : null;
     const loader = new MaterialLoader();
     for (const batch of merged.batches) {
       const { material } = batch;
       if ("state" in material) {
-        const mesh = new Mesh(geometryOf(batch), new MergedMaterial(this.table, material.state, batch.color !== null, batch.bakedUv && applied));
+        const mesh = new Mesh(
+          geometryOf(batch),
+          new MergedMaterial(
+            this.table,
+            material.state,
+            batch.color !== null,
+            batch.bakedUv && applied,
+            batch.lit ? interior : interior && { irradiance: null, radiance: interior.radiance },
+          ),
+        );
         mesh.position.fromArray(batch.origin);
         // The draw casts and receives where any of its materials does; the material table does the rest per material.
         const ids = new Set(batch.materialId);
@@ -89,6 +113,8 @@ export class MergedMesh extends Group {
         this.add(mesh);
       }
     }
+    const [first] = this.children;
+    if (this.reflections && first) this.reflections.watch(first);
   }
 
   /** A merged mesh cannot be copied: load it again for another. */
@@ -104,6 +130,7 @@ export class MergedMesh extends Group {
       node.material.dispose();
     });
     this.table.dispose();
+    this.reflections?.dispose();
   }
 }
 
@@ -130,7 +157,7 @@ function depthFirst(state: Record<string, number | boolean>, triangles: number):
  */
 function geometryOf(batch: DrawnBatch): BufferGeometry {
   const geometry = new BufferGeometry().setIndex(new BufferAttribute(batch.index, 1));
-  const { position, normal, tangent, uv, color, materialId, bakedUv, baked } = batch;
+  const { position, normal, tangent, uv, color, materialId, bakedUv, baked, lit } = batch;
   geometry.setAttribute("position", new BufferAttribute(position, 3));
   // Four signed bytes a vertex, which normals as built are packed into.
   const bytes = (array: Float32Array | Int8Array, size: number) => {
@@ -150,6 +177,7 @@ function geometryOf(batch: DrawnBatch): BufferGeometry {
   }
   if (bakedUv) geometry.setAttribute("bakedUv", new BufferAttribute(bakedUv, 2, true));
   if (batch.bakedBackUv) geometry.setAttribute("bakedBackUv", new BufferAttribute(batch.bakedBackUv, 2, true));
+  if (lit) geometry.setAttribute("lit", new BufferAttribute(lit, 4, true));
   geometry.computeBoundingSphere();
   return geometry;
 }

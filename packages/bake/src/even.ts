@@ -10,10 +10,10 @@ const DARK = 4 / 255;
 const PER_RADIUS = 4;
 
 /**
- * Per receiver, its triangles of those `sampled` gives whose AO is even throughout on each side, with that AO: 1 for those every
- * sample traces open, no ray meeting anything within `radius`, such as most of a large ground, 0 for those every
- * sample traces dark and in view, as on the undersides of tiles, and 1 for those every sample traces inside a solid,
- * whose AO never shows. The samples lie on a lattice over each triangle, its corners and sides included, which a face
+ * Per receiver, its triangles of those `sampled` gives whose AO is even throughout on each side, with that AO: 1 for
+ * those every sample traces open, no ray meeting anything within `radius`, such as most of a large ground, 0 for those
+ * every sample traces dark and in view, as on the undersides of tiles, and NaN for those every sample traces inside a
+ * solid, whose AO never shows. The samples lie on a lattice over each triangle, its corners and sides included, which a face
  * it meets or open air brightens first; one is taken per quarter radius along its longest side. A triangle partly
  * inside and partly dark is neither, as its visible part may not be dark throughout. Receivers `twoSided` gives are
  * traced from both sides.
@@ -57,7 +57,7 @@ export async function evenTriangles(
       dark &&= ao < DARK;
       inside &&= Number.isNaN(ao);
     }
-    return open || inside ? 1 : dark ? 0 : undefined;
+    return inside ? NaN : open ? 1 : dark ? 0 : undefined;
   };
   return samples.map((triangles) => {
     const even = new Map<number, Sides>();

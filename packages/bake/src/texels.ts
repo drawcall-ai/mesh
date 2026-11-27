@@ -140,14 +140,20 @@ const FILL = 8;
 
 /**
  * The AO map's mip levels, down to 1×1, from the traced texels, per texel its AO or NaN inside a solid, as
- * `Tracer.trace` gives them, and the white block at `block`. The visible texels are first smoothed within their chart. Texels
+ * `Tracer.trace` gives them, encoded by `encode`, and the white block at `block`, of `white`. The visible texels are first smoothed within their chart. Texels
  * inside solids and the padding around charts then take the mean of their known neighbours of the same chart, spreading a
  * few texels: the visible surface next to a buried one carries its AO rather than black. Each coarser level averages
  * each texel's chart alone, its chart the one most of the texels it covers belong to, and fills its padding again
  * while the padding keeps charts apart.
  * Texels no visible one reaches, such as charts wholly inside solids, are 1, which costs the stored map nothing.
  */
-export function levelsOf({ width, height, indices, charts }: Texels, traced: Float32Array, block: Block): Uint8Array<ArrayBuffer>[] {
+export function levelsOf(
+  { width, height, indices, charts }: Texels,
+  traced: Float32Array,
+  block: Block,
+  encode = (value: number) => value,
+  white = 1,
+): Uint8Array<ArrayBuffer>[] {
   // The texels' charts become the finest level's, which fill and the blocks add to.
   let level: Level = { width, height, values: new Float32Array(width * height).fill(1), known: new Uint8Array(width * height), charts };
   indices.forEach((texel, i) => {
@@ -155,22 +161,23 @@ export function levelsOf({ width, height, indices, charts }: Texels, traced: Flo
     level.values[texel] = traced[i];
     level.known[texel] = 1;
   });
-  // The white block as a chart of its own.
+  // The white block as a chart of its own, of value `white`.
   let chart = 0;
   for (const c of charts) chart = Math.max(chart, c + 1);
   for (let y = block.y; y < block.y + BLOCK; y++)
     for (let x = block.x; x < block.x + BLOCK; x++) {
       level.known[y * width + x] = 1;
+      level.values[y * width + x] = white;
       level.charts[y * width + x] = chart;
     }
   smooth(level);
   fill(level, FILL);
-  const out = [bytesOf(level)];
+  const out = [bytesOf(level, encode)];
   while (level.width > 1 || level.height > 1) {
     level = halve(level);
     // Past the levels the padding keeps apart, charts meet, where the map is seen from too far for it to show.
     if (out.length < LEVELS) fill(level, 2);
-    out.push(bytesOf(level));
+    out.push(bytesOf(level, encode));
   }
   return out;
 }
@@ -308,8 +315,8 @@ function halve(level: Level): Level {
   return { width, height, values, known, charts };
 }
 
-function bytesOf({ values }: Level): Uint8Array<ArrayBuffer> {
+function bytesOf({ values }: Level, encode: (value: number) => number): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(values.length);
-  for (let i = 0; i < values.length; i++) bytes[i] = Math.round(Math.min(1, Math.max(0, values[i])) * 255);
+  for (let i = 0; i < values.length; i++) bytes[i] = Math.round(encode(Math.min(1, Math.max(0, values[i]))) * 255);
   return bytes;
 }

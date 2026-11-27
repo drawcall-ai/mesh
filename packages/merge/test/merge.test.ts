@@ -110,10 +110,11 @@ test("merges a mesh of one material whole, whatever its geometry's groups, as th
 
 test("tells the AO bake how much of each alpha-tested triangle alpha testing keeps", async () => {
   let shares: (Float32Array | null)[] = [];
-  await build(scene(), renderer, async (batches, coverage) => {
+  await build(scene(), renderer, async ({ batches, coverage }) => {
     shares = coverage;
-    return { batches, map: { width: 16, height: 16, channels: 1, levels: [new Uint8Array(256)] } };
+    return { batches, map: { width: 16, height: 16, channels: 1, levels: [new Uint8Array(256)], lightmap: null } };
   });
+
   // The two leaves, whose map is a checker of opaque and clear squares; the other batches test no alpha.
   const cut = shares.filter((share) => share !== null);
   expect(shares).toHaveLength(8);

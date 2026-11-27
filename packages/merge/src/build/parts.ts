@@ -10,8 +10,12 @@ import {
   Sprite,
   type BufferGeometry,
   type Material,
+  PointLight,
+  SpotLight,
+  Vector3,
   type Object3D,
 } from "three/webgpu";
+import type { LightData } from "../data.ts";
 
 /** One drawn range of a source mesh: a geometry group, or the whole geometry, with its material and placement. */
 export interface Part {
@@ -32,17 +36,25 @@ export interface Part {
  */
 const INSTANCED = 1_000_000;
 
-/** The visible meshes of `object` as parts in world space; instanced meshes give a part per instance and range. */
-export function partsOf(object: Object3D): Part[] {
+/**
+ * The visible meshes of `object` as parts in world space, instanced meshes giving a part per instance and range, and
+ * its point and spot lights, which `lit` lets a source have, for a lightmap.
+ */
+export function partsOf(object: Object3D, lit: boolean): { parts: Part[]; lights: LightData[] } {
   object.updateMatrixWorld(true);
   const parts: Part[] = [];
+  const lights: LightData[] = [];
   let instanced = 0;
   object.traverseVisible((node) => {
     const name = node.name || node.type;
     if (node instanceof Line || node instanceof Points || node instanceof Sprite)
       throw new Error(`@drawcall/mesh: "${name}" is a ${node.type}; only meshes merge`);
     if (node instanceof LOD) throw new Error(`@drawcall/mesh: "${name}" is a LOD, whose levels would all merge; add the level to draw`);
-    if ("isLight" in node || "isCamera" in node) throw new Error(`@drawcall/mesh: "${name}" is a ${node.type}; add lights and cameras beside the merged mesh`);
+    if (lit && (node instanceof PointLight || node instanceof SpotLight)) return void lights.push(lightOf(node));
+    if ("isLight" in node || "isCamera" in node)
+      throw new Error(
+        `@drawcall/mesh: "${name}" is a ${node.type}; ${lit ? "an interior bakes only point and spot lights" : "lights bake into the lightmap of an interior with its lamps, interior: true or { lamps: true }"}: add other lights and cameras beside the merged mesh`,
+      );
     if (!(node instanceof Mesh)) return;
     if (node instanceof SkinnedMesh || node.morphTargetInfluences?.length)
       throw new Error(`@drawcall/mesh: "${name}" is skinned or morphed; only static meshes merge`);
@@ -84,5 +96,21 @@ export function partsOf(object: Object3D): Part[] {
     console.warn(
       `@drawcall/mesh: instanced meshes expand to ${Math.round(instanced).toLocaleString("en-US")} triangles in the merged mesh; keep large sets of instances as instanced meshes beside it`,
     );
-  return parts;
+  return { parts, lights };
+}
+
+/** `light` in world space, as the lightmap traces it. */
+function lightOf(light: PointLight | SpotLight): LightData {
+  const position = new Vector3().setFromMatrixPosition(light.matrixWorld);
+  const spot = light instanceof SpotLight;
+  if (spot) light.target.updateMatrixWorld();
+  const direction = spot ? new Vector3().setFromMatrixPosition(light.target.matrixWorld).sub(position).normalize() : new Vector3();
+  return {
+    position: position.toArray(),
+    color: light.color.clone().multiplyScalar(light.intensity).toArray(),
+    distance: light.distance,
+    decay: light.decay,
+    direction: direction.toArray(),
+    cone: spot ? [Math.cos(light.angle), Math.cos(light.angle * (1 - light.penumbra))] : [-2, -1],
+  };
 }

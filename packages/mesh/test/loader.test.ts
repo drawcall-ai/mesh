@@ -83,7 +83,7 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   // are longer than four radii: each is halved once, into four.
   expect(total(baked)).toBe(total(plain) + 6);
   expect(baked.materials).toEqual(plain.materials);
-  await expect(new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "radius"), ao: { radius: 0 } })).rejects.toThrow(/AO radius/);
+  await expect(new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "radius"), ao: { radius: 0 } })).rejects.toThrow(/ao\.radius/);
 });
 
 test("stores byte-identical entries for the same source", async () => {

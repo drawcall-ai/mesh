@@ -1,22 +1,21 @@
 import type { BatchData } from "@drawcall/merge";
-import type { Tracer } from "./trace/tracer.ts";
 
 /** Passes of filling hidden vertices from their neighbours, each reaching an edge further. */
 const FILL = 4;
 
 /**
- * Per batch and side, front then back, the AO of each vertex that a triangle `traced` gives draws, NaN for the rest,
- * alike on every vertex of one position and normal, which models split on their uv seams: traced once from that point
- * along its normal, from both sides for batches `twoSided` gives, then averaged with its neighbours across the seams,
- * which evens out the noise of rays pointing different ways. Vertices inside a solid take the mean of their visible
- * neighbours instead, spreading a few edges, so that a model sunk into the ground carries the AO of its visible part
- * down to the ground; those no visible neighbour reaches, wholly inside, are 1.
+ * Per batch and channel, the value of each vertex that a triangle `traced` gives draws, NaN for the rest, alike on
+ * every vertex of one position and normal, which models split on their uv seams: what `sample` gives that point and
+ * normal, a side of batches `twoSided` gives, as AO's front and back, or a colour, then averaged with its neighbours
+ * across the seams, which evens out the noise of rays pointing different ways. Vertices `sample` gives NaN, as inside a
+ * solid, take the mean of their known neighbours instead, spreading a few edges, so that a model sunk into the ground
+ * carries the AO of its visible part down to the ground; those no known neighbour reaches, wholly inside, are 1.
  */
-export async function vertexAO(
+export async function vertexValues(
   batches: BatchData[],
   traced: (batch: number, triangle: number) => boolean,
   twoSided: (batch: number) => boolean,
-  tracer: Tracer,
+  sample: (points: number[], sides: boolean[]) => Promise<{ values: Float32Array; channels: number }>,
 ): Promise<Float32Array[][]> {
   const welds = batches.map(weldOf);
   const graphs = batches.map((batch, b) => graphOf(batch, welds[b], (t) => traced(b, t)));
@@ -31,14 +30,14 @@ export async function vertexAO(
       return points.length / 6 - 1;
     }),
   );
-  const rays = await tracer.trace(points, (point) => sides[point]);
+  const { values, channels } = await sample(points, sides);
   return graphs.map((graph, b) =>
-    [0, 1].map((side) => {
+    Array.from({ length: channels }, (_, channel) => {
       const ao = new Float32Array(slots[b].length).fill(NaN);
       const known = new Uint8Array(slots[b].length);
       slots[b].forEach((slot, w) => {
-        if (slot < 0 || Number.isNaN(rays[2 * slot + side])) return;
-        ao[w] = rays[2 * slot + side];
+        if (slot < 0 || Number.isNaN(values[channels * slot + channel])) return;
+        ao[w] = values[channels * slot + channel];
         known[w] = 1;
       });
       smooth(ao, known, graph);

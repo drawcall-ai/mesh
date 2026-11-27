@@ -32,6 +32,7 @@ const STORED = {
   bakedUv: { bytes: 4, filter: "NONE", bits: 0 },
   bakedBackUv: { bytes: 4, filter: "NONE", bits: 0 },
   baked: { bytes: 4, filter: "NONE", bits: 0 },
+  lit: { bytes: 4, filter: "NONE", bits: 0 },
 } as const satisfies Record<VertexArray, { bytes: number; filter: string; bits: number }>;
 type ArrayName = VertexArray | "index";
 
@@ -40,6 +41,7 @@ interface GeometryHeader {
   /** Each batch, its counts of vertices and indices, the centre of its bounds, and its arrays as files. */
   batches: (Omit<BatchData, ArrayName | "origin"> & { vertices: number; indices: number; centre: number[]; arrays: Partial<Record<ArrayName, number>> })[];
   bakedMap: number | null;
+  lightmap: MergedData["lightmap"];
 }
 
 /** A texture, the texels of each mip level it is given as an image file. */
@@ -74,7 +76,7 @@ export function decodeTextures(stored: Uint8Array): (TextureImage | null)[] {
 }
 
 /** The geometry entry of a merged mesh. */
-export async function encodeGeometry({ materials, batches, bakedMap }: Geometry): Promise<Uint8Array> {
+export async function encodeGeometry({ materials, batches, bakedMap, lightmap }: Geometry): Promise<Uint8Array> {
   await MeshoptEncoder.ready;
   const files: Uint8Array[] = [];
   const header: GeometryHeader = {
@@ -107,6 +109,7 @@ export async function encodeGeometry({ materials, batches, bakedMap }: Geometry)
       return { material: batch.material, vertices, indices: batch.index.length, centre, arrays };
     }),
     bakedMap,
+    lightmap,
   };
   return gzip(pack(header, files));
 }
@@ -144,11 +147,12 @@ export async function decodeGeometry(stored: Uint8Array): Promise<Omit<MergedDat
       bakedUv: shorts(decoded("bakedUv")),
       bakedBackUv: shorts(decoded("bakedBackUv")),
       baked: decoded("baked"),
+      lit: decoded("lit"),
       index,
       origin: centre,
     };
   });
-  return { materials: header.materials, batches, bakedMap: header.bakedMap };
+  return { materials: header.materials, batches, bakedMap: header.bakedMap, lightmap: header.lightmap };
 }
 
 /** The colour of every texel of an image given its first level alone, if they all have one. */

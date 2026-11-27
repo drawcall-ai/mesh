@@ -58,8 +58,11 @@ export interface UnwrappedBatch {
   backCharts: Int32Array | null;
 }
 
-/** The AO a triangle takes at each of its corners, front and back side by side: corner q's side s at 2q + s. */
-export type Corners = number[];
+/**
+ * What a triangle takes at each of its corners, from 0 to 1: the AO of its front and back, then for an interior with
+ * lamps their encoded light, red, green and blue.
+ */
+export type Corners = number[][];
 
 /**
  * `batches` unwrapped into one AO map of `density` texels per unit, or less where the map would outgrow LARGEST a
@@ -75,6 +78,7 @@ export async function unwrap(
   cornered: (batch: number, triangle: number) => Corners | null,
   twoSided: (batch: number) => boolean,
   density: number,
+  lit: boolean,
 ): Promise<{ batches: UnwrappedBatch[]; width: number; height: number; density: number; block: Block }> {
   const xatlas = await (module ??= instantiate());
   const triangles = batches.map((batch, b) => {
@@ -107,7 +111,7 @@ export async function unwrap(
   const { width, height } = sides(atlas);
   const block = { x: 0, y: height - BLOCK };
   const of = (b: number, back: boolean) => atlas.meshes[meshes.findIndex((mesh) => mesh.batch === b && "back" in mesh === back)];
-  const unwrapped = batches.map((batch, b) => remap(batch, of(b, false), of(b, true), triangles[b].atCorners, width, height, block));
+  const unwrapped = batches.map((batch, b) => remap(batch, of(b, false), of(b, true), triangles[b].atCorners, width, height, block, lit));
   return { batches: unwrapped, width, height, density: atlas.density, block };
 }
 
@@ -219,17 +223,19 @@ function remap(
   width: number,
   height: number,
   block: Block,
+  lights: boolean,
 ): UnwrappedBatch {
-  const [from, uvs, backUvs, baked, index, charts, backCharts]: number[][] = [[], [], [], [], [], [], []];
-  const made = new Map<number, number>();
-  const vertex = (key: number, source: number, uv: number[], backUv: number[], ao: number[]) => {
+  const [from, uvs, backUvs, baked, lit, index, charts, backCharts]: number[][] = [[], [], [], [], [], [], [], []];
+  const made = new Map<string | number, number>();
+  const vertex = (key: string | number, source: number, uv: number[], backUv: number[], values: number[]) => {
     let v = made.get(key);
     if (v === undefined) {
       made.set(key, (v = from.length));
       from.push(source);
       uvs.push(uv[0] / width, uv[1] / height);
       backUvs.push(backUv[0] / width, backUv[1] / height);
-      baked.push(...ao, 255, 255);
+      baked.push(values[0], values[1], 255, 255);
+      lit.push(values[2] ?? 255, values[3] ?? 255, values[4] ?? 255, 255);
     }
     index.push(v);
   };
@@ -237,7 +243,7 @@ function remap(
   if (front)
     for (let i = 0; i < front.index.length; i++) {
       const [f, b] = [front.index[i], back ? back.index[i] : 0];
-      vertex(-1 - (f * (back?.from.length ?? 1) + b), front.from[f], place(front, f), back ? place(back, b) : [0, 0], [255, 255]);
+      vertex(-1 - (f * (back?.from.length ?? 1) + b), front.from[f], place(front, f), back ? place(back, b) : [0, 0], [255, 255, 255, 255, 255]);
       if (i % 3 > 0) continue;
       charts.push(front.chart[f]);
       backCharts.push(back ? back.chart[b] : -1);
@@ -246,8 +252,8 @@ function remap(
   for (const [t, corners] of atCorners) {
     for (let q = 0; q < 3; q++) {
       const source = batch.index[3 * t + q];
-      const ao = [0, 1].map((side) => Math.round(Math.min(1, Math.max(0, corners[2 * q + side])) * 255));
-      vertex((source * 256 + ao[0]) * 256 + ao[1], source, centre, centre, ao);
+      const values = corners[q].map((value) => Math.round(Math.min(1, Math.max(0, value)) * 255));
+      vertex(`${source} ${values}`, source, centre, centre, values);
     }
     charts.push(-1);
     backCharts.push(-1);
@@ -258,6 +264,7 @@ function remap(
     bakedUv: normalized(uvs),
     bakedBackUv: back ? normalized(backUvs) : null,
     baked: Uint8Array.from(baked),
+    lit: lights ? Uint8Array.from(lit) : null,
   };
   return { batch: remapped, charts: Int32Array.from(charts), backCharts: back ? Int32Array.from(backCharts) : null };
 }

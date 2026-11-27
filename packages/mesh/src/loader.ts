@@ -1,10 +1,11 @@
 import { CacheEntry, type Value } from "@drawcall/cache";
-import { resolveAO, type AOOptions } from "@drawcall/bake/options";
+import type { AOOptions, Baking } from "@drawcall/bake/options";
 import { deviceOf } from "@drawcall/bindless";
-import { MergedMesh } from "@drawcall/merge";
+import { MergedMesh, type ReflectionData } from "@drawcall/merge";
 import { BlockEncoder } from "./blocks.ts";
 import { Loader, type LoadingManager, type Object3D } from "three/webgpu";
 import { decodeGeometry, decodeImage, decodeTextures, encodeGeometry, encodeImage, encodeTextures, fillOf } from "./codec.ts";
+import { resolveOptions, type InteriorOptions } from "./options.ts";
 import { browser } from "./platform/browser.ts";
 import type { Platform } from "./platform/platform.ts";
 
@@ -16,10 +17,16 @@ export interface MeshRequest {
    */
   source: (context: { manager: LoadingManager }) => Object3D | Promise<Object3D>;
   /**
-   * Bake ambient occlusion over the merged mesh, into an AO map and its vertices, which its materials apply to indirect light: `true`, or
-   * options. Materials kept as they are, and transparent ones, receive none.
+   * Bake ambient occlusion over the merged mesh, into an AO map and its vertices, which its materials apply to indirect
+   * light: `true`, or options. Materials kept as they are, and transparent ones, receive none.
    */
   ao?: boolean | AOOptions;
+  /**
+   * The source is the inside of a building, loaded apart from its outside: its AO is the share of view out through its
+   * openings, which shades the light from outside, its lamps bake into a lightmap, and it reflects its own room. `true`,
+   * or options. Its AO is baked whatever `ao` says, which takes its density alone.
+   */
+  interior?: boolean | InteriorOptions;
 }
 
 export interface CachedMeshLoaderOptions {
@@ -54,13 +61,13 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   }
 
   /** The merged mesh. It draws with WebGPURenderer on WebGPU only. */
-  override async loadAsync({ source, ao = false }: MeshRequest): Promise<MergedMesh> {
-    const options = ao === false ? null : resolveAO(ao === true ? {} : ao);
+  override async loadAsync({ source, ao, interior }: MeshRequest): Promise<MergedMesh> {
+    const { baking, reflections } = resolveOptions(ao, interior);
     // The device that compresses the textures, and its pipelines, get ready while the entries download.
     const device = encodingDevice(this.platform);
     const encoder = device.then((gpu) => BlockEncoder.on(gpu));
     try {
-      return await this.loadMerged(source, options, device, encoder);
+      return await this.loadMerged(source, baking, reflections, device, encoder);
     } finally {
       await encoder.then(
         (blocks) => blocks.destroy(),
@@ -72,14 +79,15 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** The merged mesh as the cache holds it, or merged, stored, then compressed by `encoder` on `device`. */
   private async loadMerged(
     source: MeshRequest["source"],
-    options: Required<AOOptions> | null,
+    baking: Baking | null,
+    reflections: ReflectionData | null,
     device: Promise<GPUDevice>,
     encoder: Promise<BlockEncoder>,
   ): Promise<MergedMesh> {
     const { session, encodeFile, decodeFile } = this.platform;
-    const geometryEntry = this.entry({ source, ao: options, part: "geometry" });
-    const texturesEntry = this.entry({ source, ao: options, part: "textures" });
-    const textureEntry = (index: number) => this.entry({ source, ao: options, part: "texture", index });
+    const geometryEntry = this.entry({ source, baking, part: "geometry" });
+    const texturesEntry = this.entry({ source, baking, part: "textures" });
+    const textureEntry = (index: number) => this.entry({ source, baking, part: "texture", index });
     // The small textures entry first, then every texture side by side with the geometry, each compressed as soon as
     // its files decode; those of a single colour are made here.
     // The geometry decodes as soon as it arrives, and each texture downloads and decodes while the device gets ready.
@@ -105,14 +113,14 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     const read = await reading;
     const textures = read?.filter((texture) => texture !== undefined);
     // A cache missing the mesh's geometry or some of its textures merges it again.
-    if (stored && textures && textures.length === read?.length) return new MergedMesh({ ...stored, format: (await encoder).format, textures });
+    if (stored && textures && textures.length === read?.length) return new MergedMesh({ ...stored, format: (await encoder).format, textures }, reflections);
     const { build } = await import("@drawcall/merge/build");
     const baked = await session((renderer) =>
       scoped(deviceOf(renderer), async () => {
         const object = await source({ manager: this.manager });
-        if (!options) return build(object, renderer);
-        const { bakeAO } = await import("@drawcall/bake");
-        return build(object, renderer, (batches, coverage) => bakeAO(batches, coverage, deviceOf(renderer), options));
+        if (!baking) return build(object, renderer);
+        const { bake } = await import("@drawcall/bake");
+        return build(object, renderer, (input) => bake(input, deviceOf(renderer), baking), baking.interior && baking.lamps);
       }),
     );
     const save = async () => {
@@ -132,13 +140,13 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     };
     const blocks = await encoder;
     const [encoded] = await Promise.all([scoped(await device, () => Promise.all(baked.images.map((image) => blocks.encode(image)))), save()]);
-    return new MergedMesh({ ...baked, format: blocks.format, textures: encoded });
+    return new MergedMesh({ ...baked, format: blocks.format, textures: encoded }, reflections);
   }
 
   /** The entry of what `dependencies` derive, by name. Bump the version when the build, the AO bake or a stored layout changes. */
   private entry(dependencies: Record<string, Value>): CacheEntry {
     return new CacheEntry({
-      version: "@drawcall/mesh@13",
+      version: "@drawcall/mesh@14",
       basePath: this.options.basePath,
       dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, { value }])),
     });

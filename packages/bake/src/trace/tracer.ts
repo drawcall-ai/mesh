@@ -1,4 +1,5 @@
 import { bvhOf } from "./bvh.ts";
+import type { LightData } from "@drawcall/merge";
 import type { Occluders } from "./occluders.ts";
 
 /** Rays per point, cosine-weighted over the hemisphere around its normal. */
@@ -7,14 +8,13 @@ const RAYS = 128;
 const CHUNK = 1 << 16;
 /** Points per set of GPU buffers, which bounds the memory a trace takes. */
 const CALL = 1 << 20;
-/** How far off its surface, as a share of the radius, a point traces, so as not to meet its own surface. */
-const OFFSET = 0.0005;
 /** The share of a point's rays meeting a back face first past which it lies inside a solid, hidden. */
 const HIDDEN = 0.5;
 const WORKGROUP = 64;
 
 const SHADER = /* wgsl */ `
-struct Params { first: u32, count: u32, radius: f32 }
+// Mode 0 traces AO, 1 the irradiance of the lights, direct and bounced once.
+struct Params { first: u32, count: u32, radius: f32, offset: f32, lights: u32, mode: u32 }
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> bounds: array<f32>;
@@ -22,8 +22,11 @@ struct Params { first: u32, count: u32, radius: f32 }
 @group(0) @binding(3) var<storage, read> triangles: array<f32>;
 @group(0) @binding(4) var<storage, read> points: array<f32>;
 @group(0) @binding(5) var<storage, read> directions: array<vec4f>;
-@group(0) @binding(6) var<storage, read_write> traced: array<vec2f>;
-@group(0) @binding(7) var<storage, read> coverage: array<f32>;
+@group(0) @binding(6) var<storage, read_write> traced: array<vec4f>;
+// Per triangle in leaf order its diffuse colour and its coverage; per light four vec4s: position and distance, colour
+// and decay, the way a spot light points and its outer cone's cosine (-2 for a point light), its inner cone's.
+@group(0) @binding(7) var<storage, read> shades: array<vec4f>;
+@group(0) @binding(8) var<storage, read> lights: array<vec4f>;
 
 fn vertex(t: u32, c: u32) -> vec3f {
   let i = 9u * t + 3u * c;
@@ -60,15 +63,15 @@ fn triangle(t: u32, origin: vec3f, direction: vec3f, tmax: f32) -> vec2f {
 // Whether the ray of key ray stops at triangle t: always where it is whole, else as often as its coverage, as a
 // triangle cut out by alpha testing stops rays where it is opaque.
 fn stops(t: u32, ray: vec2u) -> bool {
-  let share = abs(coverage[t]);
+  let share = abs(shades[t].w);
   return share >= 1.0 || f32(hash(vec3u(ray, t)) >> 8u) < share * 16777216.0;
 }
 
 // The distance to the nearest triangle along the ray of key ray within tmax that stops it, or tmax + 1 for none,
-// and whether the ray meets its back.
-fn nearest(origin: vec3f, direction: vec3f, tmax: f32, ray: vec2u) -> vec2f {
+// whether the ray meets its back, and the triangle.
+fn nearest(origin: vec3f, direction: vec3f, tmax: f32, ray: vec2u) -> vec3f {
   let inverse = 1.0 / direction;
-  var best = vec2f(tmax + 1.0, 0.0);
+  var best = vec3f(tmax + 1.0, 0.0, 0.0);
   var stack: array<u32, 64>;
   var top = 1u;
   stack[0] = 0u;
@@ -82,7 +85,7 @@ fn nearest(origin: vec3f, direction: vec3f, tmax: f32, ray: vec2u) -> vec2f {
       for (var t = first; t < first + count; t++) {
         let hit = triangle(t, origin, direction, tmax);
         // The back of a double-sided triangle is in view, not the inside of a solid.
-        if (hit.x < best.x && stops(t, ray)) { best = vec2f(hit.x, select(0.0, hit.y, coverage[t] > 0.0)); }
+        if (hit.x < best.x && stops(t, ray)) { best = vec3f(hit.x, select(0.0, hit.y, shades[t].w > 0.0), bitcast<f32>(t)); }
       }
     } else {
       stack[top] = links[2u * n];
@@ -106,6 +109,25 @@ fn hash(input: vec3u) -> u32 {
   return v.x ^ v.y ^ v.z;
 }
 
+// The irradiance of the lights at point p of normal n, each as three lights a surface, where nothing comes between.
+fn direct(p: vec3f, n: vec3f, ray: vec2u) -> vec3f {
+  var irradiance = vec3f(0.0);
+  for (var l = 0u; l < params.lights; l++) {
+    let at = lights[4u * l];
+    let color = lights[4u * l + 1u];
+    let spot = lights[4u * l + 2u];
+    let to = at.xyz - p;
+    let d = length(to);
+    let lit = dot(n, to / d);
+    var falloff = 1.0 / max(pow(d, color.w), 0.01);
+    if (at.w > 0.0) { falloff *= pow(saturate(1.0 - pow(d / at.w, 4.0)), 2.0); }
+    if (spot.w > -1.5) { falloff *= smoothstep(spot.w, lights[4u * l + 3u].x, dot(-to / d, spot.xyz)); }
+    if (lit <= 0.0 || falloff <= 0.0 || nearest(p, to / d, d * 0.999, ray).x <= d * 0.999) { continue; }
+    irradiance += color.rgb * falloff * lit;
+  }
+  return irradiance;
+}
+
 @compute @workgroup_size(${WORKGROUP})
 fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.count) { return; }
@@ -121,6 +143,22 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let y = cross(normal, x);
   let tangent = cos(angle) * x + sin(angle) * y;
   let bitangent = cross(normal, tangent);
+  if (params.mode == 1u) {
+    // Each ray that meets a surface brings back its diffuse share of the lights there.
+    var bounced = vec3f(0.0);
+    for (var r = 0u; r < ${RAYS}u; r++) {
+      let d = directions[r].xyz;
+      let direction = normalize(tangent * d.x + bitangent * d.y + normal * d.z);
+      let hit = nearest(origin, direction, params.radius, vec2u(i, r));
+      if (hit.x > params.radius) { continue; }
+      let t = bitcast<u32>(hit.z);
+      let face = normalize(cross(vertex(t, 1u) - vertex(t, 0u), vertex(t, 2u) - vertex(t, 0u)));
+      let facing = select(face, -face, dot(face, direction) > 0.0);
+      bounced += shades[t].rgb * direct(origin + direction * hit.x + facing * params.offset, facing, vec2u(i, r + ${RAYS}u));
+    }
+    traced[i] = vec4f(direct(origin, normal, vec2u(i, 0u)) + bounced / ${RAYS}.0, 0.0);
+    return;
+  }
   var occluded = 0.0;
   var back = 0.0;
   for (var r = 0u; r < ${RAYS}u; r++) {
@@ -132,7 +170,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       back += hit.y;
     }
   }
-  traced[i] = vec2f(1.0 - occluded / ${RAYS}.0, back / ${RAYS}.0);
+  traced[i] = vec4f(1.0 - occluded / ${RAYS}.0, back / ${RAYS}.0, 0.0, 0.0);
 }
 `;
 
@@ -157,23 +195,40 @@ function directions(): Float32Array<ArrayBuffer> {
  */
 export class Tracer {
   private readonly pipeline: GPUComputePipeline;
-  /** The BVH's bounds, links and triangles, the ray directions, and the triangles' coverage in leaf order. */
+  /** The BVH's bounds, links and triangles, the ray directions, the triangles' colours and coverage, and the lights. */
   private readonly scene: GPUBuffer[];
 
   constructor(
     private readonly device: GPUDevice,
-    { triangles, coverage }: Occluders,
-    /** How far occluders darken a point. */
+    { triangles, coverage, albedo }: Occluders,
+    /** How far occluders darken a point and light bounces. */
     private readonly radius: number,
+    /** How far off its surface a point traces, so as not to meet its own surface. */
+    private readonly offset: number,
+    private readonly lights: LightData[] = [],
   ) {
     const bvh = bvhOf(triangles);
     const upload = (data: Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>) => {
-      // A storage binding takes at least 4 bytes, so a scene without occluders binds one zero.
-      const buffer = device.createBuffer({ size: Math.max(4, data.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      // A binding of vec4s takes at least 16 bytes, so a scene without occluders or lights binds zeros.
+      const buffer = device.createBuffer({ size: Math.max(16, data.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
       device.queue.writeBuffer(buffer, 0, data);
       return buffer;
     };
-    this.scene = [upload(bvh.bounds), upload(bvh.links), upload(bvh.triangles), upload(directions()), upload(Float32Array.from(bvh.order, (t) => coverage[t]))];
+    const shades = new Float32Array(bvh.order.length * 4);
+    bvh.order.forEach((t, i) => shades.set([...albedo.subarray(3 * t, 3 * t + 3), coverage[t]], 4 * i));
+    const lit = lights.flatMap(({ position, color, distance, decay, direction, cone }) => [
+      ...position,
+      distance,
+      ...color,
+      decay,
+      ...direction,
+      cone[0],
+      cone[1],
+      0,
+      0,
+      0,
+    ]);
+    this.scene = [upload(bvh.bounds), upload(bvh.links), upload(bvh.triangles), upload(directions()), upload(shades), upload(Float32Array.from(lit))];
     this.pipeline = device.createComputePipeline({
       label: "@drawcall/mesh ao",
       layout: "auto",
@@ -189,7 +244,7 @@ export class Tracer {
    */
   async trace(points: ArrayLike<number>, twoSided: (point: number) => boolean = () => false): Promise<Float32Array> {
     const count = points.length / 6;
-    const offset = this.radius * OFFSET;
+    const { offset } = this;
     // Each side traced as a ray origin off the surface and the side's normal, and where its AO goes.
     const slots: number[] = [];
     const origins = new Float32Array(count * 12);
@@ -204,37 +259,59 @@ export class Tracer {
         slots.push(facing > 0 ? 2 * i : 2 * i + 1);
       }
     const traced = slots.length;
-    const rays = new Float32Array(traced * 2);
-    for (let first = 0; first < traced; first += CALL) rays.set(await this.traceCall(origins.slice(first * 6, Math.min(traced, first + CALL) * 6)), first * 2);
+    const rays = await this.traceAll(origins.subarray(0, traced * 6), 0);
     const ao = new Float32Array(count * 2);
-    slots.forEach((slot, side) => (ao[slot] = rays[2 * side + 1] >= HIDDEN ? NaN : rays[2 * side]));
+    slots.forEach((slot, side) => (ao[slot] = rays[4 * side + 1] >= HIDDEN ? NaN : rays[4 * side]));
     for (let i = 0; i < count; i++) if (!twoSided(i)) ao[2 * i + 1] = ao[2 * i];
     return ao;
   }
 
-  /** Per ray origin and normal of `points`, its AO and the share of its rays that meet a back face first, in one set of GPU buffers. */
-  private async traceCall(points: Float32Array<ArrayBuffer>): Promise<Float32Array> {
+  /**
+   * Per point of `points`, as `trace` takes them, the irradiance of the lights there, red, green and blue, directly and
+   * bounced once off the occluders' diffuse colours, in three's units of a light's colour times its intensity.
+   */
+  async light(points: ArrayLike<number>): Promise<Float32Array> {
+    const origins = Float32Array.from(points, (v, i) => (i % 6 < 3 ? v + this.offset * points[i + 3] : v));
+    const rays = await this.traceAll(origins, 1);
+    return rays.filter((_, i) => i % 4 < 3);
+  }
+
+  /** Per ray origin and normal of `points`, four values of mode `mode`, CALL points at a time. */
+  private async traceAll(points: Float32Array, mode: number): Promise<Float32Array> {
+    const count = points.length / 6;
+    const out = new Float32Array(count * 4);
+    for (let first = 0; first < count; first += CALL)
+      out.set(await this.traceCall(points.slice(first * 6, Math.min(count, first + CALL) * 6), mode), first * 4);
+    return out;
+  }
+
+  /** Per ray origin and normal of `points`, four values of mode `mode`, in one set of GPU buffers. */
+  private async traceCall(points: Float32Array<ArrayBuffer>, mode: number): Promise<Float32Array> {
     const { radius } = this;
     const count = points.length / 6;
     if (!count) return new Float32Array(0);
     const { device } = this;
     const input = device.createBuffer({ size: points.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    const output = device.createBuffer({ size: count * 8, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
-    const read = device.createBuffer({ size: count * 8, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-    const params = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const output = device.createBuffer({ size: count * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    const read = device.createBuffer({ size: count * 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const params = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     try {
       device.queue.writeBuffer(input, 0, points);
-      const [bounds, links, triangles, rays, coverage] = this.scene;
+      const [bounds, links, triangles, rays, shades, lights] = this.scene;
       const group = device.createBindGroup({
         layout: this.pipeline.getBindGroupLayout(0),
-        entries: [params, bounds, links, triangles, input, rays, output, coverage].map((buffer, binding) => ({ binding, resource: { buffer } })),
+        entries: [params, bounds, links, triangles, input, rays, output, shades, lights].map((buffer, binding) => ({
+          binding,
+          resource: { buffer },
+        })),
       });
       // A submission per chunk, each after its parameters, which the queue writes in order.
       for (let first = 0; first < count; first += CHUNK) {
         const chunk = Math.min(CHUNK, count - first);
-        const values = new ArrayBuffer(16);
+        const values = new ArrayBuffer(32);
         new Uint32Array(values, 0, 2).set([first, chunk]);
-        new Float32Array(values, 8, 1)[0] = radius;
+        new Float32Array(values, 8, 2).set([radius, this.offset]);
+        new Uint32Array(values, 16, 2).set([this.lights.length, mode]);
         device.queue.writeBuffer(params, 0, values);
         const encoder = device.createCommandEncoder();
         const pass = encoder.beginComputePass();
@@ -242,7 +319,7 @@ export class Tracer {
         pass.setBindGroup(0, group);
         pass.dispatchWorkgroups(Math.ceil(chunk / WORKGROUP));
         pass.end();
-        if (first + chunk >= count) encoder.copyBufferToBuffer(output, 0, read, 0, count * 8);
+        if (first + chunk >= count) encoder.copyBufferToBuffer(output, 0, read, 0, count * 16);
         device.queue.submit([encoder.finish()]);
       }
       await read.mapAsync(GPUMapMode.READ);

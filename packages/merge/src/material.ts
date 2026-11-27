@@ -1,9 +1,12 @@
 import { bindless, type BindlessTextures } from "@drawcall/bindless";
-import { Fn, attribute, float, mix, normalMap, positionLocal, storage, uint, uv, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, attribute, diffuseColor, float, mix, normalMap, positionLocal, storage, uint, uv, vec2, vec3, vec4 } from "three/tsl";
 import {
+  EnvironmentNode,
   MeshBasicNodeMaterial,
   MeshPhysicalNodeMaterial,
+  PhysicalLightingModel,
   StorageBufferAttribute,
+  type NodeBuilder,
   type Renderer,
   type CompressedTexture,
   type Node,
@@ -143,7 +146,13 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
   declare colorNode: Node<"vec4">;
 
   /** Made by a `MergedMesh`. */
-  constructor(table: MaterialTable, state: Record<string, number | boolean>, vertexColors: boolean, occlusion: Node<"float"> | null) {
+  constructor(
+    table: MaterialTable,
+    state: Record<string, number | boolean>,
+    vertexColors: boolean,
+    occlusion: Node<"float"> | null,
+    private readonly interior: Interior | null = null,
+  ) {
     super();
     const { alphaTested, maps, ...values } = state;
     this.setValues(values);
@@ -161,7 +170,9 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
       // Shadow passes test alpha only through this, and three tests the map's alpha alone there.
       this.maskShadowNode = map.w.greaterThan(flags.x);
     }
-    this.emissiveNode = light.xyz.mul(has("emissiveMap") ? table.texel("emissiveMap").xyz : vec3(1));
+    const emissive = light.xyz.mul(has("emissiveMap") ? table.texel("emissiveMap").xyz : vec3(1));
+    // The lamps' irradiance reflected diffusely, which three would otherwise darken by AO with the rest of indirect light.
+    this.emissiveNode = interior?.irradiance ? emissive.add(diffuseColor.rgb.mul(interior.irradiance).div(Math.PI)) : emissive;
     this.roughnessNode = light.w.mul(orm.y);
     this.metalnessNode = surface.x.mul(orm.z);
     this.iorNode = flags.w;
@@ -180,9 +191,50 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
     };
   }
 
+  /** An interior reflects its room alone, rather than the scene's environment. */
+  override setupEnvironment(builder: NodeBuilder): EnvironmentNode | null {
+    return this.interior ? this.interior.radiance && new RoomLight(this.interior.radiance) : super.setupEnvironment(builder);
+  }
+
+  override setupLightingModel(): PhysicalLightingModel {
+    return this.interior ? new InteriorLighting() : super.setupLightingModel();
+  }
+
   /** A merged material belongs to its merged mesh's table. */
   override clone(): this {
     throw new Error("@drawcall/mesh: a merged material cannot be cloned; add nodes to it instead");
+  }
+}
+
+/** What an interior's materials add: its lamps' irradiance, and the radiance of its room they reflect, where it has them. */
+export interface Interior {
+  irradiance: Node<"vec3"> | null;
+  radiance: Node<"vec3"> | null;
+}
+
+/** The room an interior reflects, as three's environment would light it, without the irradiance an environment adds. */
+class RoomLight extends EnvironmentNode {
+  constructor(private readonly radiance: Node<"vec3">) {
+    super(radiance);
+  }
+
+  override setup(builder: NodeBuilder): null {
+    (builder.context as unknown as { radiance: { addAssign(node: Node): void } }).radiance.addAssign(this.radiance);
+    return null;
+  }
+}
+
+/**
+ * Lighting inside, where AO is the share of view out through the openings: it darkens the light from outside, which
+ * reaches indirect diffuse light alone, and not the reflected room, which it does not come from.
+ */
+class InteriorLighting extends PhysicalLightingModel {
+  override ambientOcclusion(builder: NodeBuilder): void {
+    const { ambientOcclusion, reflectedLight } = builder.context as unknown as {
+      ambientOcclusion: Node<"float">;
+      reflectedLight: { indirectDiffuse: { mulAssign(node: Node): void } };
+    };
+    reflectedLight.indirectDiffuse.mulAssign(ambientOcclusion);
   }
 }
 

@@ -69,3 +69,27 @@ function wrap(s: number, mode: number): number {
   }
   return Math.min(1, Math.max(0, s));
 }
+
+/**
+ * Per material, its mean diffuse colour, linear: its colour times the mean of its base colour map, which `images`
+ * holds as baked, and less what is metal, which reflects no diffuse light.
+ */
+export function albedoOf(materials: MaterialData[], images: TextureImage[]): [number, number, number][] {
+  const means = new Map<number, number[]>();
+  const meanOf = (texture: number) => {
+    let mean = means.get(texture);
+    if (mean) return mean;
+    const [pixels] = images[texture].pixels;
+    if (!(pixels instanceof Uint8Array)) throw new Error("@drawcall/mesh: a base colour map to bounce light off has no texels");
+    // Every 97th texel, of a map's thousands to millions.
+    const sum = [0, 0, 0];
+    let count = 0;
+    for (let i = 0; i < pixels.length; i += 4 * 97, count++) for (let k = 0; k < 3; k++) sum[k] += (pixels[i + k] / 255) ** 2.2;
+    means.set(texture, (mean = sum.map((v) => v / count)));
+    return mean;
+  };
+  return materials.map(({ color, metalness, maps }) => {
+    const [r, g, b] = maps.map ? meanOf(maps.map.texture) : [1, 1, 1];
+    return [color[0] * r * (1 - metalness), color[1] * g * (1 - metalness), color[2] * b * (1 - metalness)];
+  });
+}

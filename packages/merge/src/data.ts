@@ -25,6 +25,33 @@ export interface MergedData {
   batches: DrawnBatch[];
   /** Index into `textures` of the baked map, which batches with `bakedUv` and `baked` sample, if any. */
   bakedMap: number | null;
+  /**
+   * The baked lamps, for an interior load with lights: index into `textures` of the lightmap, sampled where the baked
+   * map is, and the irradiance its and `lit`'s full value stands for.
+   */
+  lightmap: { texture: number; scale: number } | null;
+}
+
+/**
+ * What a bake reads besides the batches: per batch the share of each triangle that alpha testing keeps, or null for
+ * one of whole triangles; per material ID its mean diffuse colour, linear, which light bounces off; and the lights.
+ */
+export interface BakeInput {
+  batches: BatchData[];
+  coverage: (Float32Array | null)[];
+  albedo: [number, number, number][];
+  lights: LightData[];
+}
+
+/** A point or spot light in world space, as a lightmap traces it: three's colour times intensity, distance and decay. */
+export interface LightData {
+  position: number[];
+  color: number[];
+  distance: number;
+  decay: number;
+  /** For a spot light the way it points and the cosines of its outer and inner cone; for a point light [-2, -1]. */
+  direction: number[];
+  cone: number[];
 }
 
 /**
@@ -39,6 +66,11 @@ export interface BakedMap {
   channels: 1 | 4;
   /** Its mip levels' texels, from the finest down to 1×1, the finest few averaging every chart apart from the others. */
   levels: Uint8Array<ArrayBuffer>[];
+  /**
+   * The irradiance the lamps of an interior shed, from 0 to `scale`, in sRGB-encoded RGBA texels of the same map's
+   * layout, which `lit` multiplies.
+   */
+  lightmap: { scale: number; levels: Uint8Array<ArrayBuffer>[] } | null;
 }
 
 /** One table row: a source material with the shadow flags of the meshes that used it. */
@@ -131,6 +163,7 @@ export const VERTEX_ARRAYS = [
   ["bakedUv", 2],
   ["bakedBackUv", 2],
   ["baked", 4],
+  ["lit", 4],
 ] as const;
 export type VertexArray = (typeof VERTEX_ARRAYS)[number][0];
 
@@ -160,6 +193,8 @@ export interface BatchData {
    * triangle's signal is either at its corners, its place in the map 1, or in the map, its corners at 1.
    */
   baked: Uint8Array | null;
+  /** Each vertex's irradiance from the lamps, sRGB-encoded RGBA, which multiplies the lightmap's, for interiors with lights. */
+  lit: Uint8Array | null;
   index: Uint32Array;
   /** The point positions are relative to: the origin as built, the centre of the batch's bounds as stored. */
   origin: number[];
@@ -191,6 +226,7 @@ export function rebatch(batch: BatchData, index: Uint32Array, from: ArrayLike<nu
     bakedUv: batch.bakedUv && gather("bakedUv", batch.bakedUv, shorts),
     bakedBackUv: batch.bakedBackUv && gather("bakedBackUv", batch.bakedBackUv, shorts),
     baked: batch.baked && gather("baked", batch.baked, bytes),
+    lit: batch.lit && gather("lit", batch.lit, bytes),
     index,
   };
 }

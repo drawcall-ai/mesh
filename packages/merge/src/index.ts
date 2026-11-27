@@ -1,5 +1,6 @@
 export { MergedMesh, type MaterialInfo } from "./mesh.ts";
 export { MergedMaterial, materialId } from "./material.ts";
+export { Reflections, type ReflectionData } from "./reflections.ts";
 export {
   blockFormatOf,
   rebatch,
@@ -7,8 +8,10 @@ export {
   type VertexArray,
   type BakedMap,
   type BakedData,
+  type BakeInput,
   type BatchData,
   type DrawnBatch,
+  type LightData,
   type BlockFormat,
   type MergedData,
   type TextureData,
