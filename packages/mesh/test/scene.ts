@@ -58,8 +58,8 @@ function compressedStripes(size: number, a565: number, b565: number): Compressed
 
 /**
  * A small static scene of what merges: textured boxes of different texture sizes, one map tiled and turned, one
- * normal-mapped in two channels, one of two materials by groups within a draw range; a mirrored sphere with every map
- * but a base colour map and tangents of its own; a double-sided leaf cut out by alpha testing and normal-mapped, with
+ * normal-mapped in two channels, one of two materials by groups within a draw range; a mirrored sphere with tangents
+ * of its own and every map but a base colour map; a double-sided leaf cut out by alpha testing and normal-mapped, with
  * tangents and without; vertex colours; instances; a transparent standard material; a ground that receives the shadows
  * the others cast, and a slab that does not; a transparent physical material, which stays as it is; and a hidden mesh,
  * which goes.
@@ -131,8 +131,8 @@ export function scene(): Group {
     new MeshPhysicalMaterial({ name: "glass", color: "#88aacc", transparent: true, opacity: 0.4, roughness: 0.05 }),
   );
   glass.position.set(1, 0.25, 0.9);
-  // Every map a table holds but a base colour map, each of high contrast: normals tilted both ways, rough and smooth, metal and not,
-  // occluded and open, glowing and dark.
+  // Every map a table holds but a base colour map, each of high contrast: normals tilted both ways, rough and smooth,
+  // metal and not, occluded and open, glowing and dark.
   // A sphere, so that the sun's highlight, which roughness spreads, lands on it.
   const panel = new Mesh(
     new SphereGeometry(0.5, 32, 16),
