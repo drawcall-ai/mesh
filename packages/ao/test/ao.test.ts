@@ -50,3 +50,18 @@ test("keeps what the surface drew: its arrays interpolated along its edges, its 
   expect(new Set(ground.materialId)).toEqual(new Set([0]));
   expect(pane).toBe(glass);
 });
+
+test("gives the faces of a solid sunk into another, where they are hidden, the AO of their visible part", async () => {
+  // A post sunk into a slab: its sides' vertices inside the slab are hidden, and would darken the sides above it.
+  const slab = batchOf(new BoxGeometry(4, 0.2, 4).translate(0, -0.1, 0), 0);
+  const post = batchOf(new BoxGeometry(0.2, 2, 0.2).translate(0, 0.9, 0), 1);
+  const [, sunk] = await bakeAO([slab, post], device);
+  const sides = Array.from({ length: sunk.position.length / 3 }, (_, v) => ({
+    y: sunk.position[3 * v + 1],
+    up: sunk.normal[3 * v + 1],
+    ao: sunk.ao?.[v] ?? NaN,
+  }));
+  const hidden = sides.filter(({ y, up }) => up === 0 && y < -0.1);
+  expect(hidden.length).toBeGreaterThan(0);
+  expect(Math.min(...hidden.map(({ ao }) => ao))).toBeGreaterThan(0.5);
+});

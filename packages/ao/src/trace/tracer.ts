@@ -7,7 +7,7 @@ const CHUNK = 1 << 16;
 const WORKGROUP = 64;
 
 const SHADER = /* wgsl */ `
-struct Params { first: u32, count: u32, radius: f32, rays: u32 }
+struct Params { first: u32, count: u32, radius: f32 }
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> bounds: array<f32>;
@@ -88,7 +88,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let bitangent = cross(normal, tangent);
   var occluded = 0.0;
   var back = 0.0;
-  for (var r = 0u; r < params.rays; r++) {
+  for (var r = 0u; r < ${RAYS}u; r++) {
     let d = directions[r].xyz;
     let direction = normalize(tangent * d.x + bitangent * d.y + normal * d.z);
     let hit = nearest(origin, direction, params.radius);
@@ -97,7 +97,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       back += hit.y;
     }
   }
-  traced[i] = vec2f(1.0 - occluded / f32(params.rays), back / f32(params.rays));
+  traced[i] = vec2f(1.0 - occluded / ${RAYS}.0, back / ${RAYS}.0);
 }
 `;
 
@@ -185,7 +185,6 @@ export class Tracer {
         const values = new ArrayBuffer(16);
         new Uint32Array(values, 0, 2).set([first, chunk]);
         new Float32Array(values, 8, 1)[0] = this.radius;
-        new Uint32Array(values, 12, 1)[0] = RAYS;
         device.queue.writeBuffer(params, 0, values);
         const encoder = device.createCommandEncoder();
         const pass = encoder.beginComputePass();
