@@ -79,7 +79,7 @@ test("merges the table's materials into a draw per pipeline state, side, texture
   table.material.needsUpdate = true;
   expect(tableDepth.material.alphaTestNode).toBe(table.material.alphaTestNode);
   expect(tableDepth.material.version).toBe(version + 1);
-  for (const name of ["position", "normal", "uv", "color", "materialAO"])
+  for (const name of ["position", "normal", "uv", "color", "materialId"])
     expect(table.geometry.getAttribute(name).count).toBe(table.geometry.getAttribute("position").count);
   merged.dispose();
 });
@@ -112,7 +112,7 @@ test("tells the AO bake how much of each alpha-tested triangle alpha testing kee
   let shares: (Float32Array | null)[] = [];
   await build(scene(), renderer, async ({ batches, coverage }) => {
     shares = coverage;
-    return { batches, map: { width: 16, height: 16, channels: 1, levels: [new Uint8Array(256)], lamplightScale: null, inside: false } };
+    return { batches, baked: { kind: "ao", map: null } };
   });
 
   // The two leaves, whose map is a checker of opaque and clear squares; the other batches test no alpha.

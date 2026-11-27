@@ -86,7 +86,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     // The small textures entry first, then every texture side by side with the geometry, each compressed as soon as
     // its files decode; those of a single colour are made here.
     // The geometry decodes as soon as it arrives, and each texture downloads and decodes while the device gets ready.
-    const geometry = geometryEntry.load().then((bytes) => bytes && decodeGeometry(bytes));
+    const geometry = geometryEntry.load().then((bytes) => bytes && decodeGeometry(bytes, decodeFile));
     const listed = await texturesEntry.load();
     const images = listed
       ? decodeTextures(listed).map(async (fill, index) => {
@@ -121,7 +121,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     const save = async () => {
       // Browsers store no entries: their cache only warns, once, that the mesh was merged here.
       if (!encodeFile) return geometryEntry.save(new Uint8Array(0));
-      await geometryEntry.save(await encodeGeometry(baked));
+      await geometryEntry.save(await encodeGeometry(baked, encodeFile));
       await texturesEntry.save(encodeTextures(baked.images));
       // Which textures need entries is known only now; their entries depend on nothing the build reads.
       await Promise.all(
@@ -141,7 +141,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** The entry of what `dependencies` derive, by name. Bump the version when the build, the bake or a stored layout changes. */
   private entry(dependencies: Record<string, Value>): CacheEntry {
     return new CacheEntry({
-      version: "@drawcall/mesh@15",
+      version: "@drawcall/mesh@16",
       basePath: this.options.basePath,
       dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, { value }])),
     });

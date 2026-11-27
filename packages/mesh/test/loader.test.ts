@@ -79,9 +79,8 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   }
   expect(baked.occlusion).not.toBeNull();
   expect(plain.occlusion).toBeNull();
-  // The map carries AO, so the triangles stay the merge's but for the 4 m ground's two, which the box darkens and which
-  // are longer than four radii: each is halved once, into four.
-  expect(total(baked)).toBe(total(plain) + 6);
+  // The map carries AO, so the triangles stay the merge's.
+  expect(total(baked)).toBe(total(plain));
   expect(baked.materials).toEqual(plain.materials);
 });
 

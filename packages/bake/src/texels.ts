@@ -1,5 +1,4 @@
-import { byteOf } from "./encoding.ts";
-import { BLOCK, LEVELS, type Block, type UnwrappedBatch } from "./unwrap.ts";
+import { LEVELS, type UnwrappedBatch } from "./unwrap.ts";
 
 /** The texels of a `width`×`height` baked map that bilinear filtering reads on charts, and where on their surfaces each lies. */
 export interface Texels {
@@ -156,48 +155,30 @@ function toEdge(k: number, x: number, y: number, ux: number, uy: number, vx: num
 /** Passes of filling unknown texels from known ones of their chart, each reaching a texel further. */
 const FILL = 8;
 
-/** A channel of the map: per traced texel its value, NaN inside a solid; how its values are written to bytes; and its white block's value. */
-export interface Channel {
-  traced: Float32Array;
-  encode: (value: number) => number;
-  white: number;
-}
-
 /**
- * The map's mip levels, down to 1×1, from the traced texels, a byte per channel of `channels` per texel, interleaved,
- * and the white block at `block`. The visible texels are first smoothed within their chart. Texels inside solids and
- * the padding around charts then take the mean of their known neighbours of the same chart, spreading a few texels:
- * the visible surface next to a buried one carries its values rather than black. Each coarser level averages each
- * texel's chart alone, its chart the one most of the texels it covers belong to, and fills its padding again while the
- * padding keeps charts apart. Texels no visible one reaches, such as charts wholly inside solids, are 1, which costs the
- * stored map nothing.
+ * The map's mip levels, down to 1×1, from the traced texels, per texel each of `channels`, a value per traced texel, NaN
+ * inside a solid, interleaved. The visible texels are first smoothed within their chart. Texels inside solids and the
+ * padding around charts then take the mean of their known neighbours of the same chart, spreading a few texels: the
+ * visible surface next to a buried one carries its values rather than black. Each coarser level averages each texel's
+ * chart alone, its chart the one most of the texels it covers belong to, and fills its padding again while the padding
+ * keeps charts apart. Texels no visible one reaches, such as charts wholly inside solids, are 1.
  */
-export function levelsOf({ width, height, indices, charts }: Texels, channels: Channel[], block: Block): Uint8Array<ArrayBuffer>[] {
-  // The texels' charts become the finest level's, which fill and the blocks add to.
+export function levelsOf({ width, height, indices, charts }: Texels, channels: Float32Array[]): Float32Array[] {
   const values = channels.map(() => new Float32Array(width * height).fill(1));
   let level: Level = { width, height, values, known: new Uint8Array(width * height), charts: charts.slice() };
   indices.forEach((texel, i) => {
-    if (channels.some(({ traced }) => Number.isNaN(traced[i]))) return;
-    channels.forEach(({ traced }, c) => (values[c][texel] = traced[i]));
+    if (channels.some((traced) => Number.isNaN(traced[i]))) return;
+    channels.forEach((traced, c) => (values[c][texel] = traced[i]));
     level.known[texel] = 1;
   });
-  // The white block as a chart of its own.
-  let chart = 0;
-  for (const c of charts) chart = Math.max(chart, c + 1);
-  for (let y = block.y; y < block.y + BLOCK; y++)
-    for (let x = block.x; x < block.x + BLOCK; x++) {
-      level.known[y * width + x] = 1;
-      channels.forEach(({ white }, c) => (values[c][y * width + x] = white));
-      level.charts[y * width + x] = chart;
-    }
   smooth(level);
   fill(level, FILL);
-  const out = [bytesOf(level, channels)];
+  const out = [interleaved(level)];
   while (level.width > 1 || level.height > 1) {
     level = coarser(level);
     // Past the levels the padding keeps apart, charts meet, where the map is seen from too far for it to show.
     if (out.length < LEVELS) fill(level, 2);
-    out.push(bytesOf(level, channels));
+    out.push(interleaved(level));
   }
   return out;
 }
@@ -340,14 +321,11 @@ function coarser(level: Level): Level {
   return { width, height, values, known, charts };
 }
 
-/** `level` written to bytes, each channel as it encodes, interleaved. */
-function bytesOf({ values }: Level, channels: Channel[]): Uint8Array<ArrayBuffer> {
-  const count = channels.length;
-  const bytes = new Uint8Array(values[0].length * count);
-  channels.forEach(({ encode }, c) => {
-    for (let i = 0; i < values[c].length; i++) bytes[count * i + c] = byteOf(values[c][i], encode);
-  });
-  return bytes;
+/** `level`'s channels interleaved. */
+function interleaved({ values }: Level): Float32Array {
+  const out = new Float32Array(values[0].length * values.length);
+  values.forEach((channel, c) => channel.forEach((value, i) => (out[values.length * i + c] = value)));
+  return out;
 }
 
 /**

@@ -23,12 +23,25 @@ export interface MergedData {
   materials: MaterialData[];
   textures: TextureData[];
   batches: DrawnBatch[];
-  /** Index into `textures` of the baked map, which batches with `bakedUv` and `baked` sample, if any. */
-  bakedMap: number | null;
-  /** Whether the baked map holds an inside's sky light rather than AO. */
-  inside: boolean;
-  /** For an inside with lamps, the irradiance the full value of the baked map's lamplight and of `lamplight` stands for. */
-  lamplightScale: number | null;
+  baked: Baked | null;
+}
+
+/**
+ * What was baked over a merged mesh, which batches take from the baked map at their `bakedUv` or at their vertices as
+ * `baked`: outside, ambient occlusion, from 0 (occluded) to 1 (open), in a table texture, by its index into `textures`;
+ * inside, light, in an HDR map of its own (see `LightMap`). The map is null where every batch takes its values at its vertices.
+ */
+export type Baked = { kind: "ao"; map: number | null } | { kind: "light"; map: LightMap | null };
+
+/**
+ * An inside's baked light, `width`×`height` in rows from v = 0, as RGBA half floats: the sky light reaching each point
+ * under a sky of unit irradiance, then the lamps' irradiance, red, green and blue, in three's units of a light's
+ * colour times its intensity.
+ */
+export interface LightMap {
+  width: number;
+  height: number;
+  texels: Uint16Array<ArrayBuffer>;
 }
 
 /**
@@ -54,23 +67,24 @@ export interface LightData {
 }
 
 /**
- * Signals baked over a merged mesh's surfaces, in the texels of a `width`×`height` map for large triangles and at the
- * vertices of small ones, which the vertex's multiply: ambient occlusion, from 0 (occluded) to 1 (open), as `baked`
- * per side, on a square-root curve, which table materials apply to light from outside; and for an interior with lamps
- * their irradiance, from 0 to `lamplightScale`, sRGB-encoded, as `lamplight`. Its sides are multiples of 4, as block compression
- * needs.
+ * What a bake makes besides the batches: AO or light, as `Baked` describes, per channel, and the map of the batches
+ * with `bakedUv`, `width`×`height`, its sides multiples of 4, as block compression needs, or null for none.
  */
 export interface BakedMap {
-  width: number;
-  height: number;
-  /** One for AO alone; four for light, red, green and blue, then AO. */
-  channels: 1 | 4;
-  /** Its mip levels' texels, a byte per channel, from the finest down to 1×1, the finest few averaging every chart apart from the others. */
-  levels: Uint8Array<ArrayBuffer>[];
-  lamplightScale: number | null;
-  /** Whether it holds an inside's sky light, the share of a unit sky's light reaching a point, rather than AO. */
-  inside: boolean;
+  kind: Baked["kind"];
+  map: {
+    width: number;
+    height: number;
+    /**
+     * Its mip levels' texels, channels interleaved, from the finest down to 1×1, the finest few averaging every chart
+     * apart from the others; light's finest alone, seen up close.
+     */
+    levels: Float32Array[];
+  } | null;
 }
+
+/** The values per vertex and texel of what is baked: AO, or sky light and lamplight, red, green and blue. */
+export const channelsOf = (kind: Baked["kind"]): number => (kind === "ao" ? 1 : 4);
 
 /** One table row: a source material with the shadow flags of the meshes that used it. */
 export interface MaterialData {
@@ -151,26 +165,9 @@ export type BakedData = Omit<MergedData, "format" | "textures" | "batches"> & { 
  */
 export type BatchMaterial = { state: Record<string, number | boolean> } | { kept: MaterialJSON; castShadow: boolean; receiveShadow: boolean };
 
-/** A batch's vertex arrays, in the order they are stored, with each one's components per vertex. */
-export const VERTEX_ARRAYS = [
-  ["position", 3],
-  ["normal", 3],
-  ["tangent", 4],
-  ["uv", 2],
-  ["color", 4],
-  ["materialId", 1],
-  ["bakedUv", 2],
-  ["bakedBackUv", 2],
-  ["baked", 4],
-  ["lamplight", 4],
-] as const;
-export type VertexArray = (typeof VERTEX_ARRAYS)[number][0];
-
-/** The components per vertex of vertex array `name`. */
-export function itemSize(name: VertexArray): number {
-  for (const [array, size] of VERTEX_ARRAYS) if (array === name) return size;
-  throw new Error(`@drawcall/mesh: no vertex array ${name}`);
-}
+/** A batch's vertex arrays, in the order they are stored. */
+export const VERTEX_ARRAYS = ["position", "normal", "tangent", "uv", "color", "materialId", "bakedUv", "bakedBackUv", "baked", "bakedBack"] as const;
+export type VertexArray = (typeof VERTEX_ARRAYS)[number];
 
 export interface BatchData {
   material: BatchMaterial;
@@ -187,13 +184,10 @@ export interface BatchData {
   bakedUv: Uint16Array | null;
   /** Each vertex's place in the baked map for the back, normalized, for double-sided table batches with charts. */
   bakedBackUv: Uint16Array | null;
-  /**
-   * Each vertex's baked signal, four channels normalized: 0 to 255 for 0 to 1, which multiply the baked map's: a
-   * triangle's signal is either at its corners, its place in the map 1, or in the map, its corners at 1.
-   */
-  baked: Uint8Array | null;
-  /** Each vertex's irradiance from the lamps, sRGB-encoded RGBA, which multiplies the baked map's, for insides with lamps. */
-  lamplight: Uint8Array | null;
+  /** Each vertex's baked values, its front's, as many as `channelsOf` gives, for table batches baked at their vertices. */
+  baked: Float32Array | null;
+  /** Each vertex's baked values of its back, for double-sided ones. */
+  bakedBack: Float32Array | null;
   index: Uint32Array;
   /** The point positions are relative to: the origin as built, the centre of the batch's bounds as stored. */
   origin: number[];
@@ -207,8 +201,9 @@ export type DrawnBatch = Omit<BatchData, "normal" | "tangent"> & { normal: Float
 
 /** `batch` on new vertices, drawn by `index`: vertex i takes the arrays of source vertex `from[i]`. */
 export function rebatch(batch: BatchData, index: Uint32Array, from: ArrayLike<number>): BatchData {
-  const gather = <T extends Float32Array | Uint16Array | Uint8Array>(name: VertexArray, source: T, make: (length: number) => T): T => {
-    const size = itemSize(name);
+  const vertices = batch.position.length / 3;
+  const gather = <T extends Float32Array | Uint16Array | Uint8Array>(source: T, make: (length: number) => T): T => {
+    const size = source.length / vertices;
     const out = make(from.length * size);
     for (let v = 0; v < from.length; v++) out.set(source.subarray(from[v] * size, from[v] * size + size), v * size);
     return out;
@@ -216,16 +211,16 @@ export function rebatch(batch: BatchData, index: Uint32Array, from: ArrayLike<nu
   const [floats, shorts, bytes] = [(n: number) => new Float32Array(n), (n: number) => new Uint16Array(n), (n: number) => new Uint8Array(n)];
   return {
     ...batch,
-    position: gather("position", batch.position, floats),
-    normal: gather("normal", batch.normal, floats),
-    tangent: batch.tangent && gather("tangent", batch.tangent, floats),
-    uv: batch.uv && gather("uv", batch.uv, floats),
-    color: batch.color && gather("color", batch.color, bytes),
-    materialId: batch.materialId && gather("materialId", batch.materialId, shorts),
-    bakedUv: batch.bakedUv && gather("bakedUv", batch.bakedUv, shorts),
-    bakedBackUv: batch.bakedBackUv && gather("bakedBackUv", batch.bakedBackUv, shorts),
-    baked: batch.baked && gather("baked", batch.baked, bytes),
-    lamplight: batch.lamplight && gather("lamplight", batch.lamplight, bytes),
+    position: gather(batch.position, floats),
+    normal: gather(batch.normal, floats),
+    tangent: batch.tangent && gather(batch.tangent, floats),
+    uv: batch.uv && gather(batch.uv, floats),
+    color: batch.color && gather(batch.color, bytes),
+    materialId: batch.materialId && gather(batch.materialId, shorts),
+    bakedUv: batch.bakedUv && gather(batch.bakedUv, shorts),
+    bakedBackUv: batch.bakedBackUv && gather(batch.bakedBackUv, shorts),
+    baked: batch.baked && gather(batch.baked, floats),
+    bakedBack: batch.bakedBack && gather(batch.bakedBack, floats),
     index,
   };
 }

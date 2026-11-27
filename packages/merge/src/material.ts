@@ -15,7 +15,7 @@ import {
 import { SLOTS, type MaterialData, type Slot } from "./data.ts";
 
 /** Each vertex's index into the material table: the source material it was drawn with, for nodes of your own. */
-export const materialId: Node<"uint"> = attribute<"uint">("materialAO", "uint").bitAnd(0xffff);
+export const materialId: Node<"uint"> = attribute<"uint">("materialId", "uint");
 
 /**
  * vec4s per material: colour and opacity; emission and roughness; metalness, occlusion intensity and normal scale;

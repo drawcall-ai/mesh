@@ -1,5 +1,6 @@
 import {
   ClampToEdgeWrapping,
+  DataUtils,
   LinearFilter,
   LinearMipmapLinearFilter,
   Texture,
@@ -8,18 +9,15 @@ import {
   type Object3D,
   type WebGPURenderer,
 } from "three/webgpu";
-import type { BakeInput, BakedMap, BakedData, BatchData, TextureImage } from "../data.ts";
+import type { BakeInput, Baked, BakedMap, BakedData, BatchData, TextureImage } from "../data.ts";
 import { draw } from "./draw.ts";
 import { albedoOf, coverageOf } from "./coverage.ts";
 import { BatchBuilder } from "./batch.ts";
 import { TableBuilder, inTable, json, stateOf } from "./table.ts";
 import { partsOf } from "./parts.ts";
 
-/**
- * Bakes a signal over merged batches into a map and their vertices, returning them unwrapped into the map; `coverage`
- * gives per batch the share of each triangle that alpha testing keeps, or null for a batch of whole triangles.
- */
-export type Bake = (input: BakeInput) => Promise<{ batches: BatchData[]; map: BakedMap }>;
+/** Bakes over merged batches into a map and their vertices, returning them unwrapped into the map or with their values. */
+export type Bake = (input: BakeInput) => Promise<{ batches: BatchData[]; baked: BakedMap }>;
 
 /**
  * Merge `object`'s meshes into batches in world space: one per pipeline state of the table's materials, which hold
@@ -72,29 +70,27 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
         albedo: albedoOf(table.materials, images),
         lights,
       })
-    : { batches: built, map: null };
-  const { map } = baked;
-  if (map) {
-    const { width, height, channels, levels } = map;
-    const sampler = { wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter, anisotropy: 1 };
-    // RGBA, as the encoders take it, one channel as grey.
-    const rgba = (texels: Uint8Array<ArrayBuffer>) => {
-      if (channels === 4) return texels;
-      const out = new Uint8Array(texels.length * 4).fill(255);
-      for (let i = 0; i < texels.length; i++) out[4 * i] = out[4 * i + 1] = out[4 * i + 2] = texels[i];
-      return out;
-    };
-    // Light is sRGB-encoded, which the GPU decodes; its AO, in alpha, stays as stored.
-    images.push({ name: "baked", srgb: channels === 4, width, height, channels, sampler, levels: levels.length, opaque: true, pixels: levels.map(rgba) });
-  }
-  return {
-    materials: table.materials,
-    batches: baked.batches,
-    bakedMap: map ? table.recipes.length : null,
-    lamplightScale: map?.lamplightScale ?? null,
-    inside: map?.inside ?? false,
-    images,
-  };
+    : null;
+  return { materials: table.materials, batches: baked?.batches ?? built, baked: baked && stored(baked.baked, images), images };
+}
+
+/**
+ * What was baked as merged data keeps it: AO as a grey table texture added to `images`, its levels as baked, which
+ * compresses to a byte or half a byte a texel, and light as half floats, as dim light needs.
+ */
+function stored({ kind, map }: BakedMap, images: TextureImage[]): Baked {
+  if (kind === "light") return { kind, map: map && { width: map.width, height: map.height, texels: Uint16Array.from(map.levels[0], DataUtils.toHalfFloat) } };
+  if (!map) return { kind, map: null };
+  const { width, height, levels } = map;
+  const sampler = { wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter, anisotropy: 1 };
+  // RGBA, as the encoders take it, grey.
+  const pixels = levels.map((level) => {
+    const out = new Uint8Array(level.length * 4).fill(255);
+    for (let i = 0; i < level.length; i++) out[4 * i] = out[4 * i + 1] = out[4 * i + 2] = Math.round(Math.min(1, Math.max(0, level[i])) * 255);
+    return out;
+  });
+  images.push({ name: "baked", srgb: false, width, height, channels: 1, sampler, levels: levels.length, opaque: true, pixels });
+  return { kind, map: images.length - 1 };
 }
 
 /** How many mip levels halving `width`×`height` down to 1×1 gives. */

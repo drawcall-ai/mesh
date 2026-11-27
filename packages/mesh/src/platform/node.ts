@@ -33,7 +33,7 @@ export const node: Platform = {
   },
   // Lossy WebP subsamples colour differences, which data channels, varying apart from each other, are full of: data
   // repacked from several sources gets its sharper conversion to YUV and a high quality, and the grey baked map keeps its
-  // one channel alone. Baked light is stored losslessly.
+  // one channel alone.
   async encodeFile(texels, width, height, kind) {
     const image = sharp(texels, { raw: { width, height, channels: 4 } });
     const file =

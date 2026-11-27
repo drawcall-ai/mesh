@@ -1,28 +1,42 @@
-import { VERTEX_ARRAYS, rebatch, type BakedData, type BatchData, type DrawnBatch, type MergedData, type TextureImage, type VertexArray } from "@drawcall/merge";
+import {
+  VERTEX_ARRAYS,
+  channelsOf,
+  rebatch,
+  type BakedData,
+  type BatchData,
+  type DrawnBatch,
+  type LightMap,
+  type MergedData,
+  type TextureImage,
+  type VertexArray,
+} from "@drawcall/merge";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { MeshoptEncoder } from "meshoptimizer/encoder";
+import { DataUtils } from "three/webgpu";
 
 // A merged mesh is stored as an entry of its geometry and material table, and an entry per texture of its image files,
 // which pages block-compress for their GPU as each arrives. Each is the byte length of a JSON header (uint32), the
 // header, then files back to back, which the header names by their index. The geometry's arrays are meshoptimizer's
-// vertex and index codecs, gzip-compressed, whose trailer browsers check as they inflate; image files are compressed
-// already.
+// vertex and index codecs, gzip-compressed, whose trailer browsers check as they inflate; image files, among them an
+// inside's baked light, are compressed already.
 
 /** A merged mesh's geometry and material table. */
 export type Geometry = Omit<BakedData, "images">;
 
-/**
- * How an image file is written: lossy colour, data channels lossy at a higher quality, one grey channel, or exactly,
- * for baked light, which lossy compression would blotch where it is dim.
- */
+/** How an image file is written: lossy colour, data channels lossy at a higher quality, one grey channel, or exactly. */
 export type ImageKind = "colour" | "data" | "grey" | "exact";
 
+/** Writes RGBA8 `texels`, `width`×`height`, as an image file of `kind`. */
+type EncodeFile = (texels: Uint8Array, width: number, height: number, kind: ImageKind) => Promise<Uint8Array>;
+/** Decodes an image file to RGBA8 texels, or to a bitmap of them. */
+type DecodeFile = (file: Uint8Array) => Promise<Uint8Array<ArrayBuffer> | ImageBitmap>;
+
 /**
- * Per vertex array, how meshoptimizer stores it: its bytes per vertex as stored and its filter. Positions and uvs keep
- * an 18- and a 20-bit mantissa, one exponent shared by a vertex's components: positions from their batch's centre, a
- * quarter of a millimetre 30 m from it however far the batch lies from the origin, and uvs a tenth of a texel of a
- * 2048² texture repeated 30 times. Normals and tangents keep 8 bits of octahedral angle, the w of tangents their
- * handedness, and decode to a signed byte per component, as the GPU draws them.
+ * Per vertex array, how meshoptimizer stores it: its bytes per vertex as stored, per channel for baked values, and its
+ * filter. Positions and uvs keep an 18- and a 20-bit mantissa, one exponent shared by a vertex's components: positions
+ * from their batch's centre, a quarter of a millimetre 30 m from it however far the batch lies from the origin, and uvs
+ * a tenth of a texel of a 2048² texture repeated 30 times; baked values keep 16 bits. Normals and tangents keep 8 bits of
+ * octahedral angle, the w of tangents their handedness, and decode to a signed byte per component, as the GPU draws them.
  */
 const STORED = {
   position: { bytes: 12, filter: "EXPONENTIAL", bits: 18 },
@@ -34,8 +48,8 @@ const STORED = {
   materialId: { bytes: 4, filter: "NONE", bits: 0 },
   bakedUv: { bytes: 4, filter: "NONE", bits: 0 },
   bakedBackUv: { bytes: 4, filter: "NONE", bits: 0 },
-  baked: { bytes: 4, filter: "NONE", bits: 0 },
-  lamplight: { bytes: 4, filter: "NONE", bits: 0 },
+  baked: { bytes: 4, filter: "EXPONENTIAL", bits: 16 },
+  bakedBack: { bytes: 4, filter: "EXPONENTIAL", bits: 16 },
 } as const satisfies Record<VertexArray, { bytes: number; filter: string; bits: number }>;
 type ArrayName = VertexArray | "index";
 
@@ -43,9 +57,8 @@ interface GeometryHeader {
   materials: Geometry["materials"];
   /** Each batch, its counts of vertices and indices, the centre of its bounds, and its arrays as files. */
   batches: (Omit<BatchData, ArrayName | "origin"> & { vertices: number; indices: number; centre: number[]; arrays: Partial<Record<ArrayName, number>> })[];
-  bakedMap: number | null;
-  lamplightScale: number | null;
-  inside: boolean;
+  /** What was baked, an inside's light map as its size and files. */
+  baked: { kind: "ao"; map: number | null } | { kind: "light"; map: { width: number; height: number; files: number[] } | null } | null;
 }
 
 /** A texture, the texels of each mip level it is given as an image file. */
@@ -80,9 +93,10 @@ export function decodeTextures(stored: Uint8Array): (TextureImage | null)[] {
 }
 
 /** The geometry entry of a merged mesh. */
-export async function encodeGeometry({ materials, batches, bakedMap, lamplightScale, inside }: Geometry): Promise<Uint8Array> {
+export async function encodeGeometry({ materials, batches, baked }: Geometry, encodeFile: EncodeFile): Promise<Uint8Array> {
   await MeshoptEncoder.ready;
   const files: Uint8Array[] = [];
+  const light = baked?.kind === "light" && baked.map ? await encodeLight(baked.map, encodeFile) : [];
   const header: GeometryHeader = {
     materials,
     batches: batches.map((unordered) => {
@@ -95,10 +109,11 @@ export async function encodeGeometry({ materials, batches, bakedMap, lamplightSc
       });
       batch.position = batch.position.map((x, i) => x - centre[i % 3]);
       const arrays: GeometryHeader["batches"][number]["arrays"] = {};
-      for (const [name] of VERTEX_ARRAYS) {
-        const { bytes: size, filter, bits } = STORED[name];
+      for (const name of VERTEX_ARRAYS) {
         const array = batch[name];
         if (!array) continue;
+        const { filter, bits } = STORED[name];
+        const size = sizeOf(name, baked);
         const filtered =
           filter === "EXPONENTIAL" && array instanceof Float32Array
             ? MeshoptEncoder.encodeFilterExp(array, vertices, size, bits)
@@ -112,15 +127,16 @@ export async function encodeGeometry({ materials, batches, bakedMap, lamplightSc
       arrays.index = files.push(MeshoptEncoder.encodeIndexBuffer(bytes(batch.index), batch.index.length, 4)) - 1;
       return { material: batch.material, vertices, indices: batch.index.length, centre, arrays };
     }),
-    bakedMap,
-    lamplightScale,
-    inside,
+    baked:
+      baked?.kind === "light"
+        ? { kind: "light", map: baked.map && { width: baked.map.width, height: baked.map.height, files: light.map((file) => files.push(file) - 1) } }
+        : baked,
   };
   return gzip(pack(header, files));
 }
 
 /** A geometry entry's geometry. */
-export async function decodeGeometry(stored: Uint8Array): Promise<Omit<MergedData, "format" | "textures">> {
+export async function decodeGeometry(stored: Uint8Array, decodeFile: DecodeFile): Promise<Omit<MergedData, "format" | "textures">> {
   await MeshoptDecoder.ready;
   // The entry's version names this layout, so the header is one `encodeGeometry` wrote.
   const { header, files } = unpack<GeometryHeader>(await gunzip(stored));
@@ -128,7 +144,8 @@ export async function decodeGeometry(stored: Uint8Array): Promise<Omit<MergedDat
     const decoded = (name: VertexArray) => {
       const file = arrays[name];
       if (file === undefined) return null;
-      const { bytes: size, filter } = STORED[name];
+      const { filter } = STORED[name];
+      const size = sizeOf(name, header.baked);
       const target = new Uint8Array(vertices * size);
       MeshoptDecoder.decodeVertexBuffer(target, vertices, size, files[file], filter);
       return target;
@@ -151,13 +168,73 @@ export async function decodeGeometry(stored: Uint8Array): Promise<Omit<MergedDat
       materialId: ids && Uint16Array.from(new Uint32Array(ids.buffer)),
       bakedUv: shorts(decoded("bakedUv")),
       bakedBackUv: shorts(decoded("bakedBackUv")),
-      baked: decoded("baked"),
-      lamplight: decoded("lamplight"),
+      baked: floats(decoded("baked")),
+      bakedBack: floats(decoded("bakedBack")),
       index,
       origin: centre,
     };
   });
-  return { materials: header.materials, batches, bakedMap: header.bakedMap, lamplightScale: header.lamplightScale, inside: header.inside };
+  const { baked } = header;
+  if (baked?.kind !== "light") return { materials: header.materials, batches, baked };
+  const map = baked.map && {
+    width: baked.map.width,
+    height: baked.map.height,
+    texels: await decodeLight(
+      baked.map.files.map((file) => files[file]),
+      decodeFile,
+    ),
+  };
+  return { materials: header.materials, batches, baked: { kind: "light", map } };
+}
+
+/** The bytes per vertex array `name` stores of a vertex, baked values by what was `baked`. */
+function sizeOf(name: VertexArray, baked: { kind: "ao" | "light" } | null): number {
+  const { bytes } = STORED[name];
+  return name === "baked" || name === "bakedBack" ? bytes * channelsOf(baked?.kind ?? "ao") : bytes;
+}
+
+/**
+ * An inside's baked light as two lossless image files of shared exponents, as Radiance's RGBE: the lamplight's red,
+ * green and blue mantissas, then its exponent and the sky light's mantissa and exponent, a byte each, every texel
+ * opaque, as browsers decode it exactly. A value is its mantissa / 255 times 2 to its exponent less 128.
+ */
+async function encodeLight({ width, height, texels }: LightMap, encodeFile: EncodeFile): Promise<Uint8Array[]> {
+  const [lamp, rest] = [new Uint8Array(width * height * 4).fill(255), new Uint8Array(width * height * 4).fill(255)];
+  const shared = (values: number[]): [number, number[]] => {
+    const max = Math.max(...values);
+    if (!(max >= 2 ** -100)) return [0, values.map(() => 0)];
+    const exponent = Math.floor(Math.log2(max)) + 1;
+    return [exponent + 128, values.map((value) => Math.min(255, Math.round((value / 2 ** exponent) * 255)))];
+  };
+  for (let t = 0; t < width * height; t++) {
+    const [sky, red, green, blue] = Array.from(texels.subarray(4 * t, 4 * t + 4), DataUtils.fromHalfFloat);
+    const [lampExponent, mantissas] = shared([red, green, blue]);
+    const [skyExponent, [skyMantissa]] = shared([sky]);
+    lamp.set(mantissas, 4 * t);
+    rest.set([lampExponent, skyMantissa, skyExponent], 4 * t);
+  }
+  return Promise.all([lamp, rest].map((image) => encodeFile(image, width, height, "exact")));
+}
+
+async function decodeLight(files: Uint8Array[], decodeFile: DecodeFile): Promise<Uint16Array<ArrayBuffer>> {
+  const [lamp, rest] = await Promise.all(files.map(async (file) => pixelsOf(await decodeFile(file))));
+  // Each half float by its exponent and mantissa.
+  const halves = Uint16Array.from({ length: 1 << 16 }, (_, i) => DataUtils.toHalfFloat(Math.min(65504, ((i & 255) / 255) * 2 ** ((i >> 8) - 128))));
+  const texels = new Uint16Array(lamp.length);
+  for (let i = 0; i < lamp.length; i += 4) {
+    texels[i] = halves[(rest[i + 2] << 8) | rest[i + 1]];
+    for (let k = 0; k < 3; k++) texels[i + 1 + k] = halves[(rest[i] << 8) | lamp[i + k]];
+  }
+  return texels;
+}
+
+/** The RGBA8 texels of a decoded image file, read from a bitmap through a canvas, exact for an opaque one. */
+function pixelsOf(image: Uint8Array | ImageBitmap): Uint8Array {
+  if (image instanceof Uint8Array) return image;
+  const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+  if (!context) throw new Error("@drawcall/mesh: this browser cannot read an image's texels");
+  context.drawImage(image, 0, 0);
+  return new Uint8Array(context.getImageData(0, 0, image.width, image.height).data.buffer);
 }
 
 /** The colour of every texel of an image given its first level alone, if they all have one. */
@@ -168,17 +245,11 @@ export function fillOf(pixels: TextureImage["pixels"]): number[] | null {
   return Array.from(first.subarray(0, 4));
 }
 
-/**
- * The entry of `image`, as image files `encodeImage` writes of its kind: the baked map grey with one channel, exact with four, being given every level
- * given every level, exact, other linear data as data.
- */
-export async function encodeImage(
-  { pixels, ...image }: TextureImage,
-  encodeFile: (texels: Uint8Array, width: number, height: number, kind: ImageKind) => Promise<Uint8Array>,
-): Promise<Uint8Array> {
+/** The entry of `image`, as image files of its kind: the baked AO map grey, other colour as colour, linear data as data. */
+export async function encodeImage({ pixels, ...image }: TextureImage, encodeFile: EncodeFile): Promise<Uint8Array> {
   const [first] = pixels;
   if (!(first instanceof Uint8Array)) throw new Error("@drawcall/mesh: a decoded texture cannot be stored again");
-  const kind = image.channels === 1 ? "grey" : pixels.length > 1 ? "exact" : image.srgb ? "colour" : "data";
+  const kind = image.channels === 1 ? "grey" : image.srgb ? "colour" : "data";
   const files = await Promise.all(
     pixels.map((level, mip) => {
       if (!(level instanceof Uint8Array)) throw new Error("@drawcall/mesh: a decoded texture cannot be stored again");
@@ -190,7 +261,7 @@ export async function encodeImage(
 }
 
 /** The image of a texture entry, its files decoded. */
-export async function decodeImage(stored: Uint8Array, decodeFile: (file: Uint8Array) => Promise<Uint8Array<ArrayBuffer> | ImageBitmap>): Promise<TextureImage> {
+export async function decodeImage(stored: Uint8Array, decodeFile: DecodeFile): Promise<TextureImage> {
   // The entry's version names this layout, so the header is one `encodeImage` wrote.
   const { header, files } = unpack<ImageHeader>(stored);
   const { files: levels, ...image } = header;
