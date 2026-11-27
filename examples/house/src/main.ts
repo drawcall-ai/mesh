@@ -178,8 +178,8 @@ try {
   };
   /**
    * The GPU and the CPU time of a frame of `view`, medians over 9 runs of 20 frames of the animation loop drawn into a
-   * target, which renders the shadow map anew each frame as a page does: the GPU's from timestamp queries, NaN without
-   * them, and the CPU's the time `render` takes to record and submit a frame.
+   * target, which renders the shadow map anew each frame as a page does: the GPU's from timestamp queries of the last
+   * frame of a run, NaN without them, and the CPU's the time `render` takes to record and submit a frame.
    */
   const frameTime = (view: View) =>
     new Promise<{ gpu: number; cpu: number }>((resolve) => {
@@ -197,7 +197,8 @@ try {
         if (++frames < 20) return;
         waiting = true;
         void renderer.resolveTimestampsAsync("render").then((time) => {
-          gpu.push((time ?? NaN) / frames);
+          // Timestamp queries give the last frame's time.
+          gpu.push(time ?? NaN);
           cpu.push(recording / frames);
           [frames, recording, waiting] = [0, 0, false];
           if (gpu.length < 9) return;

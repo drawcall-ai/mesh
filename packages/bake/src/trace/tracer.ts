@@ -60,7 +60,7 @@ fn triangle(t: u32, origin: vec3f, direction: vec3f, tmax: f32) -> vec2f {
 // Whether the ray of key ray stops at triangle t: always where it is whole, else as often as its coverage, as a
 // triangle cut out by alpha testing stops rays where it is opaque.
 fn stops(t: u32, ray: vec2u) -> bool {
-  let share = coverage[t];
+  let share = abs(coverage[t]);
   return share >= 1.0 || f32(hash(vec3u(ray, t)) >> 8u) < share * 16777216.0;
 }
 
@@ -81,7 +81,8 @@ fn nearest(origin: vec3f, direction: vec3f, tmax: f32, ray: vec2u) -> vec2f {
       let first = links[2u * n];
       for (var t = first; t < first + count; t++) {
         let hit = triangle(t, origin, direction, tmax);
-        if (hit.x < best.x && stops(t, ray)) { best = hit; }
+        // The back of a double-sided triangle is in view, not the inside of a solid.
+        if (hit.x < best.x && stops(t, ray)) { best = vec2f(hit.x, select(0.0, hit.y, coverage[t] > 0.0)); }
       }
     } else {
       stack[top] = links[2u * n];

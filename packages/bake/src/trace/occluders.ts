@@ -1,6 +1,10 @@
 import type { BatchData } from "@drawcall/merge";
+import { DoubleSide } from "three/webgpu";
 
-/** Occluding triangles, nine coordinates each, and per triangle the share of rays meeting it that it stops. */
+/**
+ * Occluding triangles, nine coordinates each, and per triangle the share of rays meeting it that it stops, negative
+ * for a double-sided triangle, whose back is a surface in view rather than the inside of a solid.
+ */
 export interface Occluders {
   triangles: Float32Array;
   coverage: Float32Array;
@@ -30,11 +34,12 @@ export function occluders(batches: BatchData[], coverage: (Float32Array | null)[
     split([...corner(i), ...middle, ...corner(k)], share);
     split([...middle, ...corner(j), ...corner(k)], share);
   };
-  batches.forEach(({ position, index }, b) => {
+  batches.forEach(({ position, index, material }, b) => {
+    const facing = "state" in material && material.state.side === DoubleSide ? -1 : 1;
     for (let t = 0; t < index.length; t += 3)
       split(
         [index[t], index[t + 1], index[t + 2]].flatMap((v) => Array.from(position.subarray(3 * v, 3 * v + 3))),
-        coverage[b]?.[t / 3] ?? 1,
+        facing * (coverage[b]?.[t / 3] ?? 1),
       );
   });
   return { triangles: Float32Array.from(out), coverage: Float32Array.from(shares) };
