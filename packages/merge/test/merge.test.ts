@@ -19,18 +19,26 @@ import {
   type Object3D,
 } from "three/webgpu";
 import { afterAll, expect, test } from "vitest";
-import { encodeAll } from "./blocks.ts";
 import { checker, scene } from "./scene.ts";
 
 const renderer = new WebGPURenderer();
 await renderer.init();
 afterAll(() => renderer.dispose());
 
-const device = deviceOf(renderer);
-const format = blockFormatOf(device.features);
+const format = blockFormatOf(deviceOf(renderer).features);
+/**
+ * `object` merged, its textures blocks of zeros: these tests look at what merging makes, and the loader's tests at how
+ * textures are compressed and drawn.
+ */
 const merge = async (object: Object3D) => {
   const baked = await build(object, renderer);
-  return new MergedMesh({ ...baked, format, textures: await encodeAll(device, baked.images, format) });
+  const textures = baked.images.map(({ pixels, levels, opaque, ...image }) => {
+    // A 4x4 block takes 16 bytes, but 8 in BC4, for one channel.
+    const bytes = format === "bc7" && image.channels === 1 ? 8 : 16;
+    const size = (side: number, level: number) => Math.ceil(Math.max(1, side >> level) / 4);
+    return { ...image, levels: Array.from({ length: levels }, (_, level) => new Uint8Array(size(image.width, level) * size(image.height, level) * bytes)) };
+  });
+  return new MergedMesh({ ...baked, format, textures });
 };
 const triangles = (geometry: BufferGeometry) => (geometry.index?.count ?? 0) / 3;
 

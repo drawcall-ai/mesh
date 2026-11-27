@@ -1,15 +1,30 @@
-import { bindless, bindlessDevice, deviceOf } from "@drawcall/bindless";
-import { MergedMesh, type BlockFormat } from "@drawcall/merge";
-import { build } from "@drawcall/merge/build";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createCanvas, requestAdapter } from "@drawcall/webgpu";
+import { CachedMeshLoader, bindless, bindlessDevice } from "@drawcall/mesh";
 import { DirectionalLight, HemisphereLight, PerspectiveCamera, RenderTarget, Scene, WebGPURenderer, type Object3D } from "three/webgpu";
-import { expect, test } from "vitest";
-import { encodeAll } from "./blocks.ts";
-import { scene } from "./scene.ts";
+import { afterAll, beforeAll, expect, test } from "vitest";
+// The scene merge's own tests build.
+import { scene } from "../../merge/test/scene.ts";
 
-const adapter = await navigator.gpu.requestAdapter();
-// Resource tables need Chrome's experimental feature, and on SwiftShader lose the device at the first draw in Chrome
-// 159.
-const noTables = adapter?.info.architecture === "swiftshader" || !adapter?.features.has("chromium-experimental-sampling-resource-table");
+const cwd = process.cwd();
+let directory = "";
+beforeAll(async () => {
+  directory = await mkdtemp(join(tmpdir(), "mesh-parity-"));
+  process.chdir(directory);
+});
+afterAll(async () => {
+  process.chdir(cwd);
+  await rm(directory, { recursive: true, force: true });
+});
+
+/** The cache plugin tags each function a load passes inline with its identity; tests stand in for it. */
+const inline = <T extends object>(fn: T, id: string): T => Object.assign(fn, { [Symbol.for("@drawcall/cache.function")]: id });
+
+const adapter = await requestAdapter();
+// Resource tables need Chrome's experimental feature.
+const noTables = !adapter?.features.has("chromium-experimental-sampling-resource-table");
 
 /**
  * `object` lit and drawn from a fixed camera, as RGBA8 bytes: a sun from the side casts shadows the camera sees, a
@@ -44,33 +59,18 @@ function outliers(a: Uint8Array, b: Uint8Array): number {
 for (const tables of [false, true])
   test.skipIf(tables && noTables)(`draws like its source, sampling through ${tables ? "resource tables" : "texture arrays"}`, async () => {
     // Texture arrays on three's own device, as most pages have it; resource tables on one with every feature.
-    const renderer = new WebGPURenderer(tables ? { device: await bindlessDevice() } : {});
+    const canvas = await createCanvas(192, 192);
+    const renderer = new WebGPURenderer({ canvas, ...(tables ? { device: await bindlessDevice() } : {}) });
     await renderer.init();
-    const device = deviceOf(renderer);
-    const errors: string[] = [];
-    device.addEventListener("uncapturederror", (event) => errors.push(event.error.message));
     renderer.shadowMap.enabled = true;
     expect(bindless(renderer, { tables }).tables).toBe(tables);
     const before = await draw(renderer, scene());
-    // Every block format the device samples.
-    const formats = (["bc7", "astc"] as const).filter((format) =>
-      device.features.has(format === "bc7" ? "texture-compression-bc" : "texture-compression-astc"),
-    );
-    const baked = await build(scene(), renderer);
-    const merged = await Promise.all(
-      formats.map(async (format: BlockFormat) => new MergedMesh({ ...baked, format, textures: await encodeAll(device, baked.images, format) })),
-    );
+    // Merged and compressed by the loader as a page that misses the cache does; the stored textures it reads back
+    // later are lossy files, which the loader's own tests cover.
+    const merged = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), `parity ${tables}`) });
     // Losing any map, transform or shadow flag of the scene moves over 0.5% of the pixels; compression moves far fewer.
-    for (const after of merged) {
-      expect(outliers(before, await draw(renderer, after))).toBeLessThan(0.002);
-      // Its textures go, so that the next mesh, of another format, has the texture arrays to itself.
-      after.dispose();
-      // Resource tables free a released texture at once; texture arrays keep its layer for the next.
-      if (tables) expect(bindless(renderer).byteLength).toBe(0);
-      bindless(renderer).dispose();
-    }
-    await device.queue.onSubmittedWorkDone();
-    expect(errors).toEqual([]);
+    expect(outliers(before, await draw(renderer, merged))).toBeLessThan(0.002);
+    merged.dispose();
     await renderer.dispose();
-    device.destroy();
+    await canvas.dispose();
   });

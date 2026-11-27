@@ -8,9 +8,15 @@ importers:
 
   .:
     devDependencies:
+      '@vitest/browser-playwright':
+        specifier: ^4.1.11
+        version: 4.1.12(playwright@1.65.1)(vite@8.4.0(@types/node@24.19.4))(vitest@4.1.12)
       prettier:
         specifier: ^3.9.6
         version: 3.10.1
+      vitest:
+        specifier: ^4.1.11
+        version: 4.1.12(@types/node@24.19.4)(@vitest/browser-playwright@4.1.12)(vite@8.4.0(@types/node@24.19.4))
 
   examples/house:
     dependencies:
@@ -117,9 +123,6 @@ importers:
       '@webgpu/types':
         specifier: ^0.1.74
         version: 0.1.74
-      gputex:
-        specifier: ^0.16.0
-        version: 0.16.0(three@0.187.0)
       playwright:
         specifier: ^1.63.0
         version: 1.65.1
