@@ -1,4 +1,4 @@
-import type { Block, UnwrappedBatch } from "./unwrap.ts";
+import { rampTexels, type Ramp, type UnwrappedBatch } from "./unwrap.ts";
 
 /** The texels of a `width`×`height` AO map that bilinear filtering reads on charts, and where on their surfaces each lies. */
 export interface Texels {
@@ -6,25 +6,29 @@ export interface Texels {
   height: number;
   /** Each traced texel's index in the map, row by row from v = 0. */
   indices: Uint32Array;
-  /** Per traced texel x, y, z, then its unit normal, `offset` off the surface along it. */
+  /** Per traced texel the point of the surface it is traced at, x, y, z, then its unit normal. */
   points: Float32Array<ArrayBuffer>;
+  /** Per traced texel 1 where its surface is traced from both sides. */
+  bothSides: Uint8Array;
   /** Per texel of the map the chart it belongs to, or -1. */
   charts: Int32Array;
 }
 
 /**
  * The texels of the map that bilinear filtering reads on the charts of `batches`: those whose centre a triangle covers,
- * traced there, and those within a texel of one, traced at the point of the nearest triangle closest to their centre.
+ * traced there, and those within a texel of one, traced at the point of the nearest triangle closest to their centre;
+ * from both sides on the batches `twoSided` gives.
  */
-export function texelsOf(batches: UnwrappedBatch[], width: number, height: number, offset: number): Texels {
+export function texelsOf(batches: UnwrappedBatch[], width: number, height: number, twoSided: (batch: number) => boolean): Texels {
   // Per texel its distance in texels to the triangle it is traced on, and where in the points that sample sits.
   const distance = new Float32Array(width * height).fill(Infinity);
   const slot = new Int32Array(width * height).fill(-1);
   const charts = new Int32Array(width * height).fill(-1);
   const indices: number[] = [];
-  let points = new Float32Array(1 << 16);
+  let points = new Float32Array(6 << 13);
   const weights = new Float64Array(3);
-  for (const { batch, charts: triangleCharts } of batches) {
+  let bothSides = new Uint8Array(1 << 13);
+  for (const [batchIndex, { batch, charts: triangleCharts }] of batches.entries()) {
     const { position: p, normal: n, aoUv, index } = batch;
     if (!aoUv) continue;
     for (let t = 0; t < index.length / 3; t++) {
@@ -56,6 +60,9 @@ export function texelsOf(batches: UnwrappedBatch[], width: number, height: numbe
               const grown = new Float32Array(points.length * 2);
               grown.set(points);
               points = grown;
+              const grownSides = new Uint8Array(bothSides.length * 2);
+              grownSides.set(bothSides);
+              bothSides = grownSides;
             }
           }
           const [wa, wb, wc] = weights;
@@ -67,13 +74,21 @@ export function texelsOf(batches: UnwrappedBatch[], width: number, height: numbe
           points[o + 3] = nx / length;
           points[o + 4] = ny / length;
           points[o + 5] = nz / length;
-          points[o] = wa * p[3 * a] + wb * p[3 * b] + wc * p[3 * c] + (offset * nx) / length;
-          points[o + 1] = wa * p[3 * a + 1] + wb * p[3 * b + 1] + wc * p[3 * c + 1] + (offset * ny) / length;
-          points[o + 2] = wa * p[3 * a + 2] + wb * p[3 * b + 2] + wc * p[3 * c + 2] + (offset * nz) / length;
+          points[o] = wa * p[3 * a] + wb * p[3 * b] + wc * p[3 * c];
+          points[o + 1] = wa * p[3 * a + 1] + wb * p[3 * b + 1] + wc * p[3 * c + 1];
+          points[o + 2] = wa * p[3 * a + 2] + wb * p[3 * b + 2] + wc * p[3 * c + 2];
+          bothSides[slot[texel]] = twoSided(batchIndex) ? 1 : 0;
         }
     }
   }
-  return { width, height, indices: Uint32Array.from(indices), points: points.slice(0, indices.length * 6), charts };
+  return {
+    width,
+    height,
+    indices: Uint32Array.from(indices),
+    points: points.slice(0, indices.length * 6),
+    bothSides: bothSides.slice(0, indices.length),
+    charts,
+  };
 }
 
 /**
@@ -126,39 +141,27 @@ function side(k: number, x: number, y: number, ux: number, uy: number, vx: numbe
 const FILL = 8;
 
 /**
- * The AO map's mip levels, `levels` of them, from the traced texels: per texel its AO and the share of its rays that
- * met a back face first, as `Tracer.trace` gives them, and the white and the black block of `blockSize` texels at
- * `blocks`. The visible texels are first smoothed within their chart. Texels inside solids, whose AO was traced from
- * within, and the padding around charts then take the mean of their known neighbours of the same chart, spreading a
+ * The AO map's mip levels, `levels` of them, from the traced texels, per texel its AO or NaN inside a solid, as
+ * `Tracer.trace` gives them, and the ramp at `ramp`. The visible texels are first smoothed within their chart. Texels
+ * inside solids and the padding around charts then take the mean of their known neighbours of the same chart, spreading a
  * few texels: the visible surface next to a buried one carries its AO rather than black. Each coarser level averages
  * each texel's chart alone, its chart the one most of the texels it covers belong to, and fills its padding again.
  * Texels no visible one reaches, such as charts wholly inside solids, are 1, which costs the stored map nothing.
  */
-export function aoMapOf(
-  { width, height, indices, charts }: Texels,
-  traced: Float32Array,
-  hidden: number,
-  blocks: Record<Block, [number, number]>,
-  blockSize: number,
-  levels: number,
-): Uint8Array[] {
+export function aoMapOf({ width, height, indices, charts }: Texels, traced: Float32Array, ramp: Ramp, levels: number): Uint8Array[] {
   let level: Level = { width, height, ao: new Float32Array(width * height).fill(1), known: new Uint8Array(width * height), charts: charts.slice() };
   indices.forEach((texel, i) => {
-    if (traced[2 * i + 1] >= hidden) return;
-    level.ao[texel] = traced[2 * i];
+    if (Number.isNaN(traced[i])) return;
+    level.ao[texel] = traced[i];
     level.known[texel] = 1;
   });
-  // Each block as a chart of its own, of its AO.
+  // The ramp as a chart of its own.
   let chart = 0;
   for (const c of charts) chart = Math.max(chart, c + 1);
-  for (const [which, [x0, y0]] of Object.entries(blocks)) {
-    for (let y = y0; y < y0 + blockSize; y++)
-      for (let x = x0; x < x0 + blockSize; x++) {
-        level.ao[y * width + x] = which === "white" ? 1 : 0;
-        level.known[y * width + x] = 1;
-        level.charts[y * width + x] = chart;
-      }
-    chart++;
+  for (const { texel, ao } of rampTexels(ramp, width)) {
+    level.ao[texel] = ao;
+    level.known[texel] = 1;
+    level.charts[texel] = chart;
   }
   smooth(level);
   fill(level, FILL);

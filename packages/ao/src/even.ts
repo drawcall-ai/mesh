@@ -7,25 +7,26 @@ const DARK = 4 / 255;
 const [PER_RADIUS, MOST] = [4, 8];
 
 /**
- * Per receiver, its triangles, of those `open` leaves, that every sample traces dark and in view, as on the undersides
- * of tiles: their AO is about 0 throughout, which a black block holds for them all. The samples lie on a lattice over
- * each triangle, its corners and sides included, which a face it meets or open air brightens first; one is taken per
- * quarter radius along its longest side. Hidden samples, inside a solid by the share of rays meeting back faces past
- * `hidden`, keep a triangle charted, as part of it may yet show.
+ * Per receiver, its triangles of those `sampled` gives whose AO is even throughout, with that AO: 0 for those every
+ * sample traces dark and in view, as on the undersides of tiles, and 1 for those every sample traces inside a solid,
+ * whose AO never shows. The samples lie on a lattice over each triangle, its corners and sides included, which a face
+ * it meets or open air brightens first; one is taken per quarter `radius` along its longest side. A triangle partly
+ * inside and partly dark is neither, as its visible part may not be dark throughout. Receivers `twoSided` gives are
+ * traced from both sides.
  */
-export async function darkTriangles(
+export async function evenTriangles(
   receivers: BatchData[],
-  open: Set<number>[],
+  sampled: (batch: number, triangle: number) => boolean,
+  twoSided: (batch: number) => boolean,
   tracer: Tracer,
   radius: number,
-  offset: number,
-  hidden: number,
-): Promise<Set<number>[]> {
+): Promise<Map<number, number>[]> {
   const points: number[] = [];
+  const sides: boolean[] = [];
   // Per receiver and triangle, where its samples start among the points and how many it has.
   const samples: [number, number][][] = receivers.map(({ position: p, normal: n, index }, b) =>
     Array.from({ length: index.length / 3 }, (_, t): [number, number] => {
-      if (open[b].has(t)) return [0, 0];
+      if (!sampled(b, t)) return [0, 0];
       const v = [index[3 * t], index[3 * t + 1], index[3 * t + 2]];
       const longest = Math.max(...[0, 1, 2].map((q) => Math.hypot(...[0, 1, 2].map((k) => p[3 * v[q] + k] - p[3 * v[(q + 1) % 3] + k]))));
       const steps = Math.min(MOST, Math.max(1, Math.ceil((longest / radius) * PER_RADIUS)));
@@ -35,20 +36,27 @@ export async function darkTriangles(
           const w = [i / steps, j / steps, (steps - i - j) / steps];
           const normal = [0, 1, 2].map((k) => w[0] * n[3 * v[0] + k] + w[1] * n[3 * v[1] + k] + w[2] * n[3 * v[2] + k]);
           const length = Math.hypot(...normal) || 1;
-          for (let k = 0; k < 3; k++) points.push(w[0] * p[3 * v[0] + k] + w[1] * p[3 * v[1] + k] + w[2] * p[3 * v[2] + k] + (offset * normal[k]) / length);
+          for (let k = 0; k < 3; k++) points.push(w[0] * p[3 * v[0] + k] + w[1] * p[3 * v[1] + k] + w[2] * p[3 * v[2] + k]);
           for (let k = 0; k < 3; k++) points.push(normal[k] / length);
+          sides.push(twoSided(b));
         }
       return [first, points.length / 6 - first];
     }),
   );
-  const traced = await tracer.trace(Float32Array.from(points), radius);
+  const traced = await tracer.trace(points, (point) => sides[point]);
   return samples.map((triangles) => {
-    const dark = new Set<number>();
+    const even = new Map<number, number>();
     triangles.forEach(([first, count], t) => {
       if (!count) return;
-      for (let s = first; s < first + count; s++) if (traced[2 * s] >= DARK || traced[2 * s + 1] >= hidden) return;
-      dark.add(t);
+      let [dark, inside] = [true, true];
+      for (let s = first; s < first + count; s++) {
+        const hides = Number.isNaN(traced[s]);
+        dark &&= !hides && traced[s] < DARK;
+        inside &&= hides;
+      }
+      if (dark) even.set(t, 0);
+      else if (inside) even.set(t, 1);
     });
-    return dark;
+    return even;
   });
 }

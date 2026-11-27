@@ -109,7 +109,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
         loaded = urls;
         if (!options) return build(object, renderer);
         const { bakeAO } = await import("@drawcall/ao");
-        return build(object, renderer, (batches) => bakeAO(batches, deviceOf(renderer), options));
+        return build(object, renderer, (batches, coverage) => bakeAO(batches, coverage, deviceOf(renderer), options));
       }),
     );
     const save = async () => {

@@ -1,9 +1,16 @@
 import { bvhOf } from "./bvh.ts";
+import type { Occluders } from "./occluders.ts";
 
 /** Rays per point, cosine-weighted over the hemisphere around its normal. */
 const RAYS = 128;
 /** Points per dispatch, so that no single dispatch runs long enough for a GPU watchdog to reset the device. */
 const CHUNK = 1 << 16;
+/** Points per set of GPU buffers, which bounds the memory a trace takes. */
+const CALL = 1 << 20;
+/** How far off its surface, as a share of the radius, a point traces, so as not to meet its own surface. */
+const OFFSET = 0.0005;
+/** The share of a point's rays meeting a back face first past which it lies inside a solid, hidden. */
+const HIDDEN = 0.5;
 const WORKGROUP = 64;
 
 const SHADER = /* wgsl */ `
@@ -16,6 +23,7 @@ struct Params { first: u32, count: u32, radius: f32 }
 @group(0) @binding(4) var<storage, read> points: array<f32>;
 @group(0) @binding(5) var<storage, read> directions: array<vec4f>;
 @group(0) @binding(6) var<storage, read_write> traced: array<vec2f>;
+@group(0) @binding(7) var<storage, read> coverage: array<f32>;
 
 fn vertex(t: u32, c: u32) -> vec3f {
   let i = 9u * t + 3u * c;
@@ -49,9 +57,16 @@ fn triangle(t: u32, origin: vec3f, direction: vec3f, tmax: f32) -> vec2f {
   return vec2f(select(tmax + 1.0, d, u >= 0.0 && v >= 0.0 && u + v <= 1.0 && d > 0.0), select(0.0, 1.0, det < 0.0));
 }
 
-// The distance to the nearest triangle along the ray within tmax, or tmax + 1 for none, and whether the ray meets
-// its back.
-fn nearest(origin: vec3f, direction: vec3f, tmax: f32) -> vec2f {
+// Whether the ray of key ray stops at triangle t: always where it is whole, else as often as its coverage, as a
+// triangle cut out by alpha testing stops rays where it is opaque.
+fn stops(t: u32, ray: vec2u) -> bool {
+  let share = coverage[t];
+  return share >= 1.0 || f32(hash(vec3u(ray, t)) >> 8u) < share * 16777216.0;
+}
+
+// The distance to the nearest triangle along the ray of key ray within tmax that stops it, or tmax + 1 for none,
+// and whether the ray meets its back.
+fn nearest(origin: vec3f, direction: vec3f, tmax: f32, ray: vec2u) -> vec2f {
   let inverse = 1.0 / direction;
   var best = vec2f(tmax + 1.0, 0.0);
   var stack: array<u32, 64>;
@@ -66,7 +81,7 @@ fn nearest(origin: vec3f, direction: vec3f, tmax: f32) -> vec2f {
       let first = links[2u * n];
       for (var t = first; t < first + count; t++) {
         let hit = triangle(t, origin, direction, tmax);
-        if (hit.x < best.x) { best = hit; }
+        if (hit.x < best.x && stops(t, ray)) { best = hit; }
       }
     } else {
       stack[top] = links[2u * n];
@@ -110,7 +125,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   for (var r = 0u; r < ${RAYS}u; r++) {
     let d = directions[r].xyz;
     let direction = normalize(tangent * d.x + bitangent * d.y + normal * d.z);
-    let hit = nearest(origin, direction, params.radius);
+    let hit = nearest(origin, direction, params.radius, vec2u(i, r));
     if (hit.x <= params.radius) {
       occluded += 1.0;
       back += hit.y;
@@ -141,22 +156,23 @@ function directions(): Float32Array<ArrayBuffer> {
  */
 export class Tracer {
   private readonly pipeline: GPUComputePipeline;
-  /** The BVH's bounds, links and triangles, and the ray directions. */
+  /** The BVH's bounds, links and triangles, the ray directions, and the triangles' coverage in leaf order. */
   private readonly scene: GPUBuffer[];
 
   constructor(
     private readonly device: GPUDevice,
-    /** Nine coordinates per triangle. */
-    occluders: Float32Array,
+    { triangles, coverage }: Occluders,
+    /** How far occluders darken a point. */
+    private readonly radius: number,
   ) {
-    const bvh = bvhOf(occluders);
+    const bvh = bvhOf(triangles);
     const upload = (data: Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>) => {
       // A storage binding takes at least 4 bytes, so a scene without occluders binds one zero.
       const buffer = device.createBuffer({ size: Math.max(4, data.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
       device.queue.writeBuffer(buffer, 0, data);
       return buffer;
     };
-    this.scene = [upload(bvh.bounds), upload(bvh.links), upload(bvh.triangles), upload(directions())];
+    this.scene = [upload(bvh.bounds), upload(bvh.links), upload(bvh.triangles), upload(directions()), upload(Float32Array.from(bvh.order, (t) => coverage[t]))];
     this.pipeline = device.createComputePipeline({
       label: "@drawcall/mesh ao",
       layout: "auto",
@@ -165,10 +181,41 @@ export class Tracer {
   }
 
   /**
-   * Per point of `points` (x, y, z, and a unit normal nx, ny, nz each) two values: its AO within `radius`, from 0
-   * (occluded) to 1, and the share of its rays that meet a back face first, as from inside a solid.
+   * Per point of `points`, a point of a surface and its unit normal (x, y, z, nx, ny, nz each), its AO from 0
+   * (occluded) to 1, or NaN where it lies inside a solid, as most of its rays meet back faces first. Points
+   * `twoSided` gives are traced from both sides of their surface and take the brighter side of those not inside a
+   * solid: a double-sided surface shows the side that faces open air, whichever way its normal points.
    */
-  async trace(points: Float32Array<ArrayBuffer>, radius: number): Promise<Float32Array> {
+  async trace(points: ArrayLike<number>, twoSided: (point: number) => boolean = () => false): Promise<Float32Array> {
+    const count = points.length / 6;
+    const offset = this.radius * OFFSET;
+    // Each side as a ray origin off the surface, and the side's normal.
+    const sides: number[] = [];
+    const origins = new Float32Array(count * 12);
+    let traced = 0;
+    for (let i = 0; i < count; i++)
+      for (const facing of twoSided(i) ? [1, -1] : [1]) {
+        for (let k = 0; k < 3; k++) {
+          const n = facing * points[6 * i + 3 + k];
+          origins[6 * traced + k] = points[6 * i + k] + offset * n;
+          origins[6 * traced + 3 + k] = n;
+        }
+        sides.push(i);
+        traced++;
+      }
+    const rays = new Float32Array(traced * 2);
+    for (let first = 0; first < traced; first += CALL) rays.set(await this.traceCall(origins.slice(first * 6, Math.min(traced, first + CALL) * 6)), first * 2);
+    const ao = new Float32Array(count).fill(NaN);
+    sides.forEach((i, side) => {
+      if (rays[2 * side + 1] >= HIDDEN) return;
+      ao[i] = Number.isNaN(ao[i]) ? rays[2 * side] : Math.max(ao[i], rays[2 * side]);
+    });
+    return ao;
+  }
+
+  /** Per ray origin and normal of `points`, its AO and the share of its rays that meet a back face first, in one set of GPU buffers. */
+  private async traceCall(points: Float32Array<ArrayBuffer>): Promise<Float32Array> {
+    const { radius } = this;
     const count = points.length / 6;
     if (!count) return new Float32Array(0);
     const { device } = this;
@@ -178,10 +225,10 @@ export class Tracer {
     const params = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     try {
       device.queue.writeBuffer(input, 0, points);
-      const [bounds, links, triangles, rays] = this.scene;
+      const [bounds, links, triangles, rays, coverage] = this.scene;
       const group = device.createBindGroup({
         layout: this.pipeline.getBindGroupLayout(0),
-        entries: [params, bounds, links, triangles, input, rays, output].map((buffer, binding) => ({ binding, resource: { buffer } })),
+        entries: [params, bounds, links, triangles, input, rays, output, coverage].map((buffer, binding) => ({ binding, resource: { buffer } })),
       });
       // A submission per chunk, each after its parameters, which the queue writes in order.
       for (let first = 0; first < count; first += CHUNK) {

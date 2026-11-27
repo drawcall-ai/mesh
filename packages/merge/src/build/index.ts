@@ -10,12 +10,16 @@ import {
 } from "three/webgpu";
 import type { AOMapData, BakedData, BatchData, TextureImage } from "../data.ts";
 import { bake } from "./bake.ts";
+import { coverageOf } from "./coverage.ts";
 import { BatchBuilder } from "./batch.ts";
 import { TableBuilder, inTable, json, stateOf } from "./table.ts";
 import { partsOf } from "./parts.ts";
 
-/** Bakes ambient occlusion into a map over merged batches, which it returns unwrapped into the map. */
-export type Occlude = (batches: BatchData[]) => Promise<{ batches: BatchData[]; aoMap: AOMapData }>;
+/**
+ * Bakes ambient occlusion into a map over merged batches, which it returns unwrapped into the map; `coverage` gives
+ * per batch the share of each triangle that alpha testing keeps, or null for a batch of whole triangles.
+ */
+export type Occlude = (batches: BatchData[], coverage: (Float32Array | null)[]) => Promise<{ batches: BatchData[]; aoMap: AOMapData }>;
 
 /**
  * Merge `object`'s meshes into batches in world space: one per pipeline state of the table's materials, which hold
@@ -39,7 +43,10 @@ export async function build(object: Object3D, renderer: WebGPURenderer, occlude?
       // three lights a normal map by a geometry's tangents where it has them: such parts draw in a batch that keeps
       // them.
       const tangents = material.normalMap !== null && part.geometry.getAttribute("tangent") !== undefined;
-      batch(`table ${JSON.stringify(state)} ${tangents}`, () => new BatchBuilder({ state }, tangents)).add(part, table.idOf(material, castShadow, receiveShadow));
+      batch(`table ${JSON.stringify(state)} ${tangents}`, () => new BatchBuilder({ state }, tangents)).add(
+        part,
+        table.idOf(material, castShadow, receiveShadow),
+      );
     } else {
       const kept = () => ({ kept: keptJSON(material, part.name, batches.size), castShadow, receiveShadow });
       batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept(), false)).add(part, 0);
@@ -47,7 +54,6 @@ export async function build(object: Object3D, renderer: WebGPURenderer, occlude?
   }
   table.fillDefaults();
   const built = [...batches.values()].map((builder) => builder.build(table.recipes.length > 0));
-  const occluded = occlude ? await occlude(built) : { batches: built, aoMap: null };
   const images: TextureImage[] = [];
   for (const recipe of table.recipes) {
     const { srgb, size, mipmapped, sampler } = recipe;
@@ -60,6 +66,12 @@ export async function build(object: Object3D, renderer: WebGPURenderer, occlude?
     for (let i = 3; i < pixels.length && opaque; i += 4) opaque = pixels[i] === 255;
     images.push({ name, srgb, width: size, height: size, channels: 4, sampler, levels: mipmapped ? fullChain(size, size) : 1, opaque, pixels: [pixels] });
   }
+  const occluded = occlude
+    ? await occlude(
+        built,
+        built.map((batch) => coverageOf(batch, table.materials, images)),
+      )
+    : { batches: built, aoMap: null };
   const { aoMap } = occluded;
   if (aoMap) {
     const { width, height, levels } = aoMap;

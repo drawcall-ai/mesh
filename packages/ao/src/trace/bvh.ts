@@ -12,6 +12,8 @@ export interface BVH {
   links: Uint32Array<ArrayBuffer>;
   /** The triangles in leaf order, nine coordinates each. */
   triangles: Float32Array<ArrayBuffer>;
+  /** Per triangle in leaf order, the triangle of the input it is. */
+  order: Uint32Array;
 }
 
 /** A BVH over `triangles`, nine coordinates each, split at the median centroid along each node's widest axis. */
@@ -57,5 +59,5 @@ export function bvhOf(triangles: Float32Array): BVH {
   build(0, count);
   const ordered = new Float32Array(triangles.length);
   order.forEach((t, i) => ordered.set(triangles.subarray(9 * t, 9 * t + 9), 9 * i));
-  return { bounds: Float32Array.from(bounds), links: Uint32Array.from(links), triangles: ordered };
+  return { bounds: Float32Array.from(bounds), links: Uint32Array.from(links), triangles: ordered, order };
 }

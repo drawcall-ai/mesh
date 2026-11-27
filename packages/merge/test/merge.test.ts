@@ -109,3 +109,16 @@ test("merges a mesh of one material whole, whatever its geometry's groups, as th
   const merged = await merge(new Group().add(new Mesh(grouped, new MeshStandardMaterial())));
   expect(merged.children.map((child) => (child instanceof Mesh ? triangles(child.geometry) : 0))).toEqual([12]);
 });
+
+test("tells the AO bake how much of each alpha-tested triangle alpha testing keeps", async () => {
+  let shares: (Float32Array | null)[] = [];
+  await build(scene(), renderer, async (batches, coverage) => {
+    shares = coverage;
+    return { batches, aoMap: { width: 16, height: 16, levels: [new Uint8Array(256)] } };
+  });
+  // The two leaves, whose map is a checker of opaque and clear squares; the other batches test no alpha.
+  const cut = shares.filter((share) => share !== null);
+  expect(shares).toHaveLength(6);
+  expect(cut).toHaveLength(2);
+  for (const share of cut) for (const kept of share) expect(kept).toBeCloseTo(0.5, 1);
+});

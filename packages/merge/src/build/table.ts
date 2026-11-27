@@ -177,7 +177,11 @@ export class TableBuilder {
       aoMapIntensity: material.aoMapIntensity,
       // A standard material reflects as a physical one of these.
       ...(material instanceof MeshPhysicalMaterial
-        ? { ior: material.ior, specularIntensity: material.specularIntensity, specularColor: [material.specularColor.r, material.specularColor.g, material.specularColor.b] }
+        ? {
+            ior: material.ior,
+            specularIntensity: material.specularIntensity,
+            specularColor: [material.specularColor.r, material.specularColor.g, material.specularColor.b],
+          }
         : { ior: 1.5, specularIntensity: 1, specularColor: [1, 1, 1] }),
       alphaTest: material.alphaTest,
       castShadow,

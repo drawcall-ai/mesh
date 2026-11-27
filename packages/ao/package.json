@@ -15,6 +15,9 @@
   "dependencies": {
     "@drawcall/merge": "workspace:*"
   },
+  "peerDependencies": {
+    "three": ">=0.187.0 <0.188.0"
+  },
   "devDependencies": {
     "@types/three": "^0.187.0",
     "@vitest/browser-playwright": "^4.1.11",

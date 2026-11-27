@@ -24,7 +24,6 @@ export class BatchBuilder {
     this.table = "state" in material;
   }
 
-
   /** The batch's arrays; where the table has textures, every vertex of a table batch has a uv, which only they read. */
   build(tableTextured: boolean): BatchData {
     return {
