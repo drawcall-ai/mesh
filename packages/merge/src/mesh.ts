@@ -1,4 +1,4 @@
-import { Fn, attribute, float, frontFacing, mix, select, uint, uniform } from "three/tsl";
+import { Fn, attribute, float, frontFacing, mix, select, uniform, vec2 } from "three/tsl";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -51,12 +51,10 @@ export class MergedMesh extends Group {
     );
     this.materials = merged.materials.map(({ name, userData }) => ({ name, userData }));
     // The AO map's at each fragment, times the corner AO each vertex carries above its material ID, of the side drawn:
-    // the front's low byte or the back's high one.
-    const corner = attribute<"uint">("materialAO", "uint")
-      .shiftRight(select(frontFacing, uint(16), uint(24)))
-      .bitAnd(255)
-      .toFloat()
-      .div(255);
+    // the front's low byte or the back's high one, unpacked for each vertex, as integers pass to fragments unblended.
+    const packed = attribute<"uint">("materialAO", "uint");
+    const corners = vec2(packed.shiftRight(16).bitAnd(255).toFloat(), packed.shiftRight(24).toFloat()).div(255).toVarying("cornerAO");
+    const corner = select(frontFacing, corners.x, corners.y);
     // Where in the map: a double-sided batch's backs have places of their own.
     const at = Fn((builder) =>
       builder.geometry.hasAttribute("bakedBackUv")

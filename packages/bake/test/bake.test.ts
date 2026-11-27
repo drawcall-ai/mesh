@@ -152,6 +152,19 @@ test("gives a finely tessellated model its AO at its corners, with no charts of 
   // Open above, darker where it meets the floor.
   expect(mean(ao.filter(({ y }) => y > 0.45))).toBeGreaterThan(0.9);
   expect(mean(ao.filter(({ y }) => y < 0.03))).toBeLessThan(0.5);
+  // The ball's vertices split on its uv seam, at one position and normal, take one AO.
+  const seen = new Map<string, number>();
+  let split = 0;
+  for (const { x, y, z, v } of vertices(baked)) {
+    const key = [x, y, z].map((c) => Math.round(c * 1e5)).join() + [...baked.normal.subarray(3 * v, 3 * v + 3)].map((c) => Math.round(c * 1e3)).join();
+    const other = seen.get(key);
+    if (other === undefined) seen.set(key, v);
+    else if (Math.round(x * 1e3) !== 0 || Math.round(z * 1e3) !== 0) {
+      split++;
+      expect(aoAt(map, baked, v)).toBe(aoAt(map, baked, other));
+    }
+  }
+  expect(split).toBeGreaterThan(50);
   // The floor still has texels of its own, dark at the ball's foot.
   expect(aoAtPoint(map, batches[0], 0.26, 0)).toBeLessThan(0.75);
 });
