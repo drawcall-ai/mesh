@@ -23,12 +23,19 @@ export const browser: Platform = {
   async encodeFile(texels, width, height, kind) {
     const canvas = new OffscreenCanvas(width, height);
     context(canvas).putImageData(new ImageData(new Uint8ClampedArray(texels), width, height), 0, 0);
-    const blob = await canvas.convertToBlob({ type: "image/webp", quality: kind === "colour" ? 0.75 : 0.76 });
+    const blob = await canvas.convertToBlob({ type: "image/webp", quality: kind === "colour" ? 0.75 : kind === "data" ? 0.9 : 0.76 });
     return new Uint8Array(await blob.arrayBuffer());
   },
   // A bitmap of the file's values as they are, without colour management or colour multiplied by alpha, which the GPU
   // takes as it is.
-  decodeFile: (file) => createImageBitmap(new Blob([new Uint8Array(file)]), { colorSpaceConversion: "none", premultiplyAlpha: "none" }),
+  decodeFile: (file, flipped) =>
+    createImageBitmap(new Blob([new Uint8Array(file)]), {
+      colorSpaceConversion: "none",
+      premultiplyAlpha: "none",
+      imageOrientation: flipped ? "flipY" : "from-image",
+    }),
+  // A page that merges for itself encodes every texture: comparing its source files texel by texel would take long.
+  sourceFile: async () => null,
 };
 
 function context(canvas: OffscreenCanvas): OffscreenCanvasRenderingContext2D {

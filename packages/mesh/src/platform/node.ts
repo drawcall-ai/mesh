@@ -31,20 +31,32 @@ export const node: Platform = {
     sessions = run.catch(() => {});
     return run;
   },
-  // Lossy WebP subsamples colour differences, which data channels, varying apart from each other, are full of: they get
-  // its sharper conversion to YUV, and the grey AO map keeps its one channel alone.
+  // Lossy WebP subsamples colour differences, which data channels, varying apart from each other, are full of: data
+  // repacked from several sources gets its sharper conversion to YUV and a high quality, and the grey AO map keeps its
+  // one channel alone.
   async encodeFile(texels, width, height, kind) {
     const image = sharp(texels, { raw: { width, height, channels: 4 } });
     const file =
       kind === "grey"
         ? image.extractChannel(0).webp({ quality: 76, effort: 4 })
-        : image.webp(kind === "colour" ? { quality: 75, alphaQuality: 100, effort: 4 } : { quality: 76, alphaQuality: 100, smartSubsample: true, effort: 4 });
+        : image.webp(kind === "colour" ? { quality: 75, alphaQuality: 100, effort: 4 } : { quality: 90, alphaQuality: 100, smartSubsample: true, effort: 4 });
     return new Uint8Array(await file.toBuffer());
   },
-  async decodeFile(file) {
-    const { data, info } = await sharp(file).toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-    if (info.channels !== 4) throw new Error(`@drawcall/mesh: a stored texture decoded to ${info.channels} channels, not 4`);
-    // Off sharp's pooled buffer, which may be shared.
-    return Uint8Array.from(data);
+  async decodeFile(file, flipped) {
+    return (await texels(file, flipped)).texels;
+  },
+  async sourceFile(url) {
+    const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+    return { bytes, ...(await texels(bytes, false)) };
   },
 };
+
+/** `file` decoded to RGBA8 texels, upside down if `flipped`, with its size. */
+async function texels(file: Uint8Array, flipped: boolean): Promise<{ texels: Uint8Array<ArrayBuffer>; width: number; height: number }> {
+  let image = sharp(file).toColourspace("srgb").ensureAlpha();
+  if (flipped) image = image.flip();
+  const { data, info } = await image.raw().toBuffer({ resolveWithObject: true });
+  if (info.channels !== 4) throw new Error(`@drawcall/mesh: a texture file decoded to ${info.channels} channels, not 4`);
+  // Off sharp's pooled buffer, which may be shared.
+  return { texels: Uint8Array.from(data), width: info.width, height: info.height };
+}

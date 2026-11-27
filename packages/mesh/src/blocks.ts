@@ -27,14 +27,18 @@ fn fragment(in: Varyings) -> @location(0) vec4f {
 }
 `;
 
+/** Images encoded at once. */
+const RUNNING = 8;
+
 /** gputex's encoders and a mip pipeline per view format on one device, until `destroy`. */
 export class BlockEncoder {
   /** The block format every table texture is encoded in. */
   readonly format: BlockFormat;
   private readonly encoders = new Map<"bc7" | "bc4" | "astc", Encoder>();
   private readonly sampler: GPUSampler;
-  /** The encode under way, which the next waits for. */
-  private queue: Promise<unknown> = Promise.resolve();
+  /** How many encodes are under way, and the starts of those waiting for one to end. */
+  private running = 0;
+  private readonly waiting: (() => void)[] = [];
 
   private constructor(
     private readonly device: GPUDevice,
@@ -60,12 +64,20 @@ export class BlockEncoder {
 
   /**
    * `image` as GPU blocks: each of its mip levels, those it is given uploaded and the rest averaged from the last.
-   * Images encode one at a time, in the order asked, which bounds the GPU memory a load takes.
+   * Up to RUNNING images encode at once, their work submitted back to back and their blocks read back side by side
+   * rather than one round trip after another; the cap bounds the GPU memory a load takes.
    */
-  encode(image: TextureImage): Promise<TextureData> {
-    const encoded = this.queue.then(() => this.encodeNow(image));
-    this.queue = encoded.catch(() => {});
-    return encoded;
+  async encode(image: TextureImage): Promise<TextureData> {
+    // A finished encode hands its place to the next waiting.
+    if (this.running === RUNNING) await new Promise<void>((start) => this.waiting.push(start));
+    else this.running++;
+    try {
+      return await this.encodeNow(image);
+    } finally {
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.running--;
+    }
   }
 
   private async encodeNow({ pixels, levels, opaque, ...image }: TextureImage): Promise<TextureData> {

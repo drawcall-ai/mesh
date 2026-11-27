@@ -3,8 +3,8 @@ import { resolveAO, type AOOptions } from "@drawcall/ao/options";
 import { deviceOf } from "@drawcall/bindless";
 import { MergedMesh } from "@drawcall/merge";
 import { BlockEncoder } from "./blocks.ts";
-import { Loader, type LoadingManager, type Object3D } from "three/webgpu";
-import { decodeGeometry, decodeImage, encodeGeometry, encodeImage } from "./codec.ts";
+import { Cache, Loader, type LoadingManager, type Object3D } from "three/webgpu";
+import { decodeGeometry, decodeImage, encodeGeometry, encodeImage, fillOf } from "./codec.ts";
 import { browser } from "./platform/browser.ts";
 import type { Platform } from "./platform/platform.ts";
 
@@ -76,19 +76,24 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     device: Promise<GPUDevice>,
     encoder: Promise<BlockEncoder>,
   ): Promise<MergedMesh> {
-    const { session, encodeFile, decodeFile } = this.platform;
+    const { session, encodeFile, decodeFile, sourceFile } = this.platform;
     const geometryEntry = this.entry({ source, ao: options, part: "geometry" });
     const textureEntry = (index: number) => this.entry({ source, ao: options, part: "texture", index });
     const geometry = await geometryEntry.load();
     if (geometry) {
       const stored = await decodeGeometry(geometry);
-      // The textures download side by side, each compressed as soon as its files decode.
-      const loads = Array.from({ length: stored.textures }, (_, index) => textureEntry(index).load());
+      // The textures download side by side, each compressed as soon as its files decode; those of a single colour
+      // are made here.
+      const images = stored.textures.map(async (image, index) => {
+        if (image) return image;
+        const bytes = await textureEntry(index).load();
+        return bytes && decodeImage(bytes, decodeFile);
+      });
       const textures = await scoped(await device, () =>
         Promise.all(
-          loads.map(async (load) => {
-            const bytes = await load;
-            return bytes && (await encoder).encode(await decodeImage(bytes, decodeFile));
+          images.map(async (pending) => {
+            const image = await pending;
+            return image && (await encoder).encode(image);
           }),
         ),
       );
@@ -96,22 +101,27 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
       if (textures.every((texture) => texture !== undefined)) return new MergedMesh({ ...stored.geometry, format: (await encoder).format, textures });
     }
     const { build } = await import("@drawcall/merge/build");
+    let loaded: string[] = [];
     const baked = await session((renderer) =>
       scoped(deviceOf(renderer), async () => {
-        const object = await source({ manager: this.manager });
+        const { result: object, urls } = await withImageURLs(async () => source({ manager: this.manager }));
+        loaded = urls;
         if (!options) return build(object, renderer);
         const { bakeAO } = await import("@drawcall/ao");
         return build(object, renderer, (batches) => bakeAO(batches, deviceOf(renderer), options));
       }),
     );
     const save = async () => {
-      await geometryEntry.save(await encodeGeometry(baked, baked.images.length));
-      // How many textures there are is known only now; their entries depend on nothing the build reads.
+      await geometryEntry.save(await encodeGeometry(baked, baked.images));
+      const files = await Promise.all(loaded.map(sourceFile));
+      const sources = files.filter((file) => file !== null);
+      // Which textures need entries is known only now; their entries depend on nothing the build reads.
       await Promise.all(
         baked.images.map(async (image, index) => {
+          if (fillOf(image.pixels)) return;
           const entry = textureEntry(index);
           await entry.load();
-          await entry.save(await encodeImage(image, encodeFile));
+          await entry.save(await encodeImage(image, encodeFile, sources));
         }),
       );
     };
@@ -123,7 +133,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** The entry of what `dependencies` derive, by name. Bump the version when the build, the AO bake or a stored layout changes. */
   private entry(dependencies: Record<string, Value>): CacheEntry {
     return new CacheEntry({
-      version: "@drawcall/mesh@5",
+      version: "@drawcall/mesh@6",
       basePath: this.options.basePath,
       dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, { value }])),
     });
@@ -145,6 +155,23 @@ async function scoped<T>(device: GPUDevice, work: () => Promise<T>): Promise<T> 
   const failure = invalid ?? outOfMemory;
   if (failure) throw new Error(`@drawcall/mesh: the GPU failed while merging: ${failure.message}`);
   return done;
+}
+
+/**
+ * What `load` gives, and the URLs of the images three's loaders read while it ran, as three's cache records them while
+ * it is on.
+ */
+async function withImageURLs<T>(load: () => Promise<T>): Promise<{ result: T; urls: string[] }> {
+  const [enabled, before] = [Cache.enabled, new Set(Object.keys(Cache.files))];
+  Cache.enabled = true;
+  try {
+    const result = await load();
+    const added = Object.keys(Cache.files).filter((key) => !before.has(key));
+    for (const key of added) Cache.remove(key);
+    return { result, urls: added.flatMap((key) => /^image(-bitmap)?:(.*)$/s.exec(key)?.[2] ?? []) };
+  } finally {
+    Cache.enabled = enabled;
+  }
 }
 
 const devices = new Map<Platform, Promise<GPUDevice>>();
