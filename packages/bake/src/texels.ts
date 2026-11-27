@@ -1,3 +1,4 @@
+import { byteOf } from "./encoding.ts";
 import { BLOCK, LEVELS, type Block, type UnwrappedBatch } from "./unwrap.ts";
 
 /** The texels of a `width`×`height` AO map that bilinear filtering reads on charts, and where on their surfaces each lies. */
@@ -65,6 +66,9 @@ export function texelsOf(batches: UnwrappedBatch[], width: number, height: numbe
               points = grown;
             }
           }
+          // A texel past the triangle is traced half a texel inside it rather than on its edge, which at an inner corner
+          // lies in the other surface's plane, from which rays leave the room.
+          if (d > 0) pullInside(ax, ay, bx, by, cx, cy, area, weights);
           const [wa, wb, wc] = weights;
           const nx = wa * n[3 * a] + wb * n[3 * b] + wc * n[3 * c],
             ny = wa * n[3 * a + 1] + wb * n[3 * b + 1] + wc * n[3 * c + 1],
@@ -112,81 +116,97 @@ function closest(ax: number, ay: number, bx: number, by: number, cx: number, cy:
   )
     return Infinity;
   // Outside: the closest point of the nearest side.
-  const ab = side(0, x, y, ax, ay, bx, by),
-    bc = side(1, x, y, bx, by, cx, cy),
-    ca = side(2, x, y, cx, cy, ax, ay);
+  const ab = toEdge(0, x, y, ax, ay, bx, by),
+    bc = toEdge(1, x, y, bx, by, cx, cy),
+    ca = toEdge(2, x, y, cx, cy, ax, ay);
   const best = Math.min(ab, bc, ca);
-  const [q, s] = best === ab ? [0, sides[0]] : best === bc ? [1, sides[1]] : [2, sides[2]];
+  const [q, s] = best === ab ? [0, along[0]] : best === bc ? [1, along[1]] : [2, along[2]];
   weights[q] = 1 - s;
   weights[(q + 1) % 3] = s;
   weights[(q + 2) % 3] = 0;
   return best;
 }
 
-/** Per side of the triangle `closest` last measured, where along it its closest point lies, from 0 to 1. */
-const sides = new Float64Array(3);
+/**
+ * `weights`, a point on the edge of the triangle a, b, c of signed doubled `area`, moved half a texel toward its
+ * centroid, or to it for a triangle that small.
+ */
+function pullInside(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, area: number, weights: Float64Array): void {
+  const [x, y] = [weights[0] * ax + weights[1] * bx + weights[2] * cx, weights[0] * ay + weights[1] * by + weights[2] * cy];
+  const [dx, dy] = [(ax + bx + cx) / 3 - x, (ay + by + cy) / 3 - y];
+  const step = Math.min(1, 0.5 / (Math.hypot(dx, dy) || 1));
+  const [px, py] = [x + dx * step, y + dy * step];
+  weights[1] = ((px - ax) * (cy - ay) - (cx - ax) * (py - ay)) / area;
+  weights[2] = ((bx - ax) * (py - ay) - (px - ax) * (by - ay)) / area;
+  weights[0] = 1 - weights[1] - weights[2];
+}
 
-/** The distance from (x, y) to side `k`, from u to v, with where along it the closest point lies stored in `sides`. */
-function side(k: number, x: number, y: number, ux: number, uy: number, vx: number, vy: number): number {
+/** Per edge of the triangle `closest` last measured, where along it its closest point lies, from 0 to 1. */
+const along = new Float64Array(3);
+
+/** The distance from (x, y) to edge `k`, from u to v, with where along it the closest point lies stored in `along`. */
+function toEdge(k: number, x: number, y: number, ux: number, uy: number, vx: number, vy: number): number {
   const dx = vx - ux,
     dy = vy - uy;
   const s = Math.max(0, Math.min(1, ((x - ux) * dx + (y - uy) * dy) / (dx * dx + dy * dy || 1)));
-  sides[k] = s;
+  along[k] = s;
   return Math.hypot(x - ux - s * dx, y - uy - s * dy);
 }
 
 /** Passes of filling unknown texels from known ones of their chart, each reaching a texel further. */
 const FILL = 8;
 
+/** A channel of the map: per traced texel its value, NaN inside a solid; how its values are written to bytes; and its white block's value. */
+export interface Channel {
+  traced: Float32Array;
+  encode: (value: number) => number;
+  white: number;
+}
+
 /**
- * The AO map's mip levels, down to 1×1, from the traced texels, per texel its AO or NaN inside a solid, as
- * `Tracer.trace` gives them, encoded by `encode`, and the white block at `block`, of `white`. The visible texels are first smoothed within their chart. Texels
- * inside solids and the padding around charts then take the mean of their known neighbours of the same chart, spreading a
- * few texels: the visible surface next to a buried one carries its AO rather than black. Each coarser level averages
- * each texel's chart alone, its chart the one most of the texels it covers belong to, and fills its padding again
- * while the padding keeps charts apart.
- * Texels no visible one reaches, such as charts wholly inside solids, are 1, which costs the stored map nothing.
+ * The map's mip levels, down to 1×1, from the traced texels, a byte per channel of `channels` per texel, interleaved,
+ * and the white block at `block`. The visible texels are first smoothed within their chart. Texels inside solids and
+ * the padding around charts then take the mean of their known neighbours of the same chart, spreading a few texels:
+ * the visible surface next to a buried one carries its values rather than black. Each coarser level averages each
+ * texel's chart alone, its chart the one most of the texels it covers belong to, and fills its padding again while the
+ * padding keeps charts apart. Texels no visible one reaches, such as charts wholly inside solids, are 1, which costs the
+ * stored map nothing.
  */
-export function levelsOf(
-  { width, height, indices, charts }: Texels,
-  traced: Float32Array,
-  block: Block,
-  encode = (value: number) => value,
-  white = 1,
-): Uint8Array<ArrayBuffer>[] {
+export function levelsOf({ width, height, indices, charts }: Texels, channels: Channel[], block: Block): Uint8Array<ArrayBuffer>[] {
   // The texels' charts become the finest level's, which fill and the blocks add to.
-  let level: Level = { width, height, values: new Float32Array(width * height).fill(1), known: new Uint8Array(width * height), charts };
+  const values = channels.map(() => new Float32Array(width * height).fill(1));
+  let level: Level = { width, height, values, known: new Uint8Array(width * height), charts: charts.slice() };
   indices.forEach((texel, i) => {
-    if (Number.isNaN(traced[i])) return;
-    level.values[texel] = traced[i];
+    if (channels.some(({ traced }) => Number.isNaN(traced[i]))) return;
+    channels.forEach(({ traced }, c) => (values[c][texel] = traced[i]));
     level.known[texel] = 1;
   });
-  // The white block as a chart of its own, of value `white`.
+  // The white block as a chart of its own.
   let chart = 0;
   for (const c of charts) chart = Math.max(chart, c + 1);
   for (let y = block.y; y < block.y + BLOCK; y++)
     for (let x = block.x; x < block.x + BLOCK; x++) {
       level.known[y * width + x] = 1;
-      level.values[y * width + x] = white;
+      channels.forEach(({ white }, c) => (values[c][y * width + x] = white));
       level.charts[y * width + x] = chart;
     }
   smooth(level);
   fill(level, FILL);
-  const out = [bytesOf(level, encode)];
+  const out = [bytesOf(level, channels)];
   while (level.width > 1 || level.height > 1) {
-    level = halve(level);
+    level = coarser(level);
     // Past the levels the padding keeps apart, charts meet, where the map is seen from too far for it to show.
     if (out.length < LEVELS) fill(level, 2);
-    out.push(bytesOf(level, encode));
+    out.push(bytesOf(level, channels));
   }
   return out;
 }
 
-/** One mip level of the map as it is made: per texel its value, whether it is known, and its chart or -1. */
+/** One mip level of the map as it is made: per channel and texel its value, per texel whether it is known, and its chart or -1. */
 interface Level {
   width: number;
   height: number;
-  values: Float32Array;
+  values: Float32Array[];
   known: Uint8Array;
   charts: Int32Array;
 }
@@ -213,10 +233,11 @@ function fill({ width, height, values, known, charts }: Level, passes: number): 
       }
   };
   for (let texel = 0; texel < width * height; texel++) if (known[texel] && charts[texel] >= 0) queueAround(texel);
+  const sums = new Float64Array(values.length);
   for (let pass = 0; pass < passes && size; pass++) {
     const current = frontier.slice(0, size);
-    // The value each texel filled this pass takes, by its place among them.
-    const means = new Float32Array(size);
+    // The values each texel filled this pass takes, by its place among them.
+    const means = values.map(() => new Float32Array(size));
     size = 0;
     let filled = 0;
     for (const texel of current) {
@@ -224,8 +245,8 @@ function fill({ width, height, values, known, charts }: Level, passes: number): 
       const x = texel % width,
         y = (texel - x) / width;
       let chart = charts[texel],
-        sum = 0,
         count = 0;
+      sums.fill(0);
       for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny++)
         for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx++) {
           const next = ny * width + nx;
@@ -233,16 +254,16 @@ function fill({ width, height, values, known, charts }: Level, passes: number): 
           // A padding texel joins the first chart reaching it.
           if (chart < 0) chart = charts[next];
           if (charts[next] !== chart) continue;
-          sum += values[next];
+          for (let c = 0; c < values.length; c++) sums[c] += values[c][next];
           count++;
         }
       if (!count) continue;
-      means[filled] = sum / count;
+      for (let c = 0; c < values.length; c++) means[c][filled] = sums[c] / count;
       charts[texel] = chart;
       current[filled++] = texel;
     }
     for (let i = 0; i < filled; i++) {
-      values[current[i]] = means[i];
+      for (let c = 0; c < values.length; c++) values[c][current[i]] = means[c][i];
       known[current[i]] = 1;
     }
     for (let i = 0; i < filled; i++) queueAround(current[i]);
@@ -253,38 +274,40 @@ function fill({ width, height, values, known, charts }: Level, passes: number): 
  * `level`'s known texels each averaged with its known neighbours of the same chart, weighted 4 to itself, 2 to a side
  * and 1 to a corner: the rays of neighbouring texels point different ways, and the average evens out their noise.
  */
-function smooth({ width, height, values, known, charts }: Level): void {
-  // The rows above and at the one being smoothed as they were, and the row smoothed, so that only rows are copied.
-  let [above, at] = [new Float32Array(width), values.slice(0, width)];
-  const smoothed = new Float32Array(width);
-  for (let y = 0; y < height; y++) {
-    const rows = [above, at];
-    for (let x = 0; x < width; x++) {
-      const texel = y * width + x;
-      smoothed[x] = values[texel];
-      if (!known[texel]) continue;
-      let sum = 0,
-        weights = 0;
-      for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny++)
-        for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx++) {
-          const next = ny * width + nx;
-          if (!known[next] || charts[next] !== charts[texel]) continue;
-          const weight = 4 >> (Math.abs(nx - x) + Math.abs(ny - y));
-          sum += weight * (ny > y ? values[next] : rows[ny - y + 1][nx]);
-          weights += weight;
-        }
-      smoothed[x] = sum / weights;
+function smooth({ width, height, values: channels, known, charts }: Level): void {
+  for (const values of channels) {
+    // The rows above and at the one being smoothed as they were, and the row smoothed, so that only rows are copied.
+    let [above, at] = [new Float32Array(width), values.slice(0, width)];
+    const smoothed = new Float32Array(width);
+    for (let y = 0; y < height; y++) {
+      const rows = [above, at];
+      for (let x = 0; x < width; x++) {
+        const texel = y * width + x;
+        smoothed[x] = values[texel];
+        if (!known[texel]) continue;
+        let sum = 0,
+          weights = 0;
+        for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny++)
+          for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx++) {
+            const next = ny * width + nx;
+            if (!known[next] || charts[next] !== charts[texel]) continue;
+            const weight = 4 >> (Math.abs(nx - x) + Math.abs(ny - y));
+            sum += weight * (ny > y ? values[next] : rows[ny - y + 1][nx]);
+            weights += weight;
+          }
+        smoothed[x] = sum / weights;
+      }
+      [above, at] = [at, y + 1 < height ? values.slice((y + 1) * width, (y + 2) * width) : at];
+      values.set(smoothed, y * width);
     }
-    [above, at] = [at, y + 1 < height ? values.slice((y + 1) * width, (y + 2) * width) : at];
-    values.set(smoothed, y * width);
   }
 }
 
 /** The next coarser level of `level`: each texel the mean of the known texels it covers of the chart most of them belong to. */
-function halve(level: Level): Level {
+function coarser(level: Level): Level {
   const width = Math.max(1, level.width >> 1),
     height = Math.max(1, level.height >> 1);
-  const values = new Float32Array(width * height).fill(1),
+  const values = level.values.map(() => new Float32Array(width * height).fill(1)),
     known = new Uint8Array(width * height),
     charts = new Int32Array(width * height).fill(-1);
   const covered = [0, 0, 0, 0];
@@ -305,19 +328,25 @@ function halve(level: Level): Level {
         for (let j = 0; j < count; j++) if (level.charts[covered[j]] === level.charts[covered[i]]) same++;
         if (same > most) [chart, most] = [level.charts[covered[i]], same];
       }
-      let sum = 0;
-      for (let i = 0; i < count; i++) if (level.charts[covered[i]] === chart) sum += level.values[covered[i]];
       const texel = y * width + x;
-      values[texel] = sum / most;
+      level.values.forEach((finer, c) => {
+        let sum = 0;
+        for (let i = 0; i < count; i++) if (level.charts[covered[i]] === chart) sum += finer[covered[i]];
+        values[c][texel] = sum / most;
+      });
       known[texel] = 1;
       charts[texel] = chart;
     }
   return { width, height, values, known, charts };
 }
 
-function bytesOf({ values }: Level, encode: (value: number) => number): Uint8Array<ArrayBuffer> {
-  const bytes = new Uint8Array(values.length);
-  for (let i = 0; i < values.length; i++) bytes[i] = Math.round(encode(Math.min(1, Math.max(0, values[i]))) * 255);
+/** `level` written to bytes, each channel as it encodes, interleaved. */
+function bytesOf({ values }: Level, channels: Channel[]): Uint8Array<ArrayBuffer> {
+  const count = channels.length;
+  const bytes = new Uint8Array(values[0].length * count);
+  channels.forEach(({ encode }, c) => {
+    for (let i = 0; i < values[c].length; i++) bytes[count * i + c] = byteOf(values[c][i], encode);
+  });
   return bytes;
 }
 

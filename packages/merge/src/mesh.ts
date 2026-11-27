@@ -1,4 +1,4 @@
-import { Fn, attribute, float, frontFacing, mix, sRGBTransferEOTF, select, uniform, vec2 } from "three/tsl";
+import { Fn, attribute, float, frontFacing, mix, sRGBTransferEOTF, select, uniform, vec2, vec3 } from "three/tsl";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -55,29 +55,29 @@ export class MergedMesh extends Group {
       merged.textures.map((texture) => textureOf(merged.format, texture)),
     );
     this.materials = merged.materials.map(({ name, userData }) => ({ name, userData }));
-    // The AO map's at each fragment, times the corner AO each vertex carries above its material ID, of the side drawn:
-    // the front's low byte or the back's high one, unpacked for each vertex, as integers pass to fragments unblended.
-    const packed = attribute<"uint">("materialAO", "uint");
-    const corners = vec2(packed.shiftRight(16).bitAnd(255).toFloat(), packed.shiftRight(24).toFloat()).div(255).toVarying("cornerAO");
-    const corner = select(frontFacing, corners.x, corners.y);
     // Where in the map: a double-sided batch's backs have places of their own.
     const at = Fn((builder) =>
       builder.geometry.hasAttribute("bakedBackUv")
         ? select(frontFacing, attribute<"vec2">("bakedUv", "vec2"), attribute<"vec2">("bakedBackUv", "vec2"))
         : attribute<"vec2">("bakedUv", "vec2"),
     )();
-    this.occlusion = merged.bakedMap === null ? null : this.table.sample(merged.bakedMap, at).x.mul(corner);
+    const { bakedMap, lightScale } = merged;
+    const baked = bakedMap === null ? null : this.table.sample(bakedMap, at);
+    // The map's AO at each fragment, its alpha beside light, times the corner AO each vertex carries above its material
+    // ID, of the side drawn: the front's low byte or the back's high one, unpacked for each vertex, as integers pass to
+    // fragments unblended. Both are stored on a square-root curve.
+    const packed = attribute<"uint">("materialAO", "uint");
+    const corners = vec2(packed.shiftRight(16).bitAnd(255).toFloat(), packed.shiftRight(24).toFloat()).div(255).toVarying("cornerAO");
+    const stored = baked && (lightScale === null ? baked.x : baked.w).mul(select(frontFacing, corners.x, corners.y));
+    this.occlusion = stored && stored.mul(stored);
     const applied = this.occlusion && mix(float(1), this.occlusion, this.aoIntensity);
-    // The lamps' irradiance: the lightmap's where the AO map's is, times the light each vertex carries, both sRGB-encoded.
-    const { lightmap } = merged;
-    const irradiance =
-      lightmap &&
-      this.table
-        .sample(lightmap.texture, at)
-        .xyz.mul(sRGBTransferEOTF(attribute<"vec4">("lit", "vec4").xyz) as Node<"vec3">)
-        .mul(this.lampIntensity.mul(lightmap.scale));
+    // The lamps' irradiance: the map's light times the light each vertex carries where it has any, both sRGB-encoded.
+    const carried = Fn((builder) =>
+      builder.geometry.hasAttribute("lit") ? (sRGBTransferEOTF(attribute<"vec4">("lit", "vec4").xyz) as Node<"vec3">) : vec3(1),
+    )();
+    const irradiance = baked && lightScale !== null ? baked.xyz.mul(carried).mul(this.lampIntensity.mul(lightScale)) : null;
     this.reflections = reflections && new Reflections(this, reflections);
-    const interior: Interior | null = lightmap || this.reflections ? { irradiance, radiance: this.reflections?.radiance ?? null } : null;
+    const interior: Interior | null = irradiance || this.reflections ? { irradiance, radiance: this.reflections?.radiance ?? null } : null;
     const loader = new MaterialLoader();
     for (const batch of merged.batches) {
       const { material } = batch;
@@ -89,7 +89,7 @@ export class MergedMesh extends Group {
             material.state,
             batch.color !== null,
             batch.bakedUv && applied,
-            batch.lit ? interior : interior && { irradiance: null, radiance: interior.radiance },
+            batch.bakedUv ? interior : interior && { irradiance: null, radiance: interior.radiance },
           ),
         );
         mesh.position.fromArray(batch.origin);

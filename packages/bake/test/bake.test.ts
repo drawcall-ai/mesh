@@ -37,19 +37,30 @@ const bake = (batches: BatchData[], options: AOOptions = {}) =>
     resolveBaking(options, false, false),
   );
 
-/** The AO, from 0 to 1, of side `side` (0 the front, 1 the back) at vertex `v` of `batch`: the map's there times the vertex's own. */
-const aoAt = ({ width, height, levels: [texels] }: BakedMap, batch: BatchData, v: number, side = 0) => {
+/** AO byte `byte` of the map or a vertex, on its square-root curve. */
+const stored = (byte: number) => byte / 255;
+
+/**
+ * The AO, from 0 to 1, of side `side` (0 the front, 1 the back) at vertex `v` of `batch`: the map's there, filtered as
+ * the GPU does, times the vertex's own, squared back.
+ */
+const aoAt = ({ width, height, channels, levels: [texels] }: BakedMap, batch: BatchData, v: number, side = 0) => {
   const { baked } = batch;
   const bakedUv = (side ? batch.bakedBackUv : null) ?? batch.bakedUv;
   if (!bakedUv || !baked) throw new Error("the batch has no AO");
-  const [x, y] = [width, height].map((side, k) => Math.min(side - 1, Math.floor((bakedUv[2 * v + k] / 65535) * side)));
-  return (texels[y * width + x] / 255) * (baked[4 * v + side] / 255);
+  const [x, y] = [width, height].map((size, k) => (bakedUv[2 * v + k] / 65535) * size - 0.5);
+  const [x0, y0] = [Math.floor(x), Math.floor(y)];
+  const texel = (tx: number, ty: number) =>
+    texels[channels * (Math.min(height - 1, Math.max(0, ty)) * width + Math.min(width - 1, Math.max(0, tx))) + channels - 1];
+  const [fx, fy] = [x - x0, y - y0];
+  const filtered = (texel(x0, y0) * (1 - fx) + texel(x0 + 1, y0) * fx) * (1 - fy) + (texel(x0, y0 + 1) * (1 - fx) + texel(x0 + 1, y0 + 1) * fx) * fy;
+  return (stored(filtered) * stored(baked[4 * v + side])) ** 2;
 };
 const vertices = (batch: BatchData) =>
   Array.from({ length: batch.position.length / 3 }, (_, v) => ({ x: batch.position[3 * v], y: batch.position[3 * v + 1], z: batch.position[3 * v + 2], v }));
 
 /** The AO, from 0 to 1, of side `side` at the point (x, z) of a horizontal `batch`, interpolated as the GPU does. */
-const aoAtPoint = ({ width, height, levels: [texels] }: BakedMap, batch: BatchData, x: number, z: number, side = 0) => {
+const aoAtPoint = ({ width, height, channels, levels: [texels] }: BakedMap, batch: BatchData, x: number, z: number, side = 0) => {
   const { position: p, index, baked } = batch;
   const bakedUv = (side ? batch.bakedBackUv : null) ?? batch.bakedUv;
   if (!bakedUv || !baked) throw new Error("the batch has no AO");
@@ -60,8 +71,8 @@ const aoAtPoint = ({ width, height, levels: [texels] }: BakedMap, batch: BatchDa
     const wc = ((p[3 * b] - p[3 * a]) * (z - p[3 * a + 2]) - (x - p[3 * a]) * (p[3 * b + 2] - p[3 * a + 2])) / area;
     if (wb < 0 || wc < 0 || wb + wc > 1) continue;
     const [u, v] = [0, 1].map((k) => ((1 - wb - wc) * bakedUv[2 * a + k] + wb * bakedUv[2 * b + k] + wc * bakedUv[2 * c + k]) / 65535);
-    const corner = ((1 - wb - wc) * baked[4 * a + side] + wb * baked[4 * b + side] + wc * baked[4 * c + side]) / 255;
-    return (texels[Math.floor(v * height) * width + Math.floor(u * width)] / 255) * corner;
+    const corner = stored((1 - wb - wc) * baked[4 * a + side] + wb * baked[4 * b + side] + wc * baked[4 * c + side]);
+    return (stored(texels[channels * (Math.floor(v * height) * width + Math.floor(u * width)) + channels - 1]) * corner) ** 2;
   }
   throw new Error(`no triangle of the batch covers ${x}, ${z}`);
 };
@@ -134,7 +145,7 @@ test("bakes a scene in centimetres as it does in metres, joining the sides of a 
   // The floor in front of the wall, as dark at either scale.
   const [near, far] = [aoAtPoint(metres.map, metres.batches[0], 1, 0.15), aoAtPoint(centimetres.map, centimetres.batches[0], 100, 15)];
   expect(near).toBeLessThan(0.8);
-  expect(Math.abs(near - far)).toBeLessThan(0.05);
+  expect(Math.abs(near - far)).toBeLessThan(0.02);
 });
 
 test("gives a finely tessellated model its AO at its corners, with no charts of its own", async () => {
@@ -143,10 +154,10 @@ test("gives a finely tessellated model its AO at its corners, with no charts of 
   const ball = batchOf(new SphereGeometry(0.25, 160, 80).translate(0, 0.25, 0), 1);
   const { batches, map } = await bake([floor, ball]);
   const baked = batches[1];
-  // Every corner of the ball points at the white block, in the map's bottom row, which leaves the floor's chart the
-  // rest.
+  // The ball's corners point at the white block, in the map's bottom row, which leaves the floor's chart the rest,
+  // but for its triangles that span the crevice where it meets the floor, whose corners differ, which take texels.
   const rows = vertices(baked).map(({ v }) => ((baked.bakedUv?.[2 * v + 1] ?? 0) / 65535) * map.height);
-  expect(Math.min(...rows)).toBeGreaterThan(map.height - 16);
+  expect(rows.filter((row) => row > map.height - 16).length / rows.length).toBeGreaterThan(0.95);
   expect(map.width * map.height).toBeLessThan(50_000);
   const ao = vertices(baked).map(({ y, v }) => ({ y, ao: aoAt(map, baked, v) }));
   const mean = (list: { ao: number }[]) => list.reduce((sum, { ao }) => sum + ao, 0) / list.length;
@@ -162,7 +173,8 @@ test("gives a finely tessellated model its AO at its corners, with no charts of 
     if (other === undefined) seen.set(key, v);
     else if (Math.round(x * 1e3) !== 0 || Math.round(z * 1e3) !== 0) {
       split++;
-      expect(aoAt(map, baked, v)).toBe(aoAt(map, baked, other));
+      // Alike, to the byte a charted copy's map value is stitched to.
+      expect(Math.abs(aoAt(map, baked, v) - aoAt(map, baked, other))).toBeLessThan(0.02);
     }
   }
   expect(split).toBeGreaterThan(50);
@@ -275,12 +287,12 @@ test("bakes an interior's lamps into a lightmap, direct light falling off and sh
     device,
     resolveBaking({}, true, true),
   );
-  const { lightmap } = map;
-  if (!lightmap) throw new Error("no lightmap");
+  const { lightScale } = map;
+  if (lightScale === null) throw new Error("no light");
   const linear = (byte: number) => (byte / 255 <= 0.04045 ? byte / 255 / 12.92 : ((byte / 255 + 0.055) / 1.055) ** 2.4);
   const lit = ({ width, height }: BakedMap, batch: BatchData, x: number, z: number) => {
     const { position: p, index, bakedUv, lit } = batch;
-    if (!bakedUv || !lit) throw new Error("the batch has no light");
+    if (!bakedUv) throw new Error("the batch is not in the map");
     for (let t = 0; t < index.length; t += 3) {
       const [a, b, c] = [index[t], index[t + 1], index[t + 2]];
       const area = (p[3 * b] - p[3 * a]) * (p[3 * c + 2] - p[3 * a + 2]) - (p[3 * c] - p[3 * a]) * (p[3 * b + 2] - p[3 * a + 2]);
@@ -288,14 +300,14 @@ test("bakes an interior's lamps into a lightmap, direct light falling off and sh
       const wc = ((p[3 * b] - p[3 * a]) * (z - p[3 * a + 2]) - (x - p[3 * a]) * (p[3 * b + 2] - p[3 * a + 2])) / area;
       if (wb < 0 || wc < 0 || wb + wc > 1) continue;
       const [u, v] = [0, 1].map((k) => ((1 - wb - wc) * bakedUv[2 * a + k] + wb * bakedUv[2 * b + k] + wc * bakedUv[2 * c + k]) / 65535);
-      const corner = linear((1 - wb - wc) * lit[4 * a] + wb * lit[4 * b] + wc * lit[4 * c]);
-      return linear(lightmap.levels[0][4 * (Math.floor(v * height) * width + Math.floor(u * width))]) * corner * lightmap.scale;
+      const corner = lit ? linear((1 - wb - wc) * lit[4 * a] + wb * lit[4 * b] + wc * lit[4 * c]) : 1;
+      return linear(map.levels[0][4 * (Math.floor(v * height) * width + Math.floor(u * width))]) * corner * lightScale;
     }
     throw new Error(`no triangle of the batch covers ${x}, ${z}`);
   };
   // Straight under the light 2 W/sr at 1 m; 1.5 m to its left, at √3.25 m and slanting, about 0.34.
   expect(lit(map, batches[0], 0, 0)).toBeCloseTo(2, 0);
-  expect(Math.abs(lit(map, batches[0], -1.5, 0) - 0.34)).toBeLessThan(0.05);
+  expect(Math.abs(lit(map, batches[0], -1.5, 0) - 0.34)).toBeLessThan(0.02);
   // In the box's shadow, only what the box's sides bounce.
-  expect(lit(map, batches[0], 1.5, 0)).toBeLessThan(0.05);
+  expect(lit(map, batches[0], 1.5, 0)).toBeLessThan(0.02);
 });

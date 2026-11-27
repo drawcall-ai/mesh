@@ -59,7 +59,7 @@ const places: Record<Place, { position: number[]; target: number[]; fov: number;
     position: [living.x1 - 0.35, living.y0 + 1.45, living.z0 + 0.35],
     target: [living.x0 + 0.8, living.y0 + 0.9, living.z1],
     fov: 70,
-    exposure: 3,
+    exposure: 15,
   },
 };
 let place: Place = "outside";
@@ -89,7 +89,10 @@ const daylight = (hour: number) => {
   const warm = new Color("#ffb070").lerp(new Color("white"), Math.min(1, up * 2.5));
   sun.color.copy(warm);
   sun.intensity = 2.2 * Math.min(1, up * 4);
-  sky.intensity = 2.4 * (0.2 + 0.8 * Math.min(1, up * 3));
+  const day = 0.05 + 0.95 * Math.min(1, up * 3);
+  sky.intensity = 2.4 * day;
+  // The environment, the outside's image-based light, dims with the sky.
+  scene.environmentIntensity = 0.8 * day;
   scene.background = new Color("#3a4560").lerp(new Color("#c9d6e3"), Math.min(1, up * 3));
 };
 
@@ -126,7 +129,19 @@ try {
         return rooms({ merge: true });
       },
       // Reflections captured in the living room, lined up with its walls.
-      interior: { reflections: { position: [-3.15, 1.8, 2.18], box: [-4.68, 0.5, 0.06, -1.62, 3.13, 4.29] } },
+      // Reflections captured in the rooms seen most, each box a room's from the floor plan; the rest reflect the nearest.
+      interior: {
+        reflections: [
+          { box: [-4.68, 0.5, 0.06, -1.62, 3.13, 4.29] },
+          { box: [-4.68, 0.5, -4.29, -1.62, 3.13, -0.06] },
+          { box: [1.62, 0.5, 0.06, 4.68, 3.13, 4.29] },
+          { box: [1.62, 0.5, -4.29, 4.68, 3.13, -0.06] },
+          { box: [-1.5, 0.5, -4.29, 1.5, 6.01, 4.29] },
+          { box: [-4.68, 3.38, 0.06, -1.62, 6.01, 4.29] },
+          { box: [-4.68, 3.38, -4.29, -1.62, 6.01, -0.06] },
+          { box: [1.62, 3.38, 0.06, 4.68, 6.01, 4.29] },
+        ],
+      },
     }),
   ]);
   const merged = new Group().add(house, inside);
@@ -199,11 +214,11 @@ try {
   // copy of the camera, so that it casts shadows of its own.
   const twin = camera.clone();
   const viewOf = (view: View) => (view === "original" ? camera : twin.copy(camera));
-  /** Draw calls and triangles of a frame of `view`, its shadow pass included. */
+  /** Draw calls and triangles of a frame of `view`, its shadow pass included, through a camera of its own, for which three renders it anew. */
   const measure = (view: View) => {
     show(view);
     renderer.info.reset();
-    renderer.render(scene, viewOf(view));
+    renderer.render(scene, viewOf(view).clone());
     return { ...renderer.info.render };
   };
 
@@ -223,9 +238,16 @@ try {
     }
     renderer.setRenderTarget(null);
   };
-  /** How far the merged house's pixels are from the original's in the current view, without AO: mean error and PSNR over sRGB bytes. */
+  /**
+   * How far the merged house's pixels are from the original's in the current view, without AO and with the rooms hidden,
+   * which merged are lit by their baked lamps and reflect themselves rather than the environment: mean error and PSNR
+   * over sRGB bytes.
+   */
   const parity = async () => {
+    const [rooms] = original.children.slice(1);
+    rooms.visible = inside.visible = false;
     drawBoth();
+    rooms.visible = inside.visible = true;
     const [a, b] = await Promise.all(targets.map((target) => renderer.readRenderTargetPixelsAsync(target, 0, 0, target.width, target.height)));
     // Half floats, read as their bits.
     const byte = (half: number) => {
@@ -345,7 +367,7 @@ try {
           `<tr><td${i ? "" : ' class="head"'}>${name}</td><td class="num${i ? "" : " head"}">${a}</td><td class="num${i ? "" : " head"}">${b}</td></tr>`,
       )
       .join("") +
-    `<tr><td>Difference without AO in this view</td><td class="num" colspan="2">${measured.meanError.toFixed(2)} / 255 mean, ${measured.psnr.toFixed(1)} dB PSNR</td></tr>`;
+    `<tr><td>Difference without AO, rooms hidden, in this view</td><td class="num" colspan="2">${measured.meanError.toFixed(2)} / 255 mean, ${measured.psnr.toFixed(1)} dB PSNR</td></tr>`;
   const other = textures.tables ? "?tables=0" : "?tables=1";
   $("textures").innerHTML =
     `Sampled by handle through ${textures.tables ? "WebGPU resource tables" : "texture arrays, the polyfill"}. ` +

@@ -44,7 +44,7 @@ interface GeometryHeader {
   /** Each batch, its counts of vertices and indices, the centre of its bounds, and its arrays as files. */
   batches: (Omit<BatchData, ArrayName | "origin"> & { vertices: number; indices: number; centre: number[]; arrays: Partial<Record<ArrayName, number>> })[];
   bakedMap: number | null;
-  lightmap: MergedData["lightmap"];
+  lightScale: number | null;
 }
 
 /** A texture, the texels of each mip level it is given as an image file. */
@@ -79,7 +79,7 @@ export function decodeTextures(stored: Uint8Array): (TextureImage | null)[] {
 }
 
 /** The geometry entry of a merged mesh. */
-export async function encodeGeometry({ materials, batches, bakedMap, lightmap }: Geometry): Promise<Uint8Array> {
+export async function encodeGeometry({ materials, batches, bakedMap, lightScale }: Geometry): Promise<Uint8Array> {
   await MeshoptEncoder.ready;
   const files: Uint8Array[] = [];
   const header: GeometryHeader = {
@@ -112,7 +112,7 @@ export async function encodeGeometry({ materials, batches, bakedMap, lightmap }:
       return { material: batch.material, vertices, indices: batch.index.length, centre, arrays };
     }),
     bakedMap,
-    lightmap,
+    lightScale,
   };
   return gzip(pack(header, files));
 }
@@ -155,7 +155,7 @@ export async function decodeGeometry(stored: Uint8Array): Promise<Omit<MergedDat
       origin: centre,
     };
   });
-  return { materials: header.materials, batches, bakedMap: header.bakedMap, lightmap: header.lightmap };
+  return { materials: header.materials, batches, bakedMap: header.bakedMap, lightScale: header.lightScale };
 }
 
 /** The colour of every texel of an image given its first level alone, if they all have one. */

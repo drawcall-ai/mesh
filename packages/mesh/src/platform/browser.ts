@@ -1,5 +1,5 @@
 import { WebGPURenderer } from "three/webgpu";
-import { compression, type Platform } from "./platform.ts";
+import { encoding, type Platform } from "./platform.ts";
 
 /** Loading in a browser, on its own GPU. */
 export const browser: Platform = {
@@ -8,7 +8,7 @@ export const browser: Platform = {
   async device() {
     const adapter = await navigator.gpu?.requestAdapter();
     if (!adapter) throw new Error("@drawcall/mesh: this browser has no WebGPU adapter");
-    return adapter.requestDevice({ requiredFeatures: compression(adapter.features) });
+    return adapter.requestDevice({ requiredFeatures: encoding(adapter.features) });
   },
   async session(build) {
     const renderer = new WebGPURenderer();

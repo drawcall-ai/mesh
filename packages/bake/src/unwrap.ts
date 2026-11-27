@@ -1,4 +1,5 @@
 import { rebatch, type BatchData } from "@drawcall/merge";
+import { byteOf, sqrtEncoded } from "./encoding.ts";
 import { XATLAS_WASM } from "./xatlas.ts";
 
 /**
@@ -50,18 +51,17 @@ interface Unwrapped {
 
 /**
  * A batch unwrapped: with `bakedUv` and `baked`, and per triangle its chart, or -1 for the triangles that take their
- * signal at their corners; a double-sided one's backs also with `bakedBackUv` and their charts.
+ * signal at their corners; a double-sided one's backs also with `bakedBackUv` and their charts. With lamps, per vertex
+ * the light its corners take, red, green and blue, linear, or NaN for a charted vertex, which takes the map's.
  */
 export interface UnwrappedBatch {
   batch: BatchData;
   charts: Int32Array;
   backCharts: Int32Array | null;
+  light: Float32Array | null;
 }
 
-/**
- * What a triangle takes at each of its corners, from 0 to 1: the AO of its front and back, then for an interior with
- * lamps their encoded light, red, green and blue.
- */
+/** What a triangle takes at each of its corners: the AO of its front and back, then with lamps their light, linear. */
 export type Corners = number[][];
 
 /**
@@ -69,7 +69,7 @@ export type Corners = number[][];
  * side: xatlas cuts their surfaces into charts and packs them into a map as small as they fit, splitting vertices on
  * chart seams; the charted triangles of the batches `twoSided` gives are unwrapped a second time, for their backs. The
  * triangles that `cornered` gives the AO of at their corners take no charts: their corners point at a white block below
- * the charts and carry their AO as `baked`, front and back, vertices of the same AO shared; charted ones' carry 1. Each
+ * the charts and carry their AO as `baked`, front and back, vertices of the same values shared; charted ones' carry 1. Each
  * batch comes back with its arrays following its new vertices, their place in the map as `bakedUv`, and as
  * `bakedBackUv` for backs, and their AO, and the map with the density it holds.
  */
@@ -225,17 +225,17 @@ function remap(
   block: Block,
   lights: boolean,
 ): UnwrappedBatch {
-  const [from, uvs, backUvs, baked, lit, index, charts, backCharts]: number[][] = [[], [], [], [], [], [], [], []];
+  const [from, uvs, backUvs, baked, light, index, charts, backCharts]: number[][] = [[], [], [], [], [], [], [], []];
   const made = new Map<string | number, number>();
-  const vertex = (key: string | number, source: number, uv: number[], backUv: number[], values: number[]) => {
+  const vertex = (key: string | number, source: number, uv: number[], backUv: number[], values: number[] | null) => {
     let v = made.get(key);
     if (v === undefined) {
       made.set(key, (v = from.length));
       from.push(source);
       uvs.push(uv[0] / width, uv[1] / height);
       backUvs.push(backUv[0] / width, backUv[1] / height);
-      baked.push(values[0], values[1], 255, 255);
-      lit.push(values[2] ?? 255, values[3] ?? 255, values[4] ?? 255, 255);
+      baked.push(...(values ? [byteOf(values[0], sqrtEncoded), byteOf(values[1], sqrtEncoded)] : [255, 255]), 255, 255);
+      light.push(...(values ? values.slice(2, 5) : [NaN, NaN, NaN]));
     }
     index.push(v);
   };
@@ -243,7 +243,7 @@ function remap(
   if (front)
     for (let i = 0; i < front.index.length; i++) {
       const [f, b] = [front.index[i], back ? back.index[i] : 0];
-      vertex(-1 - (f * (back?.from.length ?? 1) + b), front.from[f], place(front, f), back ? place(back, b) : [0, 0], [255, 255, 255, 255, 255]);
+      vertex(-1 - (f * (back?.from.length ?? 1) + b), front.from[f], place(front, f), back ? place(back, b) : [0, 0], null);
       if (i % 3 > 0) continue;
       charts.push(front.chart[f]);
       backCharts.push(back ? back.chart[b] : -1);
@@ -252,8 +252,7 @@ function remap(
   for (const [t, corners] of atCorners) {
     for (let q = 0; q < 3; q++) {
       const source = batch.index[3 * t + q];
-      const values = corners[q].map((value) => Math.round(Math.min(1, Math.max(0, value)) * 255));
-      vertex(`${source} ${values}`, source, centre, centre, values);
+      vertex(`${source} ${corners[q]}`, source, centre, centre, corners[q]);
     }
     charts.push(-1);
     backCharts.push(-1);
@@ -264,9 +263,13 @@ function remap(
     bakedUv: normalized(uvs),
     bakedBackUv: back ? normalized(backUvs) : null,
     baked: Uint8Array.from(baked),
-    lit: lights ? Uint8Array.from(lit) : null,
   };
-  return { batch: remapped, charts: Int32Array.from(charts), backCharts: back ? Int32Array.from(backCharts) : null };
+  return {
+    batch: remapped,
+    charts: Int32Array.from(charts),
+    backCharts: back ? Int32Array.from(backCharts) : null,
+    light: lights && atCorners.length ? Float32Array.from(light) : null,
+  };
 }
 
 async function instantiate(): Promise<XAtlas> {

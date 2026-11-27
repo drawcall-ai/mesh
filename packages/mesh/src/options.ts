@@ -3,30 +3,30 @@ import type { ReflectionData } from "@drawcall/merge";
 
 export interface InteriorOptions {
   /**
-   * Bake the source's point and spot lights into a lightmap, direct light and one bounce with their shadows, and leave
-   * them out of the scene, which then draws no lights for them. Defaults to true; false bakes none, and the source may
-   * have none.
+   * Bake the source's point and spot lights into the baked map, direct light and two bounces with their shadows, and
+   * leave them out of the scene, which then draws no lights for them. Defaults to true; false bakes none, and the
+   * source may then have none.
    */
   lamps?: boolean;
   /**
-   * Reflect the room in a cubemap captured inside it at the first frame it draws in, rather than the scene's environment,
-   * which is the outside: `true`, `false`, or options. Defaults to true.
+   * Reflect the rooms, rather than the scene's environment, which is the outside: cubemaps captured at the first frame
+   * the interior draws in, one at the centre of each capture's box, each fragment reflecting the box that holds it, or
+   * the nearest, projected onto it so that reflections line up with its walls. `true` captures one box, the interior's
+   * bounds, which suits a single room; `false` reflects nothing. Defaults to true.
    */
-  reflections?: boolean | ReflectionOptions;
+  reflections?: boolean | ReflectionCapture[];
 }
 
-export interface ReflectionOptions {
-  /** The cubemap's faces' size in texels, a power of two: sharper reflections at more memory. Defaults to 256. */
+/** A reflection capture: a room's box, which it is captured at the centre of and projected onto. */
+export interface ReflectionCapture {
+  /** The room's [min x, y, z, max x, y, z] in the source's space. */
+  box: [number, number, number, number, number, number];
+  /** The cubemap's faces' size in texels, a power of two from 16 to 1024: sharper reflections at more memory. Defaults to 128. */
   resolution?: number;
-  /** Where the cubemap is captured, in the source's space. Defaults to the centre of the interior's bounds. */
-  position?: [number, number, number];
-  /**
-   * The box reflections are projected onto, which lines them up with its walls, rather than reflecting the room as if it
-   * were far away: the room's [min x, y, z, max x, y, z] in the source's space, true for the interior's bounds, which
-   * fit a single room, or false. Defaults to true.
-   */
-  box?: boolean | [number, number, number, number, number, number];
 }
+
+/** Captures a load may have, each a texture its interior's materials bind. */
+const CAPTURES = 8;
 
 /** What a load bakes, which keys its cache entries, and how its interior reflects, which it does at runtime. */
 export interface Resolved {
@@ -44,23 +44,28 @@ export function resolveOptions(ao: boolean | AOOptions | undefined, interior: bo
       "@drawcall/mesh: an interior bakes AO out through its openings, which shades the light from outside on it: leave ao out, or load the source without interior",
     );
   const { lamps = true, reflections = true } = interior === true ? {} : interior;
-  known("interior.reflections", reflections, ["resolution", "position", "box"]);
-  const { resolution = 256, position, box = true } = reflections === true || reflections === false ? {} : reflections;
-  if (!(Number.isInteger(Math.log2(resolution)) && resolution >= 16 && resolution <= 2048))
-    throw new Error(`@drawcall/mesh: interior.reflections.resolution must be a power of two from 16 to 2048, got ${resolution}`);
-  if (position && !(position.length === 3 && position.every(Number.isFinite)))
-    throw new Error(`@drawcall/mesh: interior.reflections.position must be three finite coordinates, got ${JSON.stringify(position)}`);
-  if (Array.isArray(box) && !(box.length === 6 && box.every(Number.isFinite) && [0, 1, 2].every((k) => box[k] < box[k + 3])))
-    throw new Error(`@drawcall/mesh: interior.reflections.box must be [min x, y, z, max x, y, z], each min below its max, got ${JSON.stringify(box)}`);
+  if (Array.isArray(reflections) && !(reflections.length >= 1 && reflections.length <= CAPTURES))
+    throw new Error(`@drawcall/mesh: interior.reflections takes 1 to ${CAPTURES} captures, got ${reflections.length}; give the rooms shown most their own`);
+  const captures = (reflections === true ? [null] : reflections === false ? [] : reflections).map((capture, i) => {
+    if (!capture) return { box: null, resolution: 128 };
+    const name = `interior.reflections[${i}]`;
+    known(name, capture, ["box", "resolution"]);
+    const { box, resolution = 128 } = capture;
+    if (!(Array.isArray(box) && box.length === 6 && box.every(Number.isFinite) && [0, 1, 2].every((k) => box[k] < box[k + 3])))
+      throw new Error(`@drawcall/mesh: ${name}.box must be [min x, y, z, max x, y, z], each min below its max, got ${JSON.stringify(box)}`);
+    if (!(Number.isInteger(Math.log2(resolution)) && resolution >= 16 && resolution <= 1024))
+      throw new Error(`@drawcall/mesh: ${name}.resolution must be a power of two from 16 to 1024, got ${resolution}`);
+    return { box: [...box], resolution };
+  });
   return {
     baking: resolveBaking(ao === true || ao === undefined ? {} : ao, true, lamps),
-    reflections: reflections === false ? null : { resolution, position: position ?? null, box },
+    reflections: captures.length ? { captures } : null,
   };
 }
 
 /** Fails on an option of `name` other than `names`, such as a misspelt one. */
 function known(name: string, value: unknown, names: string[]): void {
-  if (typeof value !== "object" || value === null) return;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return;
   const unknown = Object.keys(value).find((key) => !names.includes(key));
   if (unknown) throw new Error(`@drawcall/mesh: ${name} has no option "${unknown}"; it takes ${names.join(", ")}`);
 }

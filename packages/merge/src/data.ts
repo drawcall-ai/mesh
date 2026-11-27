@@ -25,11 +25,8 @@ export interface MergedData {
   batches: DrawnBatch[];
   /** Index into `textures` of the baked map, which batches with `bakedUv` and `baked` sample, if any. */
   bakedMap: number | null;
-  /**
-   * The baked lamps, for an interior load with lights: index into `textures` of the lightmap, sampled where the baked
-   * map is, and the irradiance its and `lit`'s full value stands for.
-   */
-  lightmap: { texture: number; scale: number } | null;
+  /** For an interior with lamps, the irradiance the full value of the baked map's light and of `lit` stands for. */
+  lightScale: number | null;
 }
 
 /**
@@ -55,22 +52,20 @@ export interface LightData {
 }
 
 /**
- * A signal baked over a merged mesh's surfaces, in the texels of a `width`×`height` map for large triangles and at the
- * vertices of small ones, as `baked`: a byte per channel, 0 to 255 for 0 to 1, in rows from v = 0, which the vertex's
- * multiplies. Ambient occlusion takes one channel, from 0 (occluded) to 1 (open), which table materials apply to
- * indirect light. Its sides are multiples of 4, as block compression needs.
+ * Signals baked over a merged mesh's surfaces, in the texels of a `width`×`height` map for large triangles and at the
+ * vertices of small ones, which the vertex's multiply: ambient occlusion, from 0 (occluded) to 1 (open), as `baked`
+ * per side, on a square-root curve, which table materials apply to light from outside; and for an interior with lamps
+ * their irradiance, from 0 to `lightScale`, sRGB-encoded, as `lit`. Its sides are multiples of 4, as block compression
+ * needs.
  */
 export interface BakedMap {
   width: number;
   height: number;
+  /** One for AO alone; four for light, red, green and blue, then AO. */
   channels: 1 | 4;
-  /** Its mip levels' texels, from the finest down to 1×1, the finest few averaging every chart apart from the others. */
+  /** Its mip levels' texels, a byte per channel, from the finest down to 1×1, the finest few averaging every chart apart from the others. */
   levels: Uint8Array<ArrayBuffer>[];
-  /**
-   * The irradiance the lamps of an interior shed, from 0 to `scale`, in sRGB-encoded RGBA texels of the same map's
-   * layout, which `lit` multiplies.
-   */
-  lightmap: { scale: number; levels: Uint8Array<ArrayBuffer>[] } | null;
+  lightScale: number | null;
 }
 
 /** One table row: a source material with the shadow flags of the meshes that used it. */

@@ -2,12 +2,14 @@ export interface AOOptions {
   /**
    * How far occluders darken a surface outside, in the scene's units: AO is the share of a surface point's view,
    * weighted toward its normal, that no occluder blocks within this distance. Defaults to 1, for scenes in metres. An
-   * interior's AO has no such reach: it is the share that leaves through its openings.
+   * interior's AO has no such reach: it is the share of the sky's light that reaches a point through the openings,
+   * directly or off its surfaces.
    */
   radius?: number;
   /**
-   * Texels per unit of large surfaces, which sets how sharp contact shadows and lamps' light are on them; triangles no
-   * longer than a few texels take theirs at their corners instead. Defaults to 50, 2 cm texels in metres.
+   * Texels per unit of large surfaces in the baked map, which holds AO and, in an interior with lamps, their light too:
+   * how sharp contact shadows and lamp shadows are. Triangles no longer than a few texels take theirs at their corners
+   * instead. Defaults to 50, 2 cm texels in metres.
    */
   density?: number;
 }

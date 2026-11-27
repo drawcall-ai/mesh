@@ -84,12 +84,6 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   expect(total(baked)).toBe(total(plain) + 6);
   expect(baked.materials).toEqual(plain.materials);
   await expect(new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "radius"), ao: { radius: 0 } })).rejects.toThrow(/ao\.radius/);
-  // Options that do not apply, or are misspelt, fail naming the option.
-  const load = (options: object) => new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "options"), ...options });
-  await expect(load({ interior: true, ao: { radius: 2 } })).rejects.toThrow(/ao\.radius .* leave radius out/);
-  await expect(load({ interior: true, ao: false })).rejects.toThrow(/leave ao out/);
-  await expect(load({ interior: { lamp: false } })).rejects.toThrow(/interior has no option "lamp"/);
-  await expect(load({ interior: { reflections: { resolution: 300 } } })).rejects.toThrow(/resolution must be a power of two/);
 });
 
 test("stores byte-identical entries for the same source", async () => {

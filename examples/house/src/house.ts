@@ -4,13 +4,14 @@ import { Group, LoadingManager, Mesh, MeshStandardMaterial, MeshStandardNodeMate
 import { house as variant } from "../public/suburban-house/model.ts";
 import { interior } from "../public/suburban-house/interior.ts";
 import { floorPlan } from "../public/suburban-house/floorplan.ts";
-import { Materials, surface } from "../public/suburban-house/materials.ts";
+import { Materials, surface, wall } from "../public/suburban-house/materials.ts";
+import { facesSeenFrom } from "./sides.ts";
 import { picketFence } from "./fence.ts";
 import { garden } from "./garden.ts";
 
 // The Drawcall Market's suburban house, built from its source: a mesh per material, with Poly Haven textures, in a
-// garden of imported models. Its outside and its rooms load apart: the outside's walls take their reveals, sills and
-// frames, the rooms the inner faces of the walls.
+// garden of imported models. Its outside and its rooms load apart: faces seen from inside, the walls' inner faces and
+// the room sides of window frames, sills and reveals, load with the rooms; faces seen from outside with the outside.
 
 /** Where a part of the house loads from: its textures, and its imported models. */
 function folders() {
@@ -30,7 +31,9 @@ export async function rooms({ merge }: { merge: boolean }): Promise<Group> {
   const { manager, house, models } = folders();
   const materials = merge ? new TableMaterials(manager, house) : new Materials(manager, house);
   const { params } = variant(0);
-  const group = new Group().add(interior(materials, params), await garden(manager, models, true));
+  // The outside's faces seen from inside, such as the room sides of its window frames and sills.
+  const joinery = facesSeenFrom(variant(0).exterior(materials, params), params, wall(materials, params), true);
+  const group = new Group().add(interior(materials, params), joinery, await garden(manager, models, true));
   for (const { box } of floorPlan(params).rooms) {
     const lamp = new PointLight("#ffd29e", 3, 0, 2);
     lamp.position.set((box.x0 + box.x1) / 2, box.y1 - 0.63, (box.z0 + box.z1) / 2);
@@ -48,7 +51,8 @@ export async function rooms({ merge }: { merge: boolean }): Promise<Group> {
 export async function outside({ merge }: { merge: boolean }): Promise<Group> {
   const { manager, house, models } = folders();
   const materials = merge ? new TableMaterials(manager, house) : new Materials(manager, house);
-  const building = variant(0).exterior(materials, variant(0).params);
+  const { params } = variant(0);
+  const building = facesSeenFrom(variant(0).exterior(materials, params), params, wall(materials, params), false);
   const lawn = new Mesh(new PlaneGeometry(36, 36).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "lawn", color: "#6f7d4f", roughness: 1 }));
   lawn.receiveShadow = true;
   // White paint over the grain of wood.

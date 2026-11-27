@@ -1,7 +1,7 @@
 import { createCanvas, requestAdapter } from "@drawcall/webgpu";
 import sharp from "sharp";
 import { WebGPURenderer } from "three/webgpu";
-import { compression, type Platform } from "./platform.ts";
+import { encoding, type Platform } from "./platform.ts";
 
 let sessions: Promise<unknown> = Promise.resolve();
 
@@ -14,7 +14,7 @@ export const node: Platform = {
   async device() {
     const adapter = await requestAdapter();
     if (!adapter) throw new Error("@drawcall/mesh: @drawcall/webgpu found no adapter");
-    return adapter.requestDevice({ requiredFeatures: compression(adapter.features) });
+    return adapter.requestDevice({ requiredFeatures: encoding(adapter.features) });
   },
   session(build) {
     const run = sessions.then(async () => {

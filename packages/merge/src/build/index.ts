@@ -84,14 +84,10 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
       for (let i = 0; i < texels.length; i++) out[4 * i] = out[4 * i + 1] = out[4 * i + 2] = texels[i];
       return out;
     };
-    images.push({ name: "baked", srgb: false, width, height, channels, sampler, levels: levels.length, opaque: true, pixels: levels.map(rgba) });
-    if (map.lightmap) {
-      const lightmap = map.lightmap.levels;
-      images.push({ name: "lightmap", srgb: true, width, height, channels: 4, sampler, levels: lightmap.length, opaque: true, pixels: lightmap });
-    }
+    // Light is sRGB-encoded, which the GPU decodes; its AO, in alpha, stays as stored.
+    images.push({ name: "baked", srgb: channels === 4, width, height, channels, sampler, levels: levels.length, opaque: true, pixels: levels.map(rgba) });
   }
-  const lightmap = map?.lightmap ? { texture: table.recipes.length + 1, scale: map.lightmap.scale } : null;
-  return { materials: table.materials, batches: baked.batches, bakedMap: map ? table.recipes.length : null, lightmap, images };
+  return { materials: table.materials, batches: baked.batches, bakedMap: map ? table.recipes.length : null, lightScale: map?.lightScale ?? null, images };
 }
 
 /** How many mip levels halving `width`×`height` down to 1×1 gives. */

@@ -3,13 +3,13 @@ import { Fn, attribute, float, mix, normalMap, positionLocal, storage, uint, uv,
 import {
   EnvironmentNode,
   MeshBasicNodeMaterial,
+  Node,
   MeshPhysicalNodeMaterial,
   PhysicalLightingModel,
   StorageBufferAttribute,
   type NodeBuilder,
   type Renderer,
   type CompressedTexture,
-  type Node,
   type StorageBufferNode,
 } from "three/webgpu";
 import { SLOTS, type MaterialData, type Slot } from "./data.ts";
@@ -222,6 +222,19 @@ export interface Interior {
   radiance: Node<"vec3"> | null;
 }
 
+/** Whether `value` is a node of `type` as `builder` builds it. */
+function isNodeOf<T extends "vec3" | "float">(value: unknown, type: T, builder: NodeBuilder): value is Node<T> {
+  return value instanceof Node && value.getNodeType(builder) === type;
+}
+
+/** The node of `type` at `path` in the lighting context `builder` builds in, which @types/three leaves untyped. */
+function contextNode<T extends "vec3" | "float">(builder: NodeBuilder, type: T, ...path: string[]): Node<T> {
+  let value: unknown = builder.context;
+  for (const name of path) value = typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined;
+  if (!isNodeOf(value, type, builder)) throw new Error(`@drawcall/mesh: three's lighting context has no ${type} ${path.join(".")}`);
+  return value;
+}
+
 /** The room an interior reflects, as three's environment would light it, without the irradiance an environment adds. */
 class RoomLight extends EnvironmentNode {
   constructor(private readonly radiance: Node<"vec3">) {
@@ -229,7 +242,8 @@ class RoomLight extends EnvironmentNode {
   }
 
   override setup(builder: NodeBuilder): null {
-    (builder.context as unknown as { radiance: { addAssign(node: Node): void } }).radiance.addAssign(this.radiance);
+    const radiance = contextNode(builder, "vec3", "radiance");
+    radiance.assign(radiance.add(this.radiance));
     return null;
   }
 }
@@ -240,11 +254,8 @@ class RoomLight extends EnvironmentNode {
  */
 class InteriorLighting extends PhysicalLightingModel {
   override ambientOcclusion(builder: NodeBuilder): void {
-    const { ambientOcclusion, reflectedLight } = builder.context as unknown as {
-      ambientOcclusion: Node<"float">;
-      reflectedLight: { indirectDiffuse: { mulAssign(node: Node): void } };
-    };
-    reflectedLight.indirectDiffuse.mulAssign(ambientOcclusion);
+    const diffuse = contextNode(builder, "vec3", "reflectedLight", "indirectDiffuse");
+    diffuse.assign(diffuse.mul(contextNode(builder, "float", "ambientOcclusion")));
   }
 }
 

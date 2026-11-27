@@ -1,7 +1,7 @@
 import type { BatchData } from "@drawcall/merge";
 
-/** Passes of filling hidden vertices from their neighbours, each reaching an edge further. */
-const FILL = 4;
+/** Rings of hidden vertices around known ones that take the mean of their known neighbours, each an edge further. */
+const REACH = 4;
 
 /**
  * Per batch and channel, the value of each vertex that a triangle `traced` gives draws, NaN for the rest, alike on
@@ -40,8 +40,8 @@ export async function vertexValues(
         ao[w] = values[channels * slot + channel];
         known[w] = 1;
       });
-      smooth(ao, known, graph);
-      fill(ao, known, graph);
+      blend(ao, known, graph);
+      reach(ao, known, graph);
       slots[b].forEach((slot, w) => {
         if (slot >= 0 && !known[w]) ao[w] = 1;
       });
@@ -56,13 +56,20 @@ interface Weld {
   first: Uint32Array;
 }
 
-function weldOf({ position: p, normal: n }: BatchData): Weld {
+/**
+ * What vertex `v` of `batch` is the same vertex as others by, in any batch: its position to a hundred-thousandth of a
+ * unit and its normal to a thousandth, which the copies a model splits on its uv seams agree to.
+ */
+export function weldKey({ position: p, normal: n }: BatchData, v: number): string {
+  return [0, 1, 2].map((k) => `${Math.round(p[3 * v + k] * 1e5)} ${Math.round(n[3 * v + k] * 1e3)}`).join(" ");
+}
+
+function weldOf(batch: BatchData): Weld {
   const welds = new Map<string, number>();
   const first: number[] = [];
-  const of = new Uint32Array(p.length / 3);
+  const of = new Uint32Array(batch.position.length / 3);
   for (let v = 0; v < of.length; v++) {
-    // Positions to a hundred-thousandth of a unit and normals to a thousandth, which split copies agree to.
-    const key = [0, 1, 2].map((k) => `${Math.round(p[3 * v + k] * 1e5)} ${Math.round(n[3 * v + k] * 1e3)}`).join(" ");
+    const key = weldKey(batch, v);
     let w = welds.get(key);
     if (w === undefined) {
       welds.set(key, (w = first.length));
@@ -116,8 +123,8 @@ function meanAround(ao: Float32Array, known: Uint8Array, { first, corners }: Gra
   return count ? sum / count : NaN;
 }
 
-/** Each known vertex's AO averaged with the mean of its known neighbours, weighted alike. */
-function smooth(ao: Float32Array, known: Uint8Array, graph: Graph): void {
+/** Each known vertex's value averaged with the mean of its known neighbours, weighted alike. */
+function blend(ao: Float32Array, known: Uint8Array, graph: Graph): void {
   const smoothed = ao.slice();
   for (let v = 0; v < ao.length; v++) {
     const around = known[v] ? meanAround(ao, known, graph, v) : NaN;
@@ -126,9 +133,9 @@ function smooth(ao: Float32Array, known: Uint8Array, graph: Graph): void {
   ao.set(smoothed);
 }
 
-/** `FILL` rings of unknown vertices around known ones given the mean of their known neighbours. */
-function fill(ao: Float32Array, known: Uint8Array, graph: Graph): void {
-  for (let pass = 0; pass < FILL; pass++) {
+/** `REACH` rings of unknown vertices around known ones given the mean of their known neighbours. */
+function reach(ao: Float32Array, known: Uint8Array, graph: Graph): void {
+  for (let pass = 0; pass < REACH; pass++) {
     const filled: [number, number][] = [];
     for (let v = 0; v < ao.length; v++) {
       const around = known[v] || !degree(graph, v) ? NaN : meanAround(ao, known, graph, v);

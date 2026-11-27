@@ -19,3 +19,9 @@ export interface Platform {
 /** The texture-compression features among `features`, which a device for drawing and encoding blocks needs. */
 export const compression = (features: ReadonlySet<string>): GPUFeatureName[] =>
   (["texture-compression-bc", "texture-compression-astc"] as const).filter((feature) => features.has(feature));
+
+/** The features among `features` a device encoding blocks requests: compression, and half floats, which encode faster. */
+export const encoding = (features: ReadonlySet<string>): GPUFeatureName[] => [
+  ...compression(features),
+  ...(features.has("shader-f16") ? (["shader-f16"] as const) : []),
+];
