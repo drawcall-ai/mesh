@@ -216,7 +216,7 @@ const room = (...inside: BatchData[]) => [
   ...inside,
 ];
 /** Inside, at the default density. */
-const INSIDE: Baking = { unit: 1, density: 25, inside: { lamps: true } };
+const INSIDE: Baking = { unit: 1, density: 25, inside: true };
 
 test("gives an inside the sky light reaching it through its openings, directly and off its surfaces, however far they are", async () => {
   /** The sky light at the floor's points (x, z) of `batches` baked inside, 10 cm a texel, or as `baking` says. */

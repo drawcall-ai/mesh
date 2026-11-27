@@ -10,18 +10,17 @@ export interface OutsideOptions {
   density?: number;
 }
 
+/**
+ * An inside also bakes the source's point and spot lights, its lamps, direct light with soft shadows and bounced, and
+ * leaves them out of the scene. A light's `userData.size`, how far across it is in the scene's units, softens its
+ * shadows, 5 cm by default.
+ */
 export interface InsideOptions {
   /**
    * Texels per metre of large surfaces in the baked map, which holds sky light and lamplight: sharper lamp shadows and
    * corners for a larger map. Defaults to 25.
    */
   density?: number;
-  /**
-   * Bake the source's point and spot lights, direct light with soft shadows and bounced, and leave them out of the scene.
-   * A light's `userData.size`, how far across it is in the scene's units, softens its shadows, 5 cm by default.
-   * Defaults to true; false bakes none, and the source may then have none.
-   */
-  lamps?: boolean;
 }
 
 /** A load's `bake` option, checked, every default filled in: what it bakes, which keys its cache entries. */
@@ -37,10 +36,9 @@ export function resolveOptions(bake: BakeOptions | undefined): Baking | null {
     positive("bake.outside.density", density, "texels per metre");
     return { unit, density, outside: { radius } };
   }
-  const { density = 25, lamps = true } = optionsOf("bake.inside", bake.inside, ["density", "lamps"]);
+  const { density = 25 } = optionsOf("bake.inside", bake.inside, ["density"]);
   positive("bake.inside.density", density, "texels per metre");
-  if (typeof lamps !== "boolean") throw new Error(`@drawcall/mesh: bake.inside.lamps must be true or false, got ${JSON.stringify(lamps)}`);
-  return { unit, density, inside: { lamps } };
+  return { unit, density, inside: true };
 }
 
 /** Fails on a `value` of `name` that is not a positive, finite number of `what`. */

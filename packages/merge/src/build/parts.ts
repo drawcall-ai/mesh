@@ -38,9 +38,9 @@ const INSTANCED = 1_000_000;
 
 /**
  * The visible meshes of `object` as parts in world space, instanced meshes giving a part per instance and range, and
- * its point and spot lights, which `lamps` lets a source have, to bake.
+ * its point and spot lights, to bake as an inside's lamps.
  */
-export function partsOf(object: Object3D, lamps: boolean): { parts: Part[]; lights: LightData[] } {
+export function partsOf(object: Object3D): { parts: Part[]; lights: LightData[] } {
   object.updateMatrixWorld(true);
   const parts: Part[] = [];
   const lights: LightData[] = [];
@@ -50,10 +50,10 @@ export function partsOf(object: Object3D, lamps: boolean): { parts: Part[]; ligh
     if (node instanceof Line || node instanceof Points || node instanceof Sprite)
       throw new Error(`@drawcall/mesh: "${name}" is a ${node.type}; only meshes merge`);
     if (node instanceof LOD) throw new Error(`@drawcall/mesh: "${name}" is a LOD, whose levels would all merge; add the level to draw`);
-    if (lamps && (node instanceof PointLight || node instanceof SpotLight)) return void lights.push(lightOf(node));
+    if (node instanceof PointLight || node instanceof SpotLight) return void lights.push(lightOf(node));
     if ("isLight" in node || "isCamera" in node)
       throw new Error(
-        `@drawcall/mesh: "${name}" is a ${node.type}; ${lamps ? "an inside bakes only point and spot lights" : "lights bake as the lamps of an inside, with bake: { inside: true }"}: add other lights and cameras beside the merged mesh`,
+        `@drawcall/mesh: "${name}" is a ${node.type}; only point and spot lights bake, as an inside's lamps: add others and cameras beside the merged mesh`,
       );
     if (!(node instanceof Mesh)) return;
     if (node instanceof SkinnedMesh || node.morphTargetInfluences?.length)

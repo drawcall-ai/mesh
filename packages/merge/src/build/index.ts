@@ -24,8 +24,10 @@ export type Bake = (input: BakeInput) => Promise<{ batches: BatchData[]; baked: 
  * their factors and textures in the table, and one per material kept as it is; with `bake`, also a baked map.
  * `renderer` bakes the table's textures, which a `BlockEncoder` then compresses for the GPU that draws them.
  */
-export async function build(object: Object3D, renderer: WebGPURenderer, bake?: Bake, lamps = false): Promise<BakedData> {
-  const { parts, lights } = partsOf(object, lamps);
+export async function build(object: Object3D, renderer: WebGPURenderer, bake?: Bake): Promise<BakedData> {
+  const { parts, lights } = partsOf(object);
+  if (lights.length && !bake)
+    throw new Error(`@drawcall/mesh: the source has ${lights.length} point or spot lights, which bake only as an inside's lamps, with bake: { inside: true }`);
   if (!parts.length) throw new Error("@drawcall/mesh: the source has no visible meshes");
   const table = new TableBuilder();
   const batches = new Map<string, BatchBuilder>();

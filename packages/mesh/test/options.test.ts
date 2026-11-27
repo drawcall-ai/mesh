@@ -5,8 +5,8 @@ test("resolves the bake option to what keys the cache, failing on options that d
   expect(resolveOptions(undefined)).toBeNull();
   // Options that bake the same key the same entries.
   expect(resolveOptions({ outside: true })).toEqual(resolveOptions({ unit: 1, outside: { radius: 1, density: 25 } }));
-  expect(resolveOptions({ unit: 0.01, inside: true })).toEqual({ unit: 0.01, density: 25, inside: { lamps: true } });
-  expect(resolveOptions({ inside: { lamps: false, density: 40 } })).toEqual({ unit: 1, density: 40, inside: { lamps: false } });
+  expect(resolveOptions({ unit: 0.01, inside: true })).toEqual({ unit: 0.01, density: 25, inside: true });
+  expect(resolveOptions({ inside: { density: 40 } })).toEqual({ unit: 1, density: 40, inside: true });
   // Options as an untyped caller may misspell or misplace them.
   const mistaken: [object, RegExp][] = [
     [{}, /outside or inside, one of them/],
@@ -16,7 +16,7 @@ test("resolves the bake option to what keys the cache, failing on options that d
     [{ outside: { radios: 1 } }, /bake\.outside has no option "radios"/],
     [{ inside: { radius: 1 } }, /bake\.inside has no option "radius"/],
     [{ outside: false }, /bake\.outside must be true or an object of options, got false/],
-    [{ inside: { lamps: "yes" } }, /bake\.inside\.lamps must be true or false/],
+    [{ inside: { lamps: false } }, /bake\.inside has no option "lamps"/],
   ];
   for (const [bake, error] of mistaken) expect(() => resolveOptions(bake as BakeOptions)).toThrow(error);
 });

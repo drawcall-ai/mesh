@@ -115,7 +115,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
         const object = await source({ manager: this.manager });
         if (!baking) return build(object, renderer);
         const { bake } = await import("@drawcall/bake");
-        return build(object, renderer, (input) => bake(input, deviceOf(renderer), baking), "inside" in baking && baking.inside.lamps);
+        return build(object, renderer, (input) => bake(input, deviceOf(renderer), baking));
       }),
     );
     const save = async () => {
