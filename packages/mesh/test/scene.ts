@@ -30,7 +30,10 @@ export function checker(size: number, cell: number, a: number[], b: number[], sr
   return texture;
 }
 
-/** A `size`² normal map of two channels, as BC5 files are, which three rebuilds z for: tilted both ways in squares of `cell` texels. */
+/**
+ * A `size`² normal map of two channels, as BC5 files are, which three rebuilds z for: tilted both ways in squares of
+ * `cell` texels.
+ */
 function rgNormals(size: number, cell: number): DataTexture {
   const data = new Uint8Array(size * size * 2);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) data.set(((x / cell) ^ (y / cell)) & 1 ? [230, 200] : [26, 56], (y * size + x) * 2);
@@ -54,11 +57,11 @@ function compressedStripes(size: number, a565: number, b565: number): Compressed
 }
 
 /**
- * A small static scene of what merges: textured boxes of different texture sizes, one map tiled and turned, one normal-mapped in two channels; a mirrored
- * sphere with every map and tangents of its own; a double-sided leaf cut out by alpha testing and normal-mapped, with
- * tangents and without; vertex colours; instances; a plain material; a transparent standard material; a ground that
- * receives the shadows the others cast, and a slab that does not; a transparent physical material, which stays as it
- * is; and a hidden mesh, which goes.
+ * A small static scene of what merges: textured boxes of different texture sizes, one map tiled and turned, one
+ * normal-mapped in two channels; a mirrored sphere with every map and tangents of its own; a double-sided leaf cut out
+ * by alpha testing and normal-mapped, with tangents and without; vertex colours; instances; a plain material; a
+ * transparent standard material; a ground that receives the shadows the others cast, and a slab that does not; a
+ * transparent physical material, which stays as it is; and a hidden mesh, which goes.
  */
 export function scene(): Group {
   const group = new Group();
