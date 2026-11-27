@@ -71,7 +71,6 @@ interface SurfaceOptions {
   /** Multiplies the roughness map. */
   roughness?: number;
   metalness?: number;
-  envMapIntensity?: number;
   vertexColors?: boolean;
   /** Strength of procedural weathering (0–1). */
   weather?: number;
@@ -83,7 +82,7 @@ export type Surface = THREE.MeshStandardMaterial | THREE.MeshStandardNodeMateria
 /** A standard material from a Poly Haven texture set; made once per set and options. */
 export function surface(materials: Materials, id: TextureSet, options: SurfaceOptions = {}): Surface {
   const material = materials.material(`${id}|${JSON.stringify(options)}`, () => {
-    const { color = 0xffffff, albedo = true, normalScale = 1, roughness = 1, metalness, envMapIntensity = 1, vertexColors = false } = options;
+    const { color = 0xffffff, albedo = true, normalScale = 1, roughness = 1, metalness, vertexColors = false } = options;
     const arm = materials.texture(id, "arm");
     const m = new THREE.MeshStandardMaterial({
       name: id,
@@ -97,7 +96,6 @@ export function surface(materials: Materials, id: TextureSet, options: SurfaceOp
       // arm stores metalness in blue, which Poly Haven leaves at zero for non-metals
       metalnessMap: metalness === undefined ? arm : null,
       metalness: metalness ?? 1,
-      envMapIntensity,
       vertexColors,
     });
     return options.weather ? weathered(m, options.weather) : m;

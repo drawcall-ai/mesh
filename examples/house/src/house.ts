@@ -34,7 +34,8 @@ export async function rooms({ merge }: { merge: boolean }): Promise<Group> {
   const joinery = variant(0).exterior(materials, params, true);
   const group = new Group().add(interior(materials, params), joinery, await garden(manager, models, true));
   for (const { box } of floorPlan(params).rooms) {
-    const lamp = new PointLight("#ffd29e", 3, 0, 2);
+    // A 60 W bulb's 60 candela.
+    const lamp = new PointLight("#ffd29e", 60, 0, 2);
     lamp.position.set((box.x0 + box.x1) / 2, box.y1 - 0.63, (box.z0 + box.z1) / 2);
     group.add(lamp);
   }

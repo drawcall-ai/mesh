@@ -42,14 +42,13 @@ const scene = new Scene();
 const camera = new PerspectiveCamera(30, 1, 0.1, 380);
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
-// The rooms from the house's floor plan: the camera inside stands in the living room, looking at its front windows,
-// with the exposure of an eye adapted to a room's light.
+// The rooms from the house's floor plan: the camera inside stands in the living room, looking at its front windows.
 const plan = floorPlan(variant(0).params);
 const living = plan.rooms.find((room) => room.kind === "living")?.box;
 if (!living) throw new Error("the house has no living room");
 const places = {
   outside: { position: [20.62, 18.17, 29.56], target: [0.08, 5.14, 0.23], fov: 30, exposure: 1 },
-  inside: { position: [living.x1 - 0.35, living.y0 + 1.45, living.z0 + 0.35], target: [living.x0 + 0.8, living.y0 + 0.9, living.z1], fov: 70, exposure: 15 },
+  inside: { position: [living.x1 - 0.35, living.y0 + 1.45, living.z0 + 0.35], target: [living.x0 + 0.8, living.y0 + 0.9, living.z1], fov: 70, exposure: 1 },
 };
 type Place = keyof typeof places;
 let place: Place = "outside";
@@ -85,7 +84,13 @@ try {
   ]);
   const mergedMs = performance.now() - started;
   // Each room reflects itself.
-  const reflections = inside.reflect(plan.rooms.map(({ box }) => ({ box: [box.x0, box.y0, box.z0, box.x1, box.y1, box.z1] })));
+  // Each room reflects itself, captured at eye height away from its lamp, which hangs over the room's centre.
+  const reflections = inside.reflect(
+    plan.rooms.map(({ box }) => ({
+      box: [box.x0, box.y0, box.z0, box.x1, box.y1, box.z1],
+      position: [box.x0 + 0.25 * (box.x1 - box.x0), Math.min(box.y0 + 1.5, box.y1 - 0.3), box.z0 + 0.25 * (box.z1 - box.z0)],
+    })),
+  );
   const merged = new Group().add(house, inside);
   started = performance.now();
   // The scene as it was, for comparison: its lamps live lights, without shadows.
@@ -95,6 +100,12 @@ try {
   original.traverse((node) => node instanceof PointLight && lamps.push(node));
   const lampIntensity = lamps[0]?.intensity ?? 0;
   scene.add(original, merged);
+  let lampShare = 1;
+  /**
+   * The exposure indoors, as an eye adapts to the light there: inversely to what the sky and the lamps shed on the
+   * rooms, a lamp's candela at a couple of metres far more than the sky through the windows, and 15 by day at most.
+   */
+  const adapt = () => (places.inside.exposure = Math.min(15, 1 / (sky.intensity / 36 + (lampShare * lampIntensity) / 7.5)));
 
   /** The sun and sky at `hour`, rising in the east at 6 and setting in the west at 21, and the inside's sky light. */
   const daylight = (hour: number) => {
@@ -108,12 +119,14 @@ try {
     scene.environmentIntensity = 0.8 * day;
     scene.background = new Color("#1d2433").lerp(new Color("#c9d6e3"), day);
     inside.skyLight.value.copy(sky.color).multiplyScalar(sky.intensity);
+    adapt();
     reflections.update();
   };
   /** The lamps at `share` of their brightness, baked or live. */
   const dim = (share: number) => {
-    inside.lampIntensity.value = share;
+    inside.lampIntensity.value = lampShare = share;
     for (const lamp of lamps) [lamp.intensity, lamp.visible] = [lampIntensity * share, share > 0];
+    adapt();
     reflections.update();
   };
 
@@ -238,7 +251,11 @@ try {
   daylight(11);
   dim(1);
   go("outside");
-  const first = { original: await firstFrame("original"), merged: await firstFrame("merged") };
+  const original0 = await firstFrame("original");
+  // The textures three holds beyond the bindless ones, counted from here: the inside's light map, and the reflections'
+  // cubemaps and their PMREMs.
+  const held = renderer.info.memory.texturesSize;
+  const first = { original: original0, merged: await firstFrame("merged") };
   const results = await measure();
   const geometryBytes = (object: Object3D) => {
     const geometries = new Set<BufferGeometry>();
@@ -273,7 +290,11 @@ try {
       `${ms(results.original.outside.cpu)} / ${ms(results.original.inside.cpu)}`,
       `${ms(results.merged.outside.cpu)} / ${ms(results.merged.inside.cpu)}`,
     ],
-    ["Texture memory", mb([...images].reduce((sum, { width, height }) => sum + (width * height * 16) / 3, 0)), mb(textures.byteLength)],
+    [
+      "Texture memory",
+      mb([...images].reduce((sum, { width, height }) => sum + (width * height * 16) / 3, 0)),
+      mb(textures.byteLength + renderer.info.memory.texturesSize - held),
+    ],
     ["Geometry memory", mb(geometryBytes(original)), mb(geometryBytes(merged))],
     [
       "Loaded, first frame",

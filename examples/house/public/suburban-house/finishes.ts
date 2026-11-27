@@ -1,21 +1,17 @@
 import { type Materials, surface } from "./materials.ts";
 import * as THREE from "three/webgpu";
 
-// Materials of the rooms. Rooms are lit by the sun through the windows and by the sky's
-// light; indoors the sky reaches far less than outdoors, so every material here takes a
-// fraction of the image-based light. Colours vary per piece through vertex colours.
-
-const INDOORS = 0.12;
+// Materials of the rooms. Colours vary per piece through vertex colours.
 
 /** Painted plaster for walls. */
 export const plaster = (materials: Materials) =>
-  surface(materials, "white_stucco", { vertexColors: true, normalScale: 0.25, roughness: 1.2, envMapIntensity: INDOORS });
+  surface(materials, "white_stucco", { vertexColors: true, normalScale: 0.25, roughness: 1.2 });
 
 /** Plain white ceilings (a material of their own, so a cutaway can leave them out). */
 export const ceiling = (materials: Materials) =>
-  surface(materials, "white_stucco", { color: "#f4f2ee", normalScale: 0.2, roughness: 1.2, envMapIntensity: INDOORS });
+  surface(materials, "white_stucco", { color: "#f4f2ee", normalScale: 0.2, roughness: 1.2 });
 
-export const floorboards = (materials: Materials) => surface(materials, "wood_table_001", { color: "#f2dcb8", normalScale: 0.6, envMapIntensity: INDOORS });
+export const floorboards = (materials: Materials) => surface(materials, "wood_table_001", { color: "#f2dcb8", normalScale: 0.6 });
 
 /** Square ceramic tiles with grout, 30 cm, for kitchens and bathrooms. */
 export const tiles = (materials: Materials) =>
@@ -30,7 +26,7 @@ export const tiles = (materials: Materials) =>
     map.minFilter = THREE.LinearMipmapLinearFilter;
     map.magFilter = THREE.LinearFilter;
     map.needsUpdate = true;
-    return new THREE.MeshStandardMaterial({ name: "tiles", map, roughness: 0.35, envMapIntensity: INDOORS });
+    return new THREE.MeshStandardMaterial({ name: "tiles", map, roughness: 0.35 });
   });
 
 const TILE_TEXELS = 256;
@@ -54,17 +50,17 @@ function tilePixels(): Uint8Array {
 export const fabric = (materials: Materials) =>
   materials.material(
     "house/finishes.ts:fabric",
-    () => new THREE.MeshStandardMaterial({ name: "fabric", vertexColors: true, roughness: 0.95, envMapIntensity: INDOORS, side: THREE.DoubleSide }),
+    () => new THREE.MeshStandardMaterial({ name: "fabric", vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }),
   );
 
 /** Furniture wood: the grain of the table texture under a stain colour. */
-export const wood = (materials: Materials) => surface(materials, "wood_table_001", { vertexColors: true, normalScale: 0.4, envMapIntensity: INDOORS });
+export const wood = (materials: Materials) => surface(materials, "wood_table_001", { vertexColors: true, normalScale: 0.4 });
 
 /** Lacquered and ceramic surfaces: kitchen fronts, bath, lamp shades, book covers. */
 export const gloss = (materials: Materials) =>
   materials.material(
     "house/finishes.ts:gloss",
-    () => new THREE.MeshStandardMaterial({ name: "gloss", vertexColors: true, roughness: 0.35, envMapIntensity: INDOORS }),
+    () => new THREE.MeshStandardMaterial({ name: "gloss", vertexColors: true, roughness: 0.35 }),
   );
 
 /** A lit lamp shade: the rooms' own light when they are baked into a building's windows. */
