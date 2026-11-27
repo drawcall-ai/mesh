@@ -124,7 +124,9 @@ try {
   ).element(materialId);
   const grime = Fn(() => {
     const tint = vec3(1).toVar();
-    If(strength.greaterThan(0), () => tint.assign(weather(strength)));
+    If(strength.greaterThan(0), () => {
+      tint.assign(weather(strength));
+    });
     return vec4(tint, 1);
   })();
   // Each merged draw, with a material showing what was baked alone: AO outside, the sky light inside, which is far
@@ -182,26 +184,46 @@ try {
     renderer.setRenderTarget(null);
   };
   const median = (times: number[]) => times.sort((a, b) => a - b)[times.length >> 1];
-  /** Draws, triangles, and GPU and CPU time per frame of what `view` shows from `place`, medians over 9 runs of 20 frames. */
-  const measure = async (next: View, from: Place) => {
+  const views = [
+    ["original", "outside"],
+    ["merged", "outside"],
+    ["original", "inside"],
+    ["merged", "inside"],
+  ] as const;
+  const look = ([next, from]: (typeof views)[number]) => {
     [view, place] = [next, from];
     go(from);
     show();
-    for (let i = 0; i < 12; i++) frame();
-    await renderer.resolveTimestampsAsync("render");
-    // Draws counted on a steady frame of the camera itself, whose shadow map three keeps from frame to frame.
-    renderer.render(scene, camera);
-    renderer.info.reset();
-    renderer.render(scene, camera);
-    const { drawCalls, triangles } = renderer.info.render;
-    const [gpu, cpu]: number[][] = [[], []];
-    for (let run = 0; run < 9; run++) {
-      const start = performance.now();
-      for (let i = 0; i < 20; i++) frame();
-      cpu.push((performance.now() - start) / 20);
-      gpu.push(((await renderer.resolveTimestampsAsync("render")) ?? NaN) / 20);
+  };
+  /**
+   * Draws and triangles of each of `views`, counted on a steady frame of the camera itself, whose shadow map three keeps
+   * from frame to frame, then GPU and CPU time per frame, medians over 9 runs of 20 frames, the views taking turns, each
+   * run after two frames untimed: a view timed alone, or first, would carry the warming of what it draws.
+   */
+  const measure = async () => {
+    const counts: { drawCalls: number; triangles: number }[] = [];
+    for (const next of views) {
+      look(next);
+      for (let i = 0; i < 12; i++) frame();
+      await renderer.resolveTimestampsAsync("render");
+      renderer.render(scene, camera);
+      renderer.info.reset();
+      renderer.render(scene, camera);
+      counts.push({ drawCalls: renderer.info.render.drawCalls, triangles: renderer.info.render.triangles });
     }
-    return { drawCalls, triangles, gpu: median(gpu), cpu: median(cpu) };
+    const times = views.map(() => ({ gpu: [] as number[], cpu: [] as number[] }));
+    for (let run = 0; run < 9; run++)
+      for (const [i, next] of views.entries()) {
+        look(next);
+        for (let f = 0; f < 2; f++) frame();
+        await renderer.resolveTimestampsAsync("render");
+        const start = performance.now();
+        for (let f = 0; f < 20; f++) frame();
+        times[i].cpu.push((performance.now() - start) / 20);
+        times[i].gpu.push(((await renderer.resolveTimestampsAsync("render")) ?? NaN) / 20);
+      }
+    const result = views.map((_, i) => ({ ...counts[i], gpu: median(times[i].gpu), cpu: median(times[i].cpu) }));
+    return { original: { outside: result[0], inside: result[2] }, merged: { outside: result[1], inside: result[3] } };
   };
   /** How long the first frame of `next` takes, which compiles its pipelines and uploads what its load left for it. */
   const firstFrame = async (next: View) => {
@@ -217,10 +239,7 @@ try {
   dim(1);
   go("outside");
   const first = { original: await firstFrame("original"), merged: await firstFrame("merged") };
-  const results = {
-    original: { outside: await measure("original", "outside"), inside: await measure("original", "inside") },
-    merged: { outside: await measure("merged", "outside"), inside: await measure("merged", "inside") },
-  };
+  const results = await measure();
   const geometryBytes = (object: Object3D) => {
     const geometries = new Set<BufferGeometry>();
     object.traverse((node) => node instanceof Mesh && geometries.add(node.geometry));
@@ -239,6 +258,11 @@ try {
   const rows = [
     ["", "Original", "Merged"],
     ["Draw calls", fmt(results.original.outside.drawCalls), fmt(results.merged.outside.drawCalls)],
+    [
+      "Triangles, outside / inside",
+      `${fmt(results.original.outside.triangles)} / ${fmt(results.original.inside.triangles)}`,
+      `${fmt(results.merged.outside.triangles)} / ${fmt(results.merged.inside.triangles)}`,
+    ],
     [
       "GPU, outside / inside",
       `${ms(results.original.outside.gpu)} / ${ms(results.original.inside.gpu)}`,
