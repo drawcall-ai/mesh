@@ -75,8 +75,8 @@ export function bindless(renderer: Renderer, options: BindlessOptions = {}): Bin
   const device = deviceOf(renderer);
   const { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } = device.limits;
   const limit = Math.min(maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage);
-  // What `options` give on this device: tables only where it has them, and resource tables reserve nothing. A reserve is
-  // checked either way, so that a page that runs with tables also runs without.
+  // What `options` give on this device: tables only where it has them, and resource tables reserve nothing. A reserve
+  // is checked either way, so that a page that runs with tables also runs without.
   const effective = ({ tables = true, reserve = 4 }: BindlessOptions): Required<BindlessOptions> => {
     if (!(Number.isInteger(reserve) && reserve >= 0 && reserve < limit))
       throw new Error(`@drawcall/bindless: reserve ${reserve} must be a whole number below the ${limit} textures and samplers a shader may sample`);
