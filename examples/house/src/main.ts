@@ -1,4 +1,4 @@
-import { CachedMeshLoader, MergedMaterial, bindlessDevice, materialId, meshTextures } from "@drawcall/mesh";
+import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice, materialId } from "@drawcall/mesh";
 import { Fn, If, abs, sRGBTransferOETF, screenUV, texture, uniformArray, vec3, vec4 } from "three/tsl";
 import {
   ACESFilmicToneMapping,
@@ -64,7 +64,7 @@ try {
   const renderer = new WebGPURenderer({ canvas, antialias: true, device: await bindlessDevice() });
   await renderer.init();
   // Before a merged material first compiles, which would make them with the default options.
-  const textures = meshTextures(renderer, { tables });
+  const textures = bindless(renderer, { tables });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;

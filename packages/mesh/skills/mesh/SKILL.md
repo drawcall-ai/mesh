@@ -74,7 +74,7 @@ Positions are in world space. Nodes that read `positionGeometry` see world posit
 
 ## Draw it
 
-The merged materials register their textures with the renderer that first draws them, which must be the only renderer drawing them, and the only renderer of its device. WebGPU resource tables, where the browser has them behind Chrome's unsafe-WebGPU flag, sample any number of textures; elsewhere textures share texture arrays. To use resource tables, create the renderer on a device from `bindlessDevice()`, and call `meshTextures(renderer, options)` before the first merged material compiles to choose otherwise; `meshTextures(renderer).byteLength` reports the texture memory they hold:
+The merged materials register their textures with the renderer that first draws them, which must be the only renderer drawing them, and the only renderer of its device. WebGPU resource tables, where the browser has them behind Chrome's unsafe-WebGPU flag, sample any number of textures; elsewhere textures share texture arrays. To use resource tables, create the renderer on a device from `bindlessDevice()`, and call `bindless(renderer, options)` before the first merged material compiles to choose otherwise; `bindless(renderer).byteLength` reports the texture memory they hold:
 
 ```ts
 import { bindlessDevice } from "@drawcall/mesh";
