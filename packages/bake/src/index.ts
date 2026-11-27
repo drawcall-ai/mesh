@@ -19,10 +19,15 @@ const GATHERED = 0.5;
 /** How far bounced light is blurred across, which varies slowly and its rays leave noisy. */
 const BOUNCE_BLUR = 0.3;
 /**
- * How far AO is blurred across, and direct light inside, the sky's through the openings and the lamps': the rays of
- * neighbouring texels point different ways, and the blur evens out their noise.
+ * How far AO is blurred across, and inside the lamps' direct light: the rays of neighbouring texels point different
+ * ways, and the blur evens out their noise.
  */
 const DIRECT_BLUR = 0.04;
+/**
+ * How far the sky's light straight in is blurred across inside, which varies slowly, the openings shedding it as large
+ * as they are, and few of whose rays find the openings in a dim room.
+ */
+const SKY_BLUR = 0.3;
 
 /**
  * Texels of the map's density that the median triangle of a mesh, a connected part of a batch, spans at most to take
@@ -58,6 +63,8 @@ export async function bake(
   const metres = (length: number) => length / baking.unit;
   const density = baking.density * baking.unit;
   const inside = "inside" in baking;
+  if (!inside && lights.length)
+    throw new Error(`@drawcall/mesh: the source has ${lights.length} point or spot lights, which bake only as an inside's lamps, with bake: { inside: true }`);
   const opaque = batches.filter((batch) => !transparent(batch));
   const opaqueCoverage = batches.flatMap((batch, b) => (transparent(batch) ? [] : [coverage[b]]));
   const tracer = new Tracer(
@@ -66,7 +73,7 @@ export async function bake(
     // Inside, rays reach as far as it spans, and count as open once they leave it.
     inside ? extentOf(opaque) : metres(baking.outside.radius),
     metres(OFFSET),
-    inside && baking.inside.lamps ? lights : [],
+    lights,
     metres(LAMP),
     inside ? INSIDE_RAYS : undefined,
   );
@@ -99,9 +106,9 @@ export async function bake(
       // A channel of what was traced, unknown inside a solid.
       const channel = (k: number) => Float32Array.from({ length: count }, (_, i) => (Number.isNaN(traced[TRACED * i + 3]) ? NaN : traced[TRACED * i + k]));
       const blur = (k: number, across: number) => blurred(texels, channel(k), Math.max(1, Math.round(metres(across) * unwrapped.density)));
-      // Inside, direct light kept sharper than what bounces in.
+      // Inside, the lamps' direct light kept sharper than the rest.
       const light = (k: number) => {
-        const [direct, bounced] = [blur(k, DIRECT_BLUR), blur(k + 4, BOUNCE_BLUR)];
+        const [direct, bounced] = [blur(k, k === 3 ? SKY_BLUR : DIRECT_BLUR), blur(k + 4, BOUNCE_BLUR)];
         return direct.map((value, i) => value + bounced[i]);
       };
       map = { width: unwrapped.width, height: unwrapped.height, texels: mapOf(texels, inside ? stored.map(light) : [blur(3, DIRECT_BLUR)]) };
