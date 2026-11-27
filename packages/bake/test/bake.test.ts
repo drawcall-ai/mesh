@@ -34,18 +34,20 @@ const bake = (batches: BatchData[], options: AOOptions = {}) =>
     resolveAO(options),
   );
 
-/** The AO, from 0 to 1, at vertex `v` of `batch`: the map's there times the vertex's own. */
-const aoAt = ({ width, height, levels: [texels] }: BakedMap, batch: BatchData, v: number) => {
+/** The AO, from 0 to 1, of side `side` (0 the front, 1 the back) at vertex `v` of `batch`: the map's there times the vertex's own. */
+const aoAt = ({ width, height, levels }: BakedMap, batch: BatchData, v: number, side = 0) => {
+  const texels = levels[side][0];
   const { bakedUv, baked } = batch;
   if (!bakedUv || !baked) throw new Error("the batch has no AO");
   const [x, y] = [width, height].map((side, k) => Math.min(side - 1, Math.floor((bakedUv[2 * v + k] / 65535) * side)));
-  return (texels[y * width + x] / 255) * (baked[4 * v] / 255);
+  return (texels[y * width + x] / 255) * (baked[4 * v + side] / 255);
 };
 const vertices = (batch: BatchData) =>
   Array.from({ length: batch.position.length / 3 }, (_, v) => ({ x: batch.position[3 * v], y: batch.position[3 * v + 1], z: batch.position[3 * v + 2], v }));
 
-/** The AO, from 0 to 1, at the point (x, z) of a horizontal `batch`, interpolated as the GPU does. */
-const aoAtPoint = ({ width, height, levels: [texels] }: BakedMap, batch: BatchData, x: number, z: number) => {
+/** The AO, from 0 to 1, of side `side` at the point (x, z) of a horizontal `batch`, interpolated as the GPU does. */
+const aoAtPoint = ({ width, height, levels }: BakedMap, batch: BatchData, x: number, z: number, side = 0) => {
+  const texels = levels[side][0];
   const { position: p, index, bakedUv, baked } = batch;
   if (!bakedUv || !baked) throw new Error("the batch has no AO");
   for (let t = 0; t < index.length; t += 3) {
@@ -55,7 +57,7 @@ const aoAtPoint = ({ width, height, levels: [texels] }: BakedMap, batch: BatchDa
     const wc = ((p[3 * b] - p[3 * a]) * (z - p[3 * a + 2]) - (x - p[3 * a]) * (p[3 * b + 2] - p[3 * a + 2])) / area;
     if (wb < 0 || wc < 0 || wb + wc > 1) continue;
     const [u, v] = [0, 1].map((k) => ((1 - wb - wc) * bakedUv[2 * a + k] + wb * bakedUv[2 * b + k] + wc * bakedUv[2 * c + k]) / 65535);
-    const corner = ((1 - wb - wc) * baked[4 * a] + wb * baked[4 * b] + wc * baked[4 * c]) / 255;
+    const corner = ((1 - wb - wc) * baked[4 * a + side] + wb * baked[4 * b + side] + wc * baked[4 * c + side]) / 255;
     return (texels[Math.floor(v * height) * width + Math.floor(u * width)] / 255) * corner;
   }
   throw new Error(`no triangle of the batch covers ${x}, ${z}`);
@@ -163,38 +165,22 @@ test("lets rays through an alpha-tested occluder as often as alpha testing cuts 
   expect(through).toBeGreaterThan(under + 0.25);
 });
 
-test("takes a double-sided surface's front, or its back where the front is enclosed", async () => {
-  // A box turned inside out, its triangles wound and its normals pointing inward, as some scans are, and smaller than
-  // the radius, so that its inside is enclosed.
-  const inverted = () => {
-    const box = new BoxGeometry(0.4, 0.4, 0.4, 4, 4, 4).translate(0, 0.2, 0);
-    const index = box.index?.array ?? [];
-    box.setIndex(Array.from(index, (_, i) => index[i % 3 === 1 ? i + 1 : i % 3 === 2 ? i - 1 : i]));
-    const normal = box.getAttribute("normal");
-    for (let v = 0; v < normal.count; v++) normal.setXYZ(v, -normal.getX(v), -normal.getY(v), -normal.getZ(v));
-    return box;
-  };
-  const floor = batchOf(new PlaneGeometry(3, 3).rotateX(-Math.PI / 2), 0);
-  const top = async (side: number) => {
-    const { batches, map } = await bake([floor, batchOf(inverted(), 1, false, side)]);
-    const box = batches[1];
-    // The inside of the top, whose normals point down into the box; along its edges the box's corners darken it.
-    const above = vertices(box).filter(({ x, y, z, v }) => y > 0.39 && Math.max(Math.abs(x), Math.abs(z)) < 0.15 && box.normal[3 * v + 1] < -0.5);
-    return Math.min(...above.map(({ v }) => aoAt(map, box, v)));
-  };
-  // Single-sided, its top looks into the box; double-sided, out at the sky.
-  expect(await top(FrontSide)).toBeLessThan(0.2);
-  expect(await top(DoubleSide)).toBeGreaterThan(0.75);
-});
-
-test("keeps the contact shadow on a double-sided floor, whichever way its normals point", async () => {
-  const box = batchOf(new BoxGeometry(0.4, 0.4, 0.4).translate(0, 0.2, 0), 1);
-  const foot = async (side: number, turn: number) => {
-    const { batches, map } = await bake([batchOf(new PlaneGeometry(4, 4).rotateX(turn), 0, false, side), box]);
-    return aoAtPoint(map, batches[0], 0.22, 0);
-  };
-  const front = await foot(FrontSide, -Math.PI / 2);
-  expect(front).toBeLessThan(0.6);
-  // Facing up, and facing down, as a floor exported with flipped normals, where its front sees open air.
-  for (const turn of [-Math.PI / 2, Math.PI / 2]) expect(Math.abs((await foot(DoubleSide, turn)) - front)).toBeLessThan(0.05);
+test("bakes both sides of a double-sided surface, whichever way its normals point", async () => {
+  // A box turned inside out, its triangles wound and its normals pointing inward, as some scans are.
+  const inverted = new BoxGeometry(0.4, 0.4, 0.4, 4, 4, 4).translate(0, 0.2, 0);
+  const index = inverted.index?.array ?? [];
+  inverted.setIndex(Array.from(index, (_, i) => index[i % 3 === 1 ? i + 1 : i % 3 === 2 ? i - 1 : i]));
+  const normal = inverted.getAttribute("normal");
+  for (let v = 0; v < normal.count; v++) normal.setXYZ(v, -normal.getX(v), -normal.getY(v), -normal.getZ(v));
+  // On a floor whose normals point down, as an exported floor's may, so that its front sees open air.
+  const floor = batchOf(new PlaneGeometry(3, 3).rotateX(Math.PI / 2), 0, false, DoubleSide);
+  const { batches, map } = await bake([floor, batchOf(inverted, 1, false, DoubleSide)]);
+  const box = batches[1];
+  // The inside of the box's top, its front, looks into the box; its back, which shows from outside, at the sky.
+  const top = vertices(box).filter(({ x, y, z, v }) => y > 0.39 && Math.max(Math.abs(x), Math.abs(z)) < 0.15 && box.normal[3 * v + 1] < -0.5);
+  expect(Math.max(...top.map(({ v }) => aoAt(map, box, v, 0)))).toBeLessThan(0.2);
+  expect(Math.min(...top.map(({ v }) => aoAt(map, box, v, 1)))).toBeGreaterThan(0.75);
+  // The floor's back, its top, keeps the contact shadow at the box's foot; its front, below, sees nothing.
+  expect(aoAtPoint(map, batches[0], 0.22, 0, 1)).toBeLessThan(0.6);
+  expect(aoAtPoint(map, batches[0], 0.22, 0, 0)).toBeCloseTo(1, 5);
 });

@@ -1,13 +1,16 @@
 import type { BatchData } from "@drawcall/merge";
 import type { Tracer } from "./trace/tracer.ts";
 
+/** A value of each side of a surface: its front's, then its back's. */
+export type Sides = [number, number];
+
 /** AO below which a triangle's samples count as dark: what the map's bytes store as 0 to 3. */
 const DARK = 4 / 255;
 /** Samples per radius along a triangle's longest side. */
 const PER_RADIUS = 4;
 
 /**
- * Per receiver, its triangles of those `sampled` gives whose AO is even throughout, with that AO: 1 for those every
+ * Per receiver, its triangles of those `sampled` gives whose AO is even throughout on each side, with that AO: 1 for those every
  * sample traces open, no ray meeting anything within `radius`, such as most of a large ground, 0 for those every
  * sample traces dark and in view, as on the undersides of tiles, and 1 for those every sample traces inside a solid,
  * whose AO never shows. The samples lie on a lattice over each triangle, its corners and sides included, which a face
@@ -21,7 +24,7 @@ export async function evenTriangles(
   twoSided: (batch: number) => boolean,
   tracer: Tracer,
   radius: number,
-): Promise<Map<number, number>[]> {
+): Promise<Map<number, Sides>[]> {
   const points: number[] = [];
   const sides: boolean[] = [];
   // Per receiver and triangle, where its samples start among the points and how many it has.
@@ -45,19 +48,22 @@ export async function evenTriangles(
     }),
   );
   const traced = await tracer.trace(points, (point) => sides[point]);
+  /** The AO side `side` of samples `first` to `first + count` takes throughout, if they agree on one. */
+  const evenOn = (first: number, count: number, side: number) => {
+    let [open, dark, inside] = [true, true, true];
+    for (let s = first; s < first + count; s++) {
+      const ao = traced[2 * s + side];
+      open &&= ao === 1;
+      dark &&= ao < DARK;
+      inside &&= Number.isNaN(ao);
+    }
+    return open || inside ? 1 : dark ? 0 : undefined;
+  };
   return samples.map((triangles) => {
-    const even = new Map<number, number>();
+    const even = new Map<number, Sides>();
     triangles.forEach(([first, count], t) => {
-      if (!count) return;
-      let [open, dark, inside] = [true, true, true];
-      for (let s = first; s < first + count; s++) {
-        const hides = Number.isNaN(traced[s]);
-        open &&= traced[s] === 1;
-        dark &&= !hides && traced[s] < DARK;
-        inside &&= hides;
-      }
-      if (open || inside) even.set(t, 1);
-      else if (dark) even.set(t, 0);
+      const [front, back] = [evenOn(first, count, 0), evenOn(first, count, 1)];
+      if (count && front !== undefined && back !== undefined) even.set(t, [front, back]);
     });
     return even;
   });

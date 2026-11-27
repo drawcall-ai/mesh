@@ -54,14 +54,14 @@ export interface UnwrappedBatch {
   charts: Int32Array;
 }
 
-/** The AO a triangle takes at each of its corners. */
-export type Corners = [number, number, number];
+/** The AO a triangle takes at each of its corners, front and back side by side: corner q's side s at 2q + s. */
+export type Corners = number[];
 
 /**
  * `batches` unwrapped into one AO map of `density` texels per unit, or less where the map would outgrow LARGEST a
  * side: xatlas cuts their surfaces into charts and packs them into a map as small as they fit, splitting vertices on
  * chart seams. The triangles that `cornered` gives the AO of at their corners take no charts: their corners point at
- * a white block below the charts and carry their AO as `baked`, vertices of the same AO shared; charted ones' carry 1.
+ * a white block below the charts and carry their AO as `baked`, front and back, vertices of the same AO shared; charted ones' carry 1.
  * Each batch comes back with its arrays following its new vertices, their place in the map as `bakedUv` and their AO,
  * and the map with the density it holds.
  */
@@ -223,14 +223,14 @@ function remap(batch: BatchData, meshes: Unwrapped[], atCorners: [number, Corner
   for (const [t, corners] of atCorners)
     for (let q = 0; q < 3; q++) {
       const source = batch.index[3 * t + q];
-      const level = Math.round(Math.min(1, Math.max(0, corners[q])) * 255);
-      const key = source * 256 + level;
+      const [front, back] = [0, 1].map((side) => Math.round(Math.min(1, Math.max(0, corners[2 * q + side])) * 255));
+      const key = (source * 256 + front) * 256 + back;
       let v = made.get(key);
       if (v === undefined) {
         made.set(key, (v = from.length));
         from.push(source);
         uvs.push((block.x + BLOCK / 2) / width, (block.y + BLOCK / 2) / height);
-        baked.push(level, 255, 255, 255);
+        baked.push(front, back, 255, 255);
       }
       index.push(v);
     }

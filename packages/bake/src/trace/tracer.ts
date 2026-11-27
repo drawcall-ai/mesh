@@ -11,8 +11,6 @@ const CALL = 1 << 20;
 const OFFSET = 0.0005;
 /** The share of a point's rays meeting a back face first past which it lies inside a solid, hidden. */
 const HIDDEN = 0.5;
-/** AO below which a side is enclosed, as by the inside of a double-sided model turned inside out: a ray in 128 escapes. */
-const ENCLOSED = 1 / 128;
 const WORKGROUP = 64;
 
 const SHADER = /* wgsl */ `
@@ -183,37 +181,33 @@ export class Tracer {
   }
 
   /**
-   * Per point of `points`, a point of a surface and its unit normal (x, y, z, nx, ny, nz each), its AO from 0
-   * (occluded) to 1, or NaN where it lies inside a solid, as most of its rays meet back faces first. Points
-   * `twoSided` gives take the darker AO of their two sides, leaving out a side inside a solid or enclosed, every ray
-   * meeting a face, as inside a double-sided model whose normals point inward; with neither side left, they lie inside.
+   * Per point of `points`, a point of a surface and its unit normal (x, y, z, nx, ny, nz each), the AO of its front
+   * and of its back, from 0 (occluded) to 1, or NaN for a side inside a solid, as most of its rays meet back faces
+   * first. Points `twoSided` gives are traced from both sides, which a double-sided surface shows; others' backs
+   * take their fronts' AO.
    */
   async trace(points: ArrayLike<number>, twoSided: (point: number) => boolean = () => false): Promise<Float32Array> {
     const count = points.length / 6;
     const offset = this.radius * OFFSET;
-    // Each side as a ray origin off the surface, and the side's normal.
-    const sides: number[] = [];
+    // Each side traced as a ray origin off the surface and the side's normal, and where its AO goes.
+    const slots: number[] = [];
     const origins = new Float32Array(count * 12);
-    let traced = 0;
     for (let i = 0; i < count; i++)
       for (const facing of twoSided(i) ? [1, -1] : [1]) {
+        const o = 6 * slots.length;
         for (let k = 0; k < 3; k++) {
           const n = facing * points[6 * i + 3 + k];
-          origins[6 * traced + k] = points[6 * i + k] + offset * n;
-          origins[6 * traced + 3 + k] = n;
+          origins[o + k] = points[6 * i + k] + offset * n;
+          origins[o + 3 + k] = n;
         }
-        sides.push(i);
-        traced++;
+        slots.push(facing > 0 ? 2 * i : 2 * i + 1);
       }
+    const traced = slots.length;
     const rays = new Float32Array(traced * 2);
     for (let first = 0; first < traced; first += CALL) rays.set(await this.traceCall(origins.slice(first * 6, Math.min(traced, first + CALL) * 6)), first * 2);
-    const ao = new Float32Array(count).fill(NaN);
-    sides.forEach((i, side) => {
-      const value = rays[2 * side + 1] >= HIDDEN ? NaN : rays[2 * side];
-      // A side of a two-sided point counts only where it is neither inside a solid nor enclosed, and the darker counts.
-      if (Number.isNaN(value) || (twoSided(i) && value < ENCLOSED)) return;
-      ao[i] = Number.isNaN(ao[i]) ? value : Math.min(ao[i], value);
-    });
+    const ao = new Float32Array(count * 2);
+    slots.forEach((slot, side) => (ao[slot] = rays[2 * side + 1] >= HIDDEN ? NaN : rays[2 * side]));
+    for (let i = 0; i < count; i++) if (!twoSided(i)) ao[2 * i + 1] = ao[2 * i];
     return ao;
   }
 

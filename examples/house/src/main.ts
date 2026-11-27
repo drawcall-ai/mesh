@@ -212,6 +212,22 @@ try {
   new ResizeObserver(resize).observe(canvas);
   resize();
 
+  /**
+   * How long a first frame of `view` takes to draw, which compiles its pipelines, side by side, and uploads what its
+   * load left for it.
+   */
+  const firstFrame = async (view: View) => {
+    const start = performance.now();
+    show(view);
+    await renderer.compileAsync(scene, viewOf(view));
+    renderer.setRenderTarget(targets[0]);
+    renderer.render(scene, viewOf(view));
+    renderer.setRenderTarget(null);
+    await renderer.readRenderTargetPixelsAsync(targets[0], 0, 0, 1, 1);
+    return performance.now() - start;
+  };
+  const [originalFirst, mergedFirst] = [await firstFrame("original"), await firstFrame("ao")];
+
   const before = measure("original"),
     after = measure("ao");
   // three uploads each image as RGBA8 with every mip level, a third more.
@@ -243,6 +259,7 @@ try {
     ["Texture memory", mb(originalTextureBytes), mb(textures.byteLength)],
     ["Geometry memory", mb(geometryBytes(original)), mb(geometryBytes(merged))],
     ["Loaded in", `${fmt(Math.round(originalMs))} ms`, `${fmt(Math.round(mergedMs))} ms`],
+    ["First frame drawn in", `${fmt(Math.round(originalFirst))} ms`, `${fmt(Math.round(mergedFirst))} ms`],
   ];
   $("stats").innerHTML =
     rows

@@ -1,4 +1,4 @@
-import { attribute, float, mix, uniform } from "three/tsl";
+import { attribute, float, frontFacing, mix, select, uint, uniform } from "three/tsl";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -48,9 +48,15 @@ export class MergedMesh extends Group {
       merged.textures.map((texture) => textureOf(merged.format, texture)),
     );
     this.materials = merged.materials.map(({ name, userData }) => ({ name, userData }));
-    // The AO map's at each fragment, times the corner AO each vertex carries above its material ID.
-    const corner = attribute<"uint">("materialAO", "uint").shiftRight(16).toFloat().div(255);
-    this.occlusion = merged.bakedMap === null ? null : this.table.sample(merged.bakedMap, attribute<"vec2">("bakedUv", "vec2")).x.mul(corner);
+    // The AO map's at each fragment, times the corner AO each vertex carries above its material ID, of the side drawn:
+    // the front's map and low byte, or the back's map, the next, and high byte.
+    const corner = attribute<"uint">("materialAO", "uint")
+      .shiftRight(select(frontFacing, uint(16), uint(24)))
+      .bitAnd(255)
+      .toFloat()
+      .div(255);
+    const map = merged.bakedMap;
+    this.occlusion = map === null ? null : this.table.sample(map, attribute<"vec2">("bakedUv", "vec2"), map + 1).x.mul(corner);
     const applied = this.occlusion && mix(float(1), this.occlusion, this.aoIntensity);
     const loader = new MaterialLoader();
     for (const batch of merged.batches) {
@@ -112,7 +118,8 @@ function depthFirst(state: Record<string, number | boolean>, triangles: number):
 
 /**
  * The geometry of `batch` as drawn, in the fewest bytes per vertex that keep what it draws: normals and tangents in a
- * byte per component, and each vertex's material ID and its corner AO, from `baked`, in one `materialAO` of 32 bits.
+ * byte per component, and each vertex's material ID and its corner AO, front and back from `baked`, in one `materialAO`
+ * of 32 bits.
  */
 function geometryOf(batch: BatchData): BufferGeometry {
   const geometry = new BufferGeometry().setIndex(new BufferAttribute(batch.index, 1));
@@ -127,7 +134,7 @@ function geometryOf(batch: BatchData): BufferGeometry {
     geometry.setAttribute(
       "materialAO",
       new BufferAttribute(
-        Uint32Array.from(materialId, (id, v) => id | ((baked?.[4 * v] ?? 255) << 16)),
+        Uint32Array.from(materialId, (id, v) => id + (baked ? baked[4 * v] * 2 ** 16 + baked[4 * v + 1] * 2 ** 24 : 0xffff0000)),
         1,
       ),
     );

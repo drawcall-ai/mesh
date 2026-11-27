@@ -63,8 +63,8 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   const before = (await saved()).length;
   const baked = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "ao"), ao: true });
   const entries = await saved();
-  // The geometry, the list of textures, the brick's map and the AO map.
-  expect(entries).toHaveLength(before + 4);
+  // The geometry, the list of textures, the brick's map and the AO map of each side.
+  expect(entries).toHaveLength(before + 5);
   // The same bake under its options spelled out reads what it stored, without running the source.
   const unrun = () => {
     throw new Error("the stored mesh was built again");
@@ -94,6 +94,6 @@ test("stores byte-identical entries for the same source", async () => {
     return Promise.all((await readdir(cache)).sort().map((name) => readFile(join(cache, name))));
   };
   const first = await entries();
-  expect(first).toHaveLength(4);
+  expect(first).toHaveLength(5);
   expect(await entries()).toEqual(first);
 });

@@ -5,8 +5,8 @@ import type { Tracer } from "./trace/tracer.ts";
 const FILL = 4;
 
 /**
- * Per batch, the AO of each vertex that a triangle `traced` gives draws, NaN for the rest: traced from the vertex
- * along its normal, from both sides for batches `twoSided` gives, then averaged with its neighbours, which evens out
+ * Per batch and side, front then back, the AO of each vertex that a triangle `traced` gives draws, NaN for the rest:
+ * traced from the vertex along its normal, from both sides for batches `twoSided` gives, then averaged with its neighbours, which evens out
  * the noise of rays pointing different ways. Vertices inside a solid take the mean of their visible neighbours
  * instead, spreading a few edges, so that a model sunk into the ground carries the AO of its visible part down to the
  * ground; those no visible neighbour reaches, wholly inside, are 1.
@@ -16,7 +16,7 @@ export async function vertexAO(
   traced: (batch: number, triangle: number) => boolean,
   twoSided: (batch: number) => boolean,
   tracer: Tracer,
-): Promise<Float32Array[]> {
+): Promise<Float32Array[][]> {
   const graphs = batches.map((batch, b) => graphOf(batch, (t) => traced(b, t)));
   const points: number[] = [];
   const sides: boolean[] = [];
@@ -31,21 +31,23 @@ export async function vertexAO(
     }),
   );
   const rays = await tracer.trace(points, (point) => sides[point]);
-  return graphs.map((graph, b) => {
-    const ao = new Float32Array(slots[b].length).fill(NaN);
-    const known = new Uint8Array(slots[b].length);
-    slots[b].forEach((slot, v) => {
-      if (slot < 0 || Number.isNaN(rays[slot])) return;
-      ao[v] = rays[slot];
-      known[v] = 1;
-    });
-    smooth(ao, known, graph);
-    fill(ao, known, graph);
-    slots[b].forEach((slot, v) => {
-      if (slot >= 0 && !known[v]) ao[v] = 1;
-    });
-    return ao;
-  });
+  return graphs.map((graph, b) =>
+    [0, 1].map((side) => {
+      const ao = new Float32Array(slots[b].length).fill(NaN);
+      const known = new Uint8Array(slots[b].length);
+      slots[b].forEach((slot, v) => {
+        if (slot < 0 || Number.isNaN(rays[2 * slot + side])) return;
+        ao[v] = rays[2 * slot + side];
+        known[v] = 1;
+      });
+      smooth(ao, known, graph);
+      fill(ao, known, graph);
+      slots[b].forEach((slot, v) => {
+        if (slot >= 0 && !known[v]) ao[v] = 1;
+      });
+      return ao;
+    }),
+  );
 }
 
 /**

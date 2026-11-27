@@ -2,7 +2,7 @@ import type { BakedMap, BatchData } from "@drawcall/merge";
 import { BackSide, DoubleSide } from "three/webgpu";
 import type { AOOptions } from "./options.ts";
 import { halve, mend } from "./remesh.ts";
-import { evenTriangles } from "./even.ts";
+import { evenTriangles, type Sides } from "./even.ts";
 import { levelsOf, texelsOf } from "./texels.ts";
 import { occluders } from "./trace/occluders.ts";
 import { Tracer } from "./trace/tracer.ts";
@@ -30,7 +30,7 @@ const SMALL = 4;
  * 3. The rest are unwrapped into charts, their vertices split on chart seams, and every texel bilinear filtering reads
  *    is traced, then filled and averaged into mip levels. Corner AO next to a chart takes the map's AO there.
  *
- * Double-sided batches take the darker AO of their sides open to the air. Every opaque batch
+ * Double-sided batches bake the AO of each side, which the side drawn takes. Every opaque batch
  * occludes, an alpha-tested one by the share of each triangle `coverage` gives; transparent batches, and batches of
  * materials kept as they are, pass unchanged.
  */
@@ -56,11 +56,11 @@ export async function bakeAO(
     const unwrapped = await unwrap(
       pieces,
       (b, t): Corners | null => {
-        const value = divided[b].even.get(mended[b].origins[t]);
-        if (value !== undefined) return [value, value, value];
+        const even = divided[b].even.get(mended[b].origins[t]);
+        if (even) return [...even, ...even, ...even];
         if (!small[b][t]) return null;
         const { index } = pieces[b];
-        return [vertices[b][index[3 * t]], vertices[b][index[3 * t + 1]], vertices[b][index[3 * t + 2]]];
+        return [0, 1, 2].flatMap((q) => vertices[b].map((side) => side[index[3 * t + q]]));
       },
       density,
     );
@@ -71,8 +71,14 @@ export async function bakeAO(
       );
     const texels = texelsOf(unwrapped.batches, width, height, twoSided);
     const rays = await tracer.trace(texels.points, (point) => texels.bothSides[point] === 1);
-    const levels = levelsOf(texels, rays, block);
-    stitch(unwrapped.batches, levels[0], width, height);
+    const levels = [0, 1].map((side) =>
+      levelsOf(
+        texels,
+        rays.filter((_, i) => i % 2 === side),
+        block,
+      ),
+    );
+    stitch(unwrapped.batches, levels, width, height);
     const byBatch = new Map(receivers.map((batch, i) => [batch, turnedBack(unwrapped.batches[i].batch)]));
     return { batches: batches.map((batch) => byBatch.get(batch) ?? batch), map: { width, height, channels: 1, levels } };
   } finally {
@@ -96,8 +102,8 @@ async function divide(
   twoSided: (batch: number) => boolean,
   tracer: Tracer,
   radius: number,
-): Promise<{ batch: BatchData; even: Map<number, number> }[]> {
-  let divided = batches.map((batch) => ({ batch, even: new Map<number, number>(), sampled: new Uint8Array(batch.index.length / 3) }));
+): Promise<{ batch: BatchData; even: Map<number, Sides> }[]> {
+  let divided = batches.map((batch) => ({ batch, even: new Map<number, Sides>(), sampled: new Uint8Array(batch.index.length / 3) }));
   for (;;) {
     const lengths = divided.map(({ batch }) => longestSides(batch));
     const sampling = (b: number, t: number) => !divided[b].sampled[t] && large(lengths[b][t]) && lengths[b][t] <= SAMPLED * radius;
@@ -119,7 +125,7 @@ async function divide(
       if (!splitting[b]) return piece;
       const { batch, even, sampled } = piece;
       const halved = halve(batch, (t) => split(b, t));
-      const next = { batch: halved.batch, even: new Map<number, number>(), sampled: new Uint8Array(halved.kept.length) };
+      const next = { batch: halved.batch, even: new Map<number, Sides>(), sampled: new Uint8Array(halved.kept.length) };
       halved.kept.forEach((t, i) => {
         if (t < 0) return;
         next.sampled[i] = sampled[t];
@@ -147,7 +153,7 @@ function longestSides({ position: p, index }: BatchData): Float32Array {
  * given the AO map's there, as the GPU filters its finest level `texels`, so that the AO is continuous across the seam;
  * across a crease, where normals differ, AO may step.
  */
-function stitch(batches: UnwrappedBatch[], texels: Uint8Array, width: number, height: number): void {
+function stitch(batches: UnwrappedBatch[], levels: Uint8Array[][], width: number, height: number): void {
   const key = (p: Float32Array, n: Float32Array, v: number) => `${p[3 * v]} ${p[3 * v + 1]} ${p[3 * v + 2]} ${n[3 * v]} ${n[3 * v + 1]} ${n[3 * v + 2]}`;
   const charted = batches.map(({ batch, charts }) => {
     const flags = new Uint8Array(batch.position.length / 3);
@@ -163,7 +169,7 @@ function stitch(batches: UnwrappedBatch[], texels: Uint8Array, width: number, he
       if (flag) places.set(key(position, normal, v), [bakedUv[2 * v] / 65535, bakedUv[2 * v + 1] / 65535]);
     });
   });
-  const texel = (x: number, y: number) => texels[Math.min(height - 1, Math.max(0, y)) * width + Math.min(width - 1, Math.max(0, x))];
+  const texel = (x: number, y: number, side: number) => levels[side][0][Math.min(height - 1, Math.max(0, y)) * width + Math.min(width - 1, Math.max(0, x))];
   batches.forEach(({ batch: { position, normal, baked } }, b) => {
     if (!baked) return;
     charted[b].forEach((flag, v) => {
@@ -173,9 +179,11 @@ function stitch(batches: UnwrappedBatch[], texels: Uint8Array, width: number, he
       const [x, y] = [place[0] * width - 0.5, place[1] * height - 0.5];
       const [x0, y0] = [Math.floor(x), Math.floor(y)];
       const [fx, fy] = [x - x0, y - y0];
-      const top = texel(x0, y0) * (1 - fx) + texel(x0 + 1, y0) * fx;
-      const bottom = texel(x0, y0 + 1) * (1 - fx) + texel(x0 + 1, y0 + 1) * fx;
-      baked[4 * v] = Math.round(top * (1 - fy) + bottom * fy);
+      for (const side of [0, 1]) {
+        const top = texel(x0, y0, side) * (1 - fx) + texel(x0 + 1, y0, side) * fx;
+        const bottom = texel(x0, y0 + 1, side) * (1 - fx) + texel(x0 + 1, y0 + 1, side) * fx;
+        baked[4 * v + side] = Math.round(top * (1 - fy) + bottom * fy);
+      }
     });
   });
 }

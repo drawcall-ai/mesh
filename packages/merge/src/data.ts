@@ -23,7 +23,7 @@ export interface MergedData {
   materials: MaterialData[];
   textures: TextureData[];
   batches: BatchData[];
-  /** Index into `textures` of the baked map, which batches with `bakedUv` and `baked` sample, if any. */
+  /** Index into `textures` of the baked map's front, its back the next, which batches with `bakedUv` and `baked` sample, if any. */
   bakedMap: number | null;
 }
 
@@ -37,8 +37,11 @@ export interface BakedMap {
   width: number;
   height: number;
   channels: 1 | 4;
-  /** Its mip levels' texels, from the finest down to 1×1, the finest few averaging every chart apart from the others. */
-  levels: Uint8Array<ArrayBuffer>[];
+  /**
+   * Per side of the surfaces, the front's then the back's, which double-sided surfaces differ in, its mip levels'
+   * texels, from the finest down to 1×1, the finest few averaging every chart apart from the others.
+   */
+  levels: Uint8Array<ArrayBuffer>[][];
 }
 
 /** One table row: a source material with the shadow flags of the meshes that used it. */
