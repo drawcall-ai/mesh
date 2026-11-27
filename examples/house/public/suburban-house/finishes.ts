@@ -3,6 +3,9 @@ import * as THREE from "three/webgpu";
 
 // Materials of the rooms. Colours vary per piece through vertex colours.
 
+/** The sky's intensity at noon, which stands for about 10 000 lux of sky light: lamps and what glows take this scale. */
+export const SKY = 2.4;
+
 /** Painted plaster for walls. */
 export const plaster = (materials: Materials) => surface(materials, "white_stucco", { vertexColors: true, normalScale: 0.25, roughness: 1.2 });
 
@@ -67,8 +70,8 @@ export const shade = (materials: Materials) =>
         name: "lamp shade",
         color: "#efe8d8",
         emissive: "#ffd9a8",
-        // About 850 cd/m², a 60 cd bulb behind some 0.07 m² of shade, at the house's scale of 2.4 for 10 000 lux.
-        emissiveIntensity: 0.2,
+        // About 850 cd/m², a 60 cd bulb behind some 0.07 m² of shade.
+        emissiveIntensity: (850 * SKY) / 10_000,
         roughness: 0.6,
         side: THREE.DoubleSide,
       }),

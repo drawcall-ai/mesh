@@ -25,7 +25,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { floorPlan } from "../public/suburban-house/floorplan.ts";
 import { house as variant } from "../public/suburban-house/model.ts";
-import { outside, rooms, weather } from "./house.ts";
+import { SKY, outside, rooms, weather } from "./house.ts";
 
 const $ = (id: string) => {
   const element = document.getElementById(id);
@@ -47,23 +47,19 @@ const plan = floorPlan(variant(0).params);
 const living = plan.rooms.find((room) => room.kind === "living")?.box;
 if (!living) throw new Error("the house has no living room");
 const places = {
-  outside: { position: [20.62, 18.17, 29.56], target: [0.08, 5.14, 0.23], fov: 30, exposure: 1, original: 1 },
-  inside: {
-    position: [living.x1 - 0.35, living.y0 + 1.45, living.z0 + 0.35],
-    target: [living.x0 + 0.8, living.y0 + 0.9, living.z1],
-    fov: 70,
-    exposure: 1,
-    original: 1,
-  },
+  outside: { position: [20.62, 18.17, 29.56], target: [0.08, 5.14, 0.23], fov: 30 },
+  inside: { position: [living.x1 - 0.35, living.y0 + 1.45, living.z0 + 0.35], target: [living.x0 + 0.8, living.y0 + 0.9, living.z1], fov: 70 },
 };
+/** The exposure of each place for the merged and the original scene, as the light there sets it. */
+const exposures = { outside: { merged: 1, original: 1 }, inside: { merged: 1, original: 1 } };
 type Place = keyof typeof places;
 let place: Place = "outside";
 
-const sun = new DirectionalLight("white", 2.2);
+const sun = new DirectionalLight();
 sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
 Object.assign(sun.shadow.camera, { left: -19, right: 19, top: 19, bottom: -19, near: 1, far: 70 });
-const sky = new HemisphereLight("#dbe6f5", "#5b5140", 2.4);
+const sky = new HemisphereLight("#dbe6f5", "#5b5140");
 scene.add(sun, sky);
 
 try {
@@ -109,8 +105,8 @@ try {
   // The light on a room's walls: about 5 % of the sky's irradiance gets in through the windows, and a lamp gives its
   // candela over the square of the 2 m to them. The exposure renders this much light as a well-lit room.
   const [skyShare, lampDistance, wellLit] = [0.052, 2, 1.875];
-  // The sky's and the sun's light at noon, which the exposure outside renders as it is.
-  const noon = { sky: 2.4, sun: 2.2 };
+  // The sky's and the sun's light at noon, which the exposure outside renders as it is: the sun near the sky.
+  const noon = { sky: SKY, sun: 0.9 * SKY };
   /**
    * The exposures, adapted to the light where the eye stands from what they are at noon, part of the way, as auto
    * exposure does, so that dusk and night look darker, and at most as for a room under its lamp. The original's rooms
@@ -119,9 +115,9 @@ try {
   const adapt = () => {
     const [lamp, lit] = [lampIntensity / lampDistance ** 2, (lampShare * lampIntensity) / lampDistance ** 2];
     const adapted = (light: number, atNoon: number, exposure = wellLit / atNoon) => exposure * (atNoon / Math.max(light, lamp)) ** 0.7;
-    places.inside.exposure = adapted(sky.intensity * skyShare + lit, noon.sky * skyShare);
-    places.inside.original = adapted(sky.intensity + lit, noon.sky);
-    places.outside.exposure = places.outside.original = adapted(sky.intensity + sun.intensity, noon.sky + noon.sun, 1);
+    exposures.inside.merged = adapted(sky.intensity * skyShare + lit, noon.sky * skyShare);
+    exposures.inside.original = adapted(sky.intensity + lit, noon.sky);
+    exposures.outside.merged = exposures.outside.original = adapted(sky.intensity + sun.intensity, noon.sky + noon.sun, 1);
   };
 
   /**
@@ -135,12 +131,15 @@ try {
     const up = Math.max(0, height);
     sun.position.set(-Math.cos(turn) * 22, 4 + up * 24, 9 + up * 4);
     sun.color.copy(new Color("#ffb070").lerp(new Color("white"), Math.min(1, up * 2.5)));
+    // A low sun warms the sky and its light.
+    const low = 1 - Math.min(1, up * 4);
+    sky.color.set("#dbe6f5").lerp(new Color("#f2c7a0"), 0.5 * low);
     sun.intensity = noon.sun * Math.min(1, up * 2.5);
     const day = Math.max(0.0002, height > 0 ? Math.min(1, 0.04 + 1.5 * height) : 0.04 * 100 ** (height / Math.sin(Math.PI / 30)));
     sky.intensity = noon.sky * day;
     scene.environmentIntensity = 0.8 * day;
     // The sky as bright as its light, which the exposure indoors at night would otherwise blow out.
-    scene.background = new Color("#c9d6e3").multiplyScalar(day);
+    scene.background = new Color("#c9d6e3").lerp(new Color("#e8b48c"), low).multiplyScalar(day);
     inside.skyLight.value.copy(sky.color).multiplyScalar(sky.intensity);
     adapt();
     reflections.update();
@@ -189,7 +188,7 @@ try {
     original.visible = view === "original";
     merged.visible = !original.visible;
     renderer.toneMapping = view === "baked" ? NoToneMapping : ACESFilmicToneMapping;
-    renderer.toneMappingExposure = view === "baked" ? 1 : places[place][view === "original" ? "original" : "exposure"];
+    renderer.toneMappingExposure = view === "baked" ? 1 : exposures[place][view === "original" ? "original" : "merged"];
     for (const { mesh, material, baked } of draws) mesh.material = view === "baked" ? baked : material;
   };
   const go = (next: Place) => {

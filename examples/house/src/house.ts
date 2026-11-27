@@ -5,8 +5,11 @@ import { house as variant } from "../public/suburban-house/model.ts";
 import { interior } from "../public/suburban-house/interior.ts";
 import { floorPlan } from "../public/suburban-house/floorplan.ts";
 import { Materials, surface } from "../public/suburban-house/materials.ts";
+import { SKY } from "../public/suburban-house/finishes.ts";
 import { picketFence } from "./fence.ts";
 import { garden } from "./garden.ts";
+
+export { SKY };
 
 // The Drawcall Market's suburban house, built from its source: a mesh per material, with Poly Haven textures, in a
 // garden of imported models. Its outside and its rooms load apart: faces seen from inside, the walls' inner faces and
@@ -34,8 +37,8 @@ export async function rooms({ merge }: { merge: boolean }): Promise<Group> {
   const joinery = variant(0).exterior(materials, params, true);
   const group = new Group().add(interior(materials, params), joinery, await garden(manager, models, true));
   for (const { box } of floorPlan(params).rooms) {
-    // A 60 W bulb's 60 candela, in the scale of the example's lights, whose sky of 2.4 stands for 10 000 lux of daylight.
-    const lamp = new PointLight("#ffd29e", (60 * 2.4) / 10_000, 0, 2);
+    // A 60 W bulb's 60 candela.
+    const lamp = new PointLight("#ffd29e", (60 * SKY) / 10_000, 0, 2);
     lamp.position.set((box.x0 + box.x1) / 2, box.y1 - 0.63, (box.z0 + box.z1) / 2);
     group.add(lamp);
   }
