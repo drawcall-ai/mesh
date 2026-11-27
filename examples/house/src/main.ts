@@ -179,8 +179,9 @@ try {
     });
     return vec4(tint, 1);
   })();
-  // Each merged draw, with the material that shows its AO alone: unlit and shown without tone mapping, its values about
-  // as they are stored rather than as linear light, which the screen brightens, and cut out and sided as the draw is.
+  // Each merged draw, with the material that shows its AO alone: unlit and shown without tone mapping, cut out and sided
+  // as the draw is. Outside, its values show about as they are; inside, far smaller, as linear light, which the screen
+  // brightens.
   const draws: { mesh: Mesh; material: MergedMaterial; aoOnly: MeshBasicNodeMaterial }[] = [];
   for (const load of loads) {
     const { occlusion } = load;
@@ -190,7 +191,7 @@ try {
       const material = mesh.material;
       if (load === house) material.colorNode = material.colorNode.mul(grime);
       const aoOnly = new MeshBasicNodeMaterial({ side: material.side });
-      aoOnly.colorNode = vec4(vec3(occlusion.pow(2.2)), material.colorNode.w);
+      aoOnly.colorNode = vec4(vec3(load === inside ? occlusion : occlusion.pow(2.2)), material.colorNode.w);
       aoOnly.alphaTestNode = material.alphaTestNode;
       draws.push({ mesh, material, aoOnly });
     });

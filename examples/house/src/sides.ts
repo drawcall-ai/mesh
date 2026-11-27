@@ -25,25 +25,31 @@ export function facesSeenFrom(building: Object3D, p: HouseParams, wall: Material
   building.traverse((node) => {
     if (!(node instanceof Mesh) || Array.isArray(node.material)) return;
     const geometry: BufferGeometry = node.geometry.clone().applyMatrix4(node.matrixWorld);
-    const flat = geometry.index ? geometry.toNonIndexed() : geometry;
-    const position = flat.getAttribute("position");
+    const position = geometry.getAttribute("position");
+    const index = geometry.index?.array ?? Uint32Array.from({ length: position.count }, (_, v) => v);
+    // The kept triangles' corners, each vertex once, in the order first used.
+    const used = new Map<number, number>();
     const kept: number[] = [];
     const [a, b, c, centre, normal] = [new Vector3(), new Vector3(), new Vector3(), new Vector3(), new Vector3()];
-    for (let t = 0; t < position.count / 3; t++) {
-      a.fromBufferAttribute(position, 3 * t);
-      b.fromBufferAttribute(position, 3 * t + 1);
-      c.fromBufferAttribute(position, 3 * t + 2);
+    for (let t = 0; t < index.length; t += 3) {
+      a.fromBufferAttribute(position, index[t]);
+      b.fromBufferAttribute(position, index[t + 1]);
+      c.fromBufferAttribute(position, index[t + 2]);
       centre.copy(a).add(b).add(c).divideScalar(3);
       normal.subVectors(c, b).cross(a.clone().sub(b)).normalize();
-      if (seenInside(centre, normal, node.material) === inside) kept.push(t);
+      if (seenInside(centre, normal, node.material) !== inside) continue;
+      for (let q = 0; q < 3; q++) {
+        if (!used.has(index[t + q])) used.set(index[t + q], used.size);
+        kept.push(used.get(index[t + q]) ?? 0);
+      }
     }
     if (!kept.length) return;
-    const part = new BufferGeometry();
-    for (const [name, attribute] of Object.entries(flat.attributes)) {
+    const part = new BufferGeometry().setIndex(kept);
+    for (const [name, attribute] of Object.entries(geometry.attributes)) {
       const { itemSize, array } = attribute;
       if (!(array instanceof Float32Array)) throw new Error(`house: ${node.name}'s ${name} is not 32-bit floats`);
-      const values = new Float32Array(kept.length * 3 * itemSize);
-      kept.forEach((t, i) => values.set(array.subarray(3 * t * itemSize, 3 * (t + 1) * itemSize), 3 * i * itemSize));
+      const values = new Float32Array(used.size * itemSize);
+      for (const [from, to] of used) values.set(array.subarray(from * itemSize, (from + 1) * itemSize), to * itemSize);
       part.setAttribute(name, new BufferAttribute(values, itemSize));
     }
     const mesh = new Mesh(part, node.material);
