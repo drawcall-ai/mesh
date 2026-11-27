@@ -99,19 +99,12 @@ export async function bake(
       );
     const texels = texelsOf(unwrapped.batches, width, height);
     // Each texel's surface traced on its own side, its front's AO.
-    const fronts = (traced: Float32Array) => traced.filter((_, i) => i % 2 === 0);
+    const fronts = (values: Float32Array) => values.filter((_, i) => i % 2 === 0);
     const blur = Math.max(1, Math.round(BOUNCE_BLUR * radius * unwrapped.density));
-    let traced = fronts(await tracer.trace(texels.points));
-    if (interior) {
-      // The sky's light bounced, which varies slowly, blurred like the lamps', over the light straight through the openings.
-      const open = fronts(await tracer.trace(texels.points, () => false, false));
-      const bounced = blurred(
-        texels,
-        traced.map((value, i) => value - open[i]),
-        blur,
-      );
-      traced = open.map((value, i) => value + bounced[i]);
-    }
+    const traced = fronts(await tracer.trace(texels.points));
+    // Inside, where few of a texel's rays leave through the openings, AO is blurred like the lamps' bounced light: it
+    // varies slowly through a room, and those few rays alone leave it mottled.
+    if (interior) traced.set(blurred(texels, traced, blur));
     const occlusion: Channel = { traced, encode: sqrtEncoded, white: 1 };
     let channels = [occlusion];
     let lightScale: number | null = null;

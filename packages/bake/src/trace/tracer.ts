@@ -282,9 +282,9 @@ export class Tracer {
    * Per point of `points`, a point of a surface and its unit normal (x, y, z, nx, ny, nz each), the AO of its front
    * and of its back, from 0 (occluded) to 1, or NaN for a side inside a solid, as most of its rays meet back faces
    * first. Points `twoSided` gives are traced from both sides, which a double-sided surface shows; others' backs
-   * take their fronts' AO. With `bounce`, once `gather` has gathered the sky's light, it adds what rays bring back.
+   * take their fronts' AO. Once `gather` has gathered the sky's light, it adds what rays bring back.
    */
-  async trace(points: ArrayLike<number>, twoSided: (point: number) => boolean = () => false, bounce = this.bounce): Promise<Float32Array> {
+  async trace(points: ArrayLike<number>, twoSided: (point: number) => boolean = () => false): Promise<Float32Array> {
     const count = points.length / 6;
     const { offset } = this;
     // Each side traced as a ray origin off the surface and the side's normal, and where its AO goes.
@@ -301,7 +301,7 @@ export class Tracer {
         slots.push(facing > 0 ? 2 * i : 2 * i + 1);
       }
     const traced = slots.length;
-    const rays = await this.traceAll(origins.subarray(0, traced * 6), { mode: 0, bounce, near: 0 });
+    const rays = await this.traceAll(origins.subarray(0, traced * 6), { mode: 0, bounce: this.bounce, near: 0 });
     const ao = new Float32Array(count * 2);
     slots.forEach((slot, side) => (ao[slot] = rays[4 * side + 1] >= HIDDEN ? NaN : rays[4 * side]));
     for (let i = 0; i < count; i++) if (!twoSided(i)) ao[2 * i + 1] = ao[2 * i];
