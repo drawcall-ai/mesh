@@ -8,6 +8,8 @@ import {
   ClampToEdgeWrapping,
   CompressedTexture,
   DataTexture,
+  DataUtils,
+  Float16BufferAttribute,
   Group,
   HalfFloatType,
   type Object3D,
@@ -65,7 +67,7 @@ export class MergedMesh extends Group {
   private readonly lightMap: DataTexture | null;
   /** Whether it is a baked inside, and its first mesh, whose frames reflections capture after. */
   private readonly interior: boolean;
-  private first: Object3D | null = null;
+  private readonly first: Object3D | null;
 
   /** Made by `CachedMeshLoader`. */
   constructor(merged: MergedData) {
@@ -137,7 +139,7 @@ export class MergedMesh extends Group {
 
   /**
    * Reflect the rooms of a baked inside, rather than the scene's environment, which is the outside: a cubemap captured
-   * at the centre of each room's box, one a frame from the next frame it draws in, each fragment reflecting the box that
+   * in each room's box, at its centre or where it says, one a frame from the next frame it draws in, each fragment reflecting the box that
    * holds it, or the nearest, projected onto that box so that reflections line up with its walls.
    */
   reflect(captures: ReflectionCapture[]): Reflections {
@@ -211,7 +213,9 @@ function geometryOf(batch: DrawnBatch): BufferGeometry {
   if (materialId) geometry.setAttribute("materialId", new BufferAttribute(Uint32Array.from(materialId), 1));
   if (bakedUv) geometry.setAttribute("bakedUv", new BufferAttribute(bakedUv, 2, true));
   if (bakedBackUv) geometry.setAttribute("bakedBackUv", new BufferAttribute(bakedBackUv, 2, true));
-  const values = (array: Float32Array) => new BufferAttribute(array, array.length / vertices);
+  // Light as half floats; AO as floats, as vertex formats have no single half float.
+  const values = (array: Float32Array) =>
+    array.length === vertices ? new BufferAttribute(array, 1) : new Float16BufferAttribute(Uint16Array.from(array, DataUtils.toHalfFloat), 4);
   if (baked) geometry.setAttribute("baked", values(baked));
   if (bakedBack) geometry.setAttribute("bakedBack", values(bakedBack));
   geometry.computeBoundingSphere();
