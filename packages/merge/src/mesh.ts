@@ -1,4 +1,4 @@
-import { Fn, attribute, float, frontFacing, mix, select, texture, uniform, vec3, vec4 } from "three/tsl";
+import { Fn, attribute, float, frontFacing, mix, select, texture, uniform, vec4 } from "three/tsl";
 import {
   BufferAttribute,
   Color,
@@ -92,9 +92,7 @@ export class MergedMesh extends Group {
     this.occlusion = baked && value.x;
     const irradiance = baked?.kind === "light" ? this.skyLight.mul(value.x).add(value.yzw.mul(this.lampIntensity)) : null;
     const applied = baked?.kind === "ao" ? mix(float(1), value.x, this.aoIntensity) : null;
-    // The rooms' reflections, as `reflect` gives them when the materials compile.
-    const radiance = Fn(() => this.reflections?.radiance ?? vec3(0))();
-    const interior: Interior | null = irradiance ? { irradiance, radiance, emission: this.lampIntensity } : null;
+    const interior: Interior | null = irradiance ? { irradiance, reflections: () => this.reflections, emission: this.lampIntensity } : null;
     this.interior = interior !== null;
     const loader = new MaterialLoader();
     for (const batch of merged.batches) {
@@ -213,8 +211,9 @@ function geometryOf(batch: DrawnBatch): BufferGeometry {
   if (materialId) geometry.setAttribute("materialId", new BufferAttribute(Uint32Array.from(materialId), 1));
   if (bakedUv) geometry.setAttribute("bakedUv", new BufferAttribute(bakedUv, 2, true));
   if (bakedBackUv) geometry.setAttribute("bakedBackUv", new BufferAttribute(bakedBackUv, 2, true));
-  if (baked) geometry.setAttribute("baked", new BufferAttribute(baked, baked.length / vertices));
-  if (bakedBack) geometry.setAttribute("bakedBack", new BufferAttribute(bakedBack, bakedBack.length / vertices));
+  const values = (array: Float32Array) => new BufferAttribute(array, array.length / vertices);
+  if (baked) geometry.setAttribute("baked", values(baked));
+  if (bakedBack) geometry.setAttribute("bakedBack", values(bakedBack));
   geometry.computeBoundingSphere();
   return geometry;
 }

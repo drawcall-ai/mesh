@@ -1,5 +1,5 @@
 import { deviceOf } from "@drawcall/bindless";
-import { MergedMaterial, MergedMesh, blockFormatOf } from "@drawcall/merge";
+import { MergedMaterial, MergedMesh, blockFormatOf, type Baked, type ReflectionCapture } from "@drawcall/merge";
 import { build } from "@drawcall/merge/build";
 import { color, float } from "three/tsl";
 import {
@@ -11,6 +11,8 @@ import {
   Line,
   Mesh,
   MeshBasicMaterial,
+  PerspectiveCamera,
+  Scene,
   MeshPhysicalMaterial,
   MeshStandardMaterial,
   MeshStandardNodeMaterial,
@@ -32,15 +34,15 @@ const format = blockFormatOf(deviceOf(renderer).features);
  * `object` merged, its textures blocks of zeros: these tests look at what merging makes, and the loader's tests at how
  * textures are compressed and drawn.
  */
-const merge = async (object: Object3D) => {
-  const baked = await build(object, renderer);
-  const textures = baked.images.map(({ pixels, levels, opaque, ...image }) => {
+const merge = async (object: Object3D, baked: Baked | null = null) => {
+  const built = await build(object, renderer);
+  const textures = built.images.map(({ pixels, levels, opaque, ...image }) => {
     // A 4x4 block takes 16 bytes, but 8 in BC4, for one channel.
     const bytes = format === "bc7" && image.channels === 1 ? 8 : 16;
     const size = (side: number, level: number) => Math.ceil(Math.max(1, side >> level) / 4);
     return { ...image, levels: Array.from({ length: levels }, (_, level) => new Uint8Array(size(image.width, level) * size(image.height, level) * bytes)) };
   });
-  return new MergedMesh({ ...baked, format, textures });
+  return new MergedMesh({ ...built, baked: baked ?? built.baked, format, textures });
 };
 const triangles = (geometry: BufferGeometry) => (geometry.index?.count ?? 0) / 3;
 
@@ -96,6 +98,8 @@ test("refuses what it cannot merge, naming it", async () => {
   await expect(merge(new Group().add(new BatchedMesh(1, 24, 36, basic)))).rejects.toThrow(/BatchedMesh/);
   await expect(merge(new Group().add(new Line(new BoxGeometry(), basic)))).rejects.toThrow(/is a Line; only meshes merge/);
   await expect(merge(new Group().add(new LOD().addLevel(new Mesh(new BoxGeometry(), basic))))).rejects.toThrow(/is a LOD/);
+  const dimmed = new MeshStandardMaterial({ name: "dimmed", envMapIntensity: 0.1 });
+  await expect(merge(new Group().add(new Mesh(new BoxGeometry(), dimmed)))).rejects.toThrow(/"dimmed" has envMapIntensity 0.1/);
   const tagged = new MeshStandardMaterial({ name: "tagged", userData: { at: new Vector3() } });
   await expect(merge(new Group().add(new Mesh(new BoxGeometry(), tagged)))).rejects.toThrow(/"tagged" has userData that is not plain JSON/);
 });
@@ -120,4 +124,24 @@ test("tells the AO bake how much of each alpha-tested triangle alpha testing kee
   expect(shares).toHaveLength(8);
   expect(cut).toHaveLength(2);
   for (const share of cut) for (const kept of share) expect(kept).toBeCloseTo(0.5, 1);
+});
+
+test("reflects the rooms the last reflect gives, its materials compiling again", async () => {
+  // An inside without a map, every batch at the light of its vertices' defaults.
+  const merged = await merge(scene(), { kind: "light", map: null });
+  const [mesh] = merged.children;
+  const material = mesh instanceof Mesh ? mesh.material : null;
+  if (!(material instanceof MergedMaterial)) throw new Error("the merged mesh draws no table");
+  const stage = new Scene().add(merged);
+  const camera = new PerspectiveCamera();
+  const keys = [material.customProgramCacheKey()];
+  const sets: ReflectionCapture[][] = [[{ box: [-2, 0, -2, 2, 2, 2], position: [1, 1.5, 1] }], []];
+  for (const captures of sets) {
+    merged.reflect(captures);
+    keys.push(material.customProgramCacheKey());
+    await renderer.compileAsync(stage, camera);
+  }
+  expect(new Set(keys).size).toBe(3);
+  expect(() => merged.reflect([{ box: [0, 0, 0, 1, 1, 1], position: [2, 0, 0] }])).toThrow(/position must be \[x, y, z\] in its box/);
+  merged.dispose();
 });

@@ -13,6 +13,7 @@ import {
   type StorageBufferNode,
 } from "three/webgpu";
 import { SLOTS, type MaterialData, type Slot } from "./data.ts";
+import type { Reflections } from "./reflections.ts";
 
 /** Each vertex's index into the material table: the source material it was drawn with, for nodes of your own. */
 export const materialId: Node<"uint"> = attribute<"uint">("materialId", "uint");
@@ -201,9 +202,16 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
     };
   }
 
-  /** An interior reflects its room alone, rather than the scene's environment. */
+  /** An interior reflects its rooms alone, as its mesh's reflections give them when it compiles, rather than the scene's environment. */
   override setupEnvironment(builder: NodeBuilder): EnvironmentNode | null {
-    return this.interior ? this.interior.radiance && new RoomLight(this.interior.radiance) : super.setupEnvironment(builder);
+    if (!this.interior) return super.setupEnvironment(builder);
+    const reflections = this.interior.reflections();
+    return reflections && new RoomLight(reflections.radiance);
+  }
+
+  /** A new set of reflections compiles the material again. */
+  override customProgramCacheKey(): string {
+    return `${super.customProgramCacheKey()} ${this.interior?.reflections()?.id ?? ""}`;
   }
 
   override setupLightingModel(): PhysicalLightingModel {
@@ -216,10 +224,10 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
   }
 }
 
-/** What an interior's materials add: its lamps' irradiance, and the radiance of its room they reflect, where it has them. */
+/** What an interior's materials add: its lamps' irradiance, where they have it, and the rooms they reflect, once given. */
 export interface Interior {
   irradiance: Node<"vec3"> | null;
-  radiance: Node<"vec3"> | null;
+  reflections: () => Reflections | null;
   /** How bright its emissive materials, its lamps' shades, glow, which dim with the lamps. */
   emission: Node<"float">;
 }

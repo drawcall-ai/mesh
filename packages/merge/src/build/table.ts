@@ -121,6 +121,7 @@ export class TableBuilder {
     if (material.normalMap && material.normalMapType !== TangentSpaceNormalMap) throw fail("has an object-space normal map; only tangent-space ones merge");
     if (material.alphaHash || material.clippingPlanes?.length || material.stencilWrite)
       throw fail("uses alpha hashing, clipping planes or stencil writes, which a table cannot hold");
+    if (material.envMapIntensity !== 1) throw fail(`has envMapIntensity ${material.envMapIntensity}, which a table cannot hold; leave it at 1`);
     const maps: MaterialData["maps"] = {};
     const map = (slot: Slot, texture: Texture, channels: Recipe["channels"]) =>
       (maps[slot] = { texture: this.add(this.recipe(SRGB[slot], texture, channels)), transform: transformOf(texture) });
