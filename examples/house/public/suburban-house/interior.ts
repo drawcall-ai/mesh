@@ -50,8 +50,10 @@ function roomGroup(materials: Materials, room: Room, plan: ReturnType<typeof flo
   for (const door of room.doors) doorway(materials, parts, b, door, r);
   furnish(materials, parts, room, plan, r);
   const group = parts.build(room.kind);
-  // the house's walls shade the rooms; the rooms need not shade anything
-  for (const mesh of group.children) mesh.castShadow = false;
+  // The room's shell, its walls, floor and ceiling, closes it to the sun but through its openings, right at its faces,
+  // where the house's walls, a wall's thickness out, leave a seam; what stands in the room need not shade anything.
+  const shell = [M.plaster(materials), M.ceiling(materials), M.tiles(materials), M.floorboards(materials)];
+  for (const mesh of group.children) if (mesh instanceof THREE.Mesh) mesh.castShadow = shell.includes(mesh.material);
   return group;
 }
 

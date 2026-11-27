@@ -37,6 +37,9 @@ function facade(materials: M.Materials, parts: Parts, f: Facade, p: HouseParams,
 
   const { windows, door } = f;
   const wall = M.wall(materials, p);
+  // A wall is its outer face alone, which casts from both sides: rooms behind it, closed by their own walls right at
+  // their faces, would otherwise take the sun at their seams, where the shadow map's bias leaves a gap.
+  wall.shadowSide = THREE.DoubleSide;
   parts.add(wall, wallSlab(outline, door ? [...windows, door] : windows, t));
 
   const dressing: Dressing = {
