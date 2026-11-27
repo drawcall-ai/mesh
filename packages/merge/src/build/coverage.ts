@@ -18,7 +18,7 @@ export function coverageOf({ material, uv, color, materialId, index }: BatchData
     const row = materials[materialId[corners[0]]];
     const map = row.maps.map;
     const image = map && images[map.texture];
-    const pixels = image?.pixels[0];
+    const pixels = image?.pixels;
     if (image && !(pixels instanceof Uint8Array)) throw new Error("@drawcall/mesh: a base colour map to test alpha on has no texels");
     const [m0, m1, m2, m3, m4, m5] = map?.transform ?? [1, 0, 0, 0, 1, 0];
     const alpha = (u: number, v: number) => {
@@ -79,7 +79,7 @@ export function albedoOf(materials: MaterialData[], images: TextureImage[]): [nu
   const meanOf = (texture: number) => {
     let mean = means.get(texture);
     if (mean) return mean;
-    const [pixels] = images[texture].pixels;
+    const { pixels } = images[texture];
     if (!(pixels instanceof Uint8Array)) throw new Error("@drawcall/mesh: a base colour map to bounce light off has no texels");
     // Every 97th texel, of a map's thousands to millions.
     const sum = [0, 0, 0];

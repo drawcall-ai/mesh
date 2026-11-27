@@ -63,7 +63,7 @@ export class BlockEncoder {
   }
 
   /**
-   * `image` as GPU blocks: each of its mip levels, those it is given uploaded and the rest averaged from the last.
+   * `image` as GPU blocks: each of its mip levels, its first uploaded and the rest averaged from it.
    * Up to RUNNING images encode at once, their work submitted back to back and their blocks read back side by side
    * rather than one round trip after another; the cap bounds the GPU memory a load takes.
    */
@@ -92,13 +92,10 @@ export class BlockEncoder {
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
     });
     try {
-      pixels.forEach((level, mipLevel) => {
-        const size = { width: Math.max(1, width >> mipLevel), height: Math.max(1, height >> mipLevel) };
-        if (level instanceof Uint8Array) device.queue.writeTexture({ texture, mipLevel }, level, { bytesPerRow: size.width * 4 }, size);
-        else device.queue.copyExternalImageToTexture({ source: level }, { texture, mipLevel }, size);
-      });
+      if (pixels instanceof Uint8Array) device.queue.writeTexture({ texture }, pixels, { bytesPerRow: width * 4 }, { width, height });
+      else device.queue.copyExternalImageToTexture({ source: pixels }, { texture }, { width, height });
       const commands = device.createCommandEncoder();
-      for (let level = pixels.length; level < levels; level++) {
+      for (let level = 1; level < levels; level++) {
         const pipeline = this.halving[view];
         const bindGroup = device.createBindGroup({
           layout: pipeline.getBindGroupLayout(0),

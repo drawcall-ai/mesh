@@ -11,8 +11,6 @@ const LARGEST = 8192;
  * log2(PADDING) + 1 mip levels keep charts apart. A map without mip levels keeps them a texel apart.
  */
 const PADDING = 4;
-/** The baked map's finest mip levels, which its padding keeps charts apart in. */
-export const LEVELS = Math.log2(PADDING) + 1;
 
 type Call = (...args: number[]) => number;
 

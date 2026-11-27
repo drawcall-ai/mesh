@@ -75,11 +75,8 @@ export interface BakedMap {
   map: {
     width: number;
     height: number;
-    /**
-     * Its mip levels' texels, channels interleaved, from the finest down to 1×1, the finest few averaging every chart
-     * apart from the others; light's finest alone, seen up close.
-     */
-    levels: Float32Array[];
+    /** Its texels, channels interleaved, in rows from v = 0. */
+    texels: Float32Array;
   } | null;
 }
 
@@ -140,20 +137,14 @@ export interface TextureData {
   levels: Uint8Array[];
 }
 
-/**
- * A table texture as baked, before block compression for a GPU: RGBA8 texels, `width`×`height` in rows from v = 0, for
- * each mip level it is given.
- */
+/** A table texture as baked, before block compression for a GPU: RGBA8 texels, `width`×`height` in rows from v = 0. */
 export interface TextureImage extends Omit<TextureData, "levels"> {
-  /** The mip levels it draws with: its first alone, every level down to 1×1, or the baked map's. */
+  /** The mip levels it draws with: its first alone, or every level down to 1×1, which the GPU averages from the first. */
   levels: number;
   /** Whether every texel's alpha is 1, which encodes faster. */
   opaque: boolean;
-  /**
-   * The RGBA8 texels of its first levels, or the bitmaps a page decoded them to: its first alone, which the GPU
-   * averages the rest from, or every level of the baked map.
-   */
-  pixels: (Uint8Array<ArrayBuffer> | ImageBitmap)[];
+  /** Its first level's RGBA8 texels, or the bitmap a page decoded them to. */
+  pixels: Uint8Array<ArrayBuffer> | ImageBitmap;
 }
 
 /** A merged mesh as built, its textures as images that are block-compressed for the GPU that draws them. */

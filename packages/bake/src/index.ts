@@ -1,7 +1,7 @@
 import { rebatch, type BakeInput, type BakedMap, type BatchData } from "@drawcall/merge";
 import { BackSide, DoubleSide } from "three/webgpu";
 import type { Baking } from "./options.ts";
-import { blurred, levelsOf, texelsOf } from "./texels.ts";
+import { blurred, mapOf, texelsOf } from "./texels.ts";
 import { occluders } from "./trace/occluders.ts";
 import { TRACED, Tracer } from "./trace/tracer.ts";
 import { unwrap } from "./unwrap.ts";
@@ -18,7 +18,10 @@ const LAMP = 0.05;
 const GATHERED = 0.5;
 /** How far bounced light is blurred across, which varies slowly and its rays leave noisy. */
 const BOUNCE_BLUR = 0.12;
-/** How far direct light is blurred across inside: the sky's through the openings and the lamps', whose few rays leave it noisy. */
+/**
+ * How far AO is blurred across, and direct light inside, the sky's through the openings and the lamps': the rays of
+ * neighbouring texels point different ways, and the blur evens out their noise.
+ */
 const DIRECT_BLUR = 0.04;
 
 /**
@@ -43,7 +46,7 @@ const BOUNCES = 2;
  *
  * Each receiving batch splits in two: the meshes of small triangles, such as scans, which take their values at their
  * vertices, and the rest, which are unwrapped into charts of the baked map, every texel bilinear filtering reads traced,
- * then filled and averaged into mip levels. Double-sided batches bake each side, which the side drawn takes. Every opaque
+ * then blurred and filled. Double-sided batches bake each side, which the side drawn takes. Every opaque
  * batch occludes, an alpha-tested one by the share of each triangle `coverage` gives; transparent batches, and batches of
  * materials kept as they are, pass unchanged.
  */
@@ -103,8 +106,7 @@ export async function bake(
         const [direct, bounced] = [blur(k, DIRECT_BLUR), blur(k + 4, BOUNCE_BLUR)];
         return direct.map((value, i) => value + bounced[i]);
       };
-      const levels = levelsOf(texels, inside ? stored.map(light) : [channel(3)]);
-      map = { width: unwrapped.width, height: unwrapped.height, levels: inside ? levels.slice(0, 1) : levels };
+      map = { width: unwrapped.width, height: unwrapped.height, texels: mapOf(texels, inside ? stored.map(light) : [blur(3, DIRECT_BLUR)]) };
     }
     // Each receiver as its parts, turned back.
     let [d, c] = [0, 0];

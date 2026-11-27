@@ -39,11 +39,11 @@ const bake = (
 ) => bakeWith({ batches, coverage, albedo: [0, 1, 2].map((): [number, number, number] => [grey, grey, grey]), lights }, device, baking);
 type BakeLights = Parameters<typeof bakeWith>[0]["lights"];
 
-/** Channel `channel` of the finest level of `baked`'s map at the normalized place (u, v), the texel there. */
+/** Channel `channel` of `baked`'s map at the normalized place (u, v), the texel there. */
 const texelAt = ({ map }: BakedMap, u: number, v: number, channel: number) => {
   if (!map) throw new Error("nothing was baked into a map");
-  const channels = map.levels[0].length / (map.width * map.height);
-  return map.levels[0][channels * (Math.floor(v * map.height) * map.width + Math.floor(u * map.width)) + channel];
+  const channels = map.texels.length / (map.width * map.height);
+  return map.texels[channels * (Math.floor(v * map.height) * map.width + Math.floor(u * map.width)) + channel];
 };
 
 /** The value of channel `channel` of side `side` (0 the front, 1 the back) at vertex `v` of `batch`, of its vertex or its texel. */

@@ -61,8 +61,8 @@ interface GeometryHeader {
   baked: { kind: "ao"; map: number | null } | { kind: "light"; map: { width: number; height: number; files: number[] } | null } | null;
 }
 
-/** A texture, the texels of each mip level it is given as an image file. */
-type ImageHeader = Omit<TextureImage, "pixels"> & { files: number[] };
+/** A texture, its texels as an image file. */
+type ImageHeader = Omit<TextureImage, "pixels">;
 
 /**
  * Each texture: one of a single colour, which a page makes itself, with that colour, or null for one stored in a
@@ -88,7 +88,7 @@ export function decodeTextures(stored: Uint8Array): (TextureImage | null)[] {
     const { fill, ...image } = texture;
     const pixels = new Uint8Array(image.width * image.height * 4);
     for (let i = 0; i < pixels.length; i++) pixels[i] = fill[i % 4];
-    return { ...image, pixels: [pixels] };
+    return { ...image, pixels };
   });
 }
 
@@ -237,35 +237,25 @@ function pixelsOf(image: Uint8Array | ImageBitmap): Uint8Array {
   return new Uint8Array(context.getImageData(0, 0, image.width, image.height).data.buffer);
 }
 
-/** The colour of every texel of an image given its first level alone, if they all have one. */
+/** The colour of every texel of an image, if they all have one. */
 export function fillOf(pixels: TextureImage["pixels"]): number[] | null {
-  const [first] = pixels;
-  if (pixels.length > 1 || !(first instanceof Uint8Array)) return null;
-  for (let i = 4; i < first.length; i++) if (first[i] !== first[i % 4]) return null;
-  return Array.from(first.subarray(0, 4));
+  if (!(pixels instanceof Uint8Array)) return null;
+  for (let i = 4; i < pixels.length; i++) if (pixels[i] !== pixels[i % 4]) return null;
+  return Array.from(pixels.subarray(0, 4));
 }
 
-/** The entry of `image`, as image files of its kind: the baked AO map grey, other colour as colour, linear data as data. */
+/** The entry of `image`, as an image file of its kind: the baked AO map grey, other colour as colour, linear data as data. */
 export async function encodeImage({ pixels, ...image }: TextureImage, encodeFile: EncodeFile): Promise<Uint8Array> {
-  const [first] = pixels;
-  if (!(first instanceof Uint8Array)) throw new Error("@drawcall/mesh: a decoded texture cannot be stored again");
-  const kind = image.channels === 1 ? "grey" : image.srgb ? "colour" : "data";
-  const files = await Promise.all(
-    pixels.map((level, mip) => {
-      if (!(level instanceof Uint8Array)) throw new Error("@drawcall/mesh: a decoded texture cannot be stored again");
-      return encodeFile(level, Math.max(1, image.width >> mip), Math.max(1, image.height >> mip), kind);
-    }),
-  );
-  const header: ImageHeader = { ...image, files: files.map((_, i) => i) };
-  return pack(header, files);
+  if (!(pixels instanceof Uint8Array)) throw new Error("@drawcall/mesh: a decoded texture cannot be stored again");
+  const header: ImageHeader = image;
+  return pack(header, [await encodeFile(pixels, image.width, image.height, image.channels === 1 ? "grey" : image.srgb ? "colour" : "data")]);
 }
 
-/** The image of a texture entry, its files decoded. */
+/** The image of a texture entry, its file decoded. */
 export async function decodeImage(stored: Uint8Array, decodeFile: DecodeFile): Promise<TextureImage> {
   // The entry's version names this layout, so the header is one `encodeImage` wrote.
   const { header, files } = unpack<ImageHeader>(stored);
-  const { files: levels, ...image } = header;
-  return { ...image, pixels: await Promise.all(levels.map((file) => decodeFile(files[file]))) };
+  return { ...header, pixels: await decodeFile(files[0]) };
 }
 
 function pack(header: object, files: Uint8Array[]): Uint8Array {

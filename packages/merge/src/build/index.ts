@@ -61,7 +61,7 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
     const pixels = await draw(renderer, recipe);
     let opaque = true;
     for (let i = 3; i < pixels.length && opaque; i += 4) opaque = pixels[i] === 255;
-    images.push({ name, srgb, width: size, height: size, channels: 4, sampler, levels: mipmapped ? fullChain(size, size) : 1, opaque, pixels: [pixels] });
+    images.push({ name, srgb, width: size, height: size, channels: 4, sampler, levels: mipmapped ? fullChain(size, size) : 1, opaque, pixels });
   }
   const baked = bake
     ? await bake({
@@ -75,21 +75,18 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
 }
 
 /**
- * What was baked as merged data keeps it: AO as a grey table texture added to `images`, its levels as baked, which
- * compresses to a byte or half a byte a texel, and light as half floats, as dim light needs.
+ * What was baked as merged data keeps it: AO as a grey table texture added to `images`, which compresses to a byte or
+ * half a byte a texel, and light as half floats, as dim light needs.
  */
 function stored({ kind, map }: BakedMap, images: TextureImage[]): Baked {
-  if (kind === "light") return { kind, map: map && { width: map.width, height: map.height, texels: Uint16Array.from(map.levels[0], DataUtils.toHalfFloat) } };
+  if (kind === "light") return { kind, map: map && { width: map.width, height: map.height, texels: Uint16Array.from(map.texels, DataUtils.toHalfFloat) } };
   if (!map) return { kind, map: null };
-  const { width, height, levels } = map;
+  const { width, height, texels } = map;
   const sampler = { wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter, anisotropy: 1 };
-  // RGBA, as the encoders take it, grey.
-  const pixels = levels.map((level) => {
-    const out = new Uint8Array(level.length * 4).fill(255);
-    for (let i = 0; i < level.length; i++) out[4 * i] = out[4 * i + 1] = out[4 * i + 2] = Math.round(Math.min(1, Math.max(0, level[i])) * 255);
-    return out;
-  });
-  images.push({ name: "baked", srgb: false, width, height, channels: 1, sampler, levels: levels.length, opaque: true, pixels });
+  // RGBA, as the encoders take it, grey; they average its mip levels.
+  const pixels = new Uint8Array(texels.length * 4).fill(255);
+  for (let i = 0; i < texels.length; i++) pixels[4 * i] = pixels[4 * i + 1] = pixels[4 * i + 2] = Math.round(Math.min(1, Math.max(0, texels[i])) * 255);
+  images.push({ name: "baked", srgb: false, width, height, channels: 1, sampler, levels: fullChain(width, height), opaque: true, pixels });
   return { kind, map: images.length - 1 };
 }
 
