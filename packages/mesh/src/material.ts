@@ -30,7 +30,7 @@ export class MaterialTable {
 
   constructor(
     readonly materials: MaterialData[],
-    private textures: CompressedTexture[],
+    private compressed: CompressedTexture[],
   ) {
     this.slots = SLOTS.filter((slot) => materials.some((material) => material.maps[slot]));
     this.handles = new Uint32Array(materials.length * SLOTS.length);
@@ -73,8 +73,8 @@ export class MaterialTable {
     this.factorBuffer.dispose();
     this.handleBuffer.dispose();
     if (this.registered) for (const handle of this.registered.byTexture) this.registered.textures.release(handle);
-    for (const texture of this.textures) texture.dispose();
-    this.textures = [];
+    for (const texture of this.compressed) texture.dispose();
+    this.compressed = [];
     this.registered = null;
   }
 
@@ -90,16 +90,16 @@ export class MaterialTable {
     const textures = bindless(renderer);
     const byTexture: number[] = [];
     try {
-      for (const texture of this.textures) byTexture.push(textures.register(texture));
+      for (const texture of this.compressed) byTexture.push(textures.register(texture));
     } catch (error) {
       for (const handle of byTexture) textures.release(handle);
       throw error;
     }
-    for (const texture of this.textures) {
+    for (const texture of this.compressed) {
       texture.dispose();
       texture.mipmaps = [];
     }
-    this.textures = [];
+    this.compressed = [];
     this.materials.forEach((material, i) =>
       SLOTS.forEach((slot, s) => {
         const map = material.maps[slot];

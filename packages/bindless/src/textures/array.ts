@@ -5,7 +5,7 @@ import { bytesOf, extentOf, isCompressed, mipLevels } from "../formats.js";
 import { destroyLater, deviceOf, gpuTextureOf, requireFragment, samplerOf } from "../three.js";
 import type { BindlessTextures } from "../bindless.js";
 
-// The polyfill: textures of one format, size and sampler share a texture array, and a handle names an array and a
+// The polyfill: textures of one format, size, mip levels and sampler share a texture array, and a handle names an array and a
 // layer. Sampling branches on the array, so each pixel reads one texture.
 
 /**
@@ -44,7 +44,7 @@ export class ArrayTextures implements BindlessTextures {
   }
 
   get byteLength(): number {
-    return this.arrays.reduce((sum, b) => sum + bytesOf(b.format, b.width, b.height, b.levels) * b.texture.depthOrArrayLayers, 0);
+    return this.arrays.reduce((sum, array) => sum + bytesOf(array.format, array.width, array.height, array.levels) * array.texture.depthOrArrayLayers, 0);
   }
 
   register(texture: Texture): number {

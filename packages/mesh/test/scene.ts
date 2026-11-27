@@ -58,7 +58,7 @@ function compressedStripes(size: number, a565: number, b565: number): Compressed
 
 /**
  * A small static scene of what merges: textured boxes of different texture sizes, one map tiled and turned, one
- * normal-mapped in two channels; a mirrored sphere with every map and tangents of its own; a double-sided leaf cut out
+ * normal-mapped in two channels, one of two materials by groups within a draw range; a mirrored sphere with every map and tangents of its own; a double-sided leaf cut out
  * by alpha testing and normal-mapped, with tangents and without; vertex colours; instances; a plain material; a
  * transparent standard material; a ground that receives the shadows the others cast, and a slab that does not; a
  * transparent physical material, which stays as it is; and a hidden mesh, which goes.
@@ -163,6 +163,11 @@ export function scene(): Group {
   flatStripes.minFilter = LinearMipmapLinearFilter;
   const slab = new Mesh(new BoxGeometry(0.6, 0.04, 0.6), new MeshStandardMaterial({ name: "slab", map: flatStripes }));
   slab.position.set(1.0, 0.02, 0.3);
+  // A box of two materials by its faces' groups, drawn from its second face to its fifth, as a model's mesh may be.
+  const sides = new BoxGeometry(0.3, 0.3, 0.3);
+  sides.setDrawRange(6, 24);
+  const patched = new Mesh(sides, [brick, brick, tiles, brick, tiles, brick]);
+  patched.position.set(0.4, 0.15, 1.6);
   // Stripes a texel wide, tiled, which the ground's far side reads from its smallest mip levels, as their averages.
   const stripes = checker(64, 1, [240, 220, 160, 255], [60, 50, 40, 255], true);
   stripes.repeat.set(8, 8);
@@ -170,10 +175,10 @@ export function scene(): Group {
   stripes.generateMipmaps = true;
   const ground = new Mesh(new PlaneGeometry(5, 5).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "ground", color: "#ffffff", map: stripes }));
   ground.receiveShadow = true;
-  for (const caster of [box, other, plane, tangentLeaf, balls, panel]) caster.castShadow = true;
+  for (const caster of [box, other, plane, tangentLeaf, balls, panel, patched]) caster.castShadow = true;
   const hidden = new Mesh(new BoxGeometry(), brick);
   hidden.visible = false;
-  group.add(box, other, plane, tangentLeaf, tinted, balls, panel, frost, slab, ground, glass, hidden);
+  group.add(box, other, plane, tangentLeaf, tinted, balls, panel, frost, slab, ground, glass, patched, hidden);
   return group;
 }
 
