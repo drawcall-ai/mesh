@@ -1,4 +1,4 @@
-import { rebatch, type BakedData, type BatchData, type TextureImage } from "@drawcall/merge";
+import { VERTEX_ARRAYS, rebatch, type BakedData, type BatchData, type TextureImage, type VertexArray } from "@drawcall/merge";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { MeshoptEncoder } from "meshoptimizer/encoder";
 
@@ -16,21 +16,20 @@ export type ImageKind = "colour" | "data" | "grey";
 
 /**
  * Per vertex array, how meshoptimizer stores it: its bytes per vertex as stored and its filter. Positions and uvs keep
- * an 18- and a 20-bit mantissa, a tenth of a millimetre at 30 m and a tenth of a texel of a 2048² texture repeated 30
- * times; normals and tangents 12 bits of octahedral angle, the w of tangents their handedness.
+ * an 18- and a 20-bit mantissa, one exponent shared by a vertex's components: a quarter of a millimetre at 30 m, and a
+ * tenth of a texel of a 2048² texture repeated 30 times. Normals and tangents keep 12 bits of octahedral angle, the w
+ * of tangents their handedness.
  */
-const ARRAYS = {
-  position: { size: 12, filter: "EXPONENTIAL", bits: 18 },
-  normal: { size: 8, filter: "OCTAHEDRAL", bits: 12 },
-  tangent: { size: 8, filter: "OCTAHEDRAL", bits: 12 },
-  uv: { size: 8, filter: "EXPONENTIAL", bits: 20 },
-  color: { size: 4, filter: "NONE", bits: 0 },
+const STORED = {
+  position: { bytes: 12, filter: "EXPONENTIAL", bits: 18 },
+  normal: { bytes: 8, filter: "OCTAHEDRAL", bits: 12 },
+  tangent: { bytes: 8, filter: "OCTAHEDRAL", bits: 12 },
+  uv: { bytes: 8, filter: "EXPONENTIAL", bits: 20 },
+  color: { bytes: 4, filter: "NONE", bits: 0 },
   // A uint16 per vertex, padded to the codec's 4 bytes.
-  materialId: { size: 4, filter: "NONE", bits: 0 },
-  aoUv: { size: 4, filter: "NONE", bits: 0 },
-} as const;
-const VERTEX_ARRAYS = ["position", "normal", "tangent", "uv", "color", "materialId", "aoUv"] as const;
-type VertexArray = (typeof VERTEX_ARRAYS)[number];
+  materialId: { bytes: 4, filter: "NONE", bits: 0 },
+  aoUv: { bytes: 4, filter: "NONE", bits: 0 },
+} as const satisfies Record<VertexArray, { bytes: number; filter: string; bits: number }>;
 type ArrayName = VertexArray | "index";
 
 interface GeometryHeader {
@@ -75,8 +74,8 @@ export async function encodeGeometry({ materials, batches, aoMap }: Geometry, im
       const batch = reordered(unordered);
       const vertices = batch.position.length / 3;
       const arrays: GeometryHeader["batches"][number]["arrays"] = {};
-      for (const name of VERTEX_ARRAYS) {
-        const { size, filter, bits } = ARRAYS[name];
+      for (const [name] of VERTEX_ARRAYS) {
+        const { bytes: size, filter, bits } = STORED[name];
         const array = batch[name];
         if (!array) continue;
         const filtered =
@@ -108,7 +107,7 @@ export async function decodeGeometry(stored: Uint8Array): Promise<{ geometry: Ge
     const decoded = (name: VertexArray) => {
       const file = arrays[name];
       if (file === undefined) return null;
-      const { size, filter } = ARRAYS[name];
+      const { bytes: size, filter } = STORED[name];
       const target = new Uint8Array(vertices * size);
       MeshoptDecoder.decodeVertexBuffer(target, vertices, size, files[file], filter);
       return target;

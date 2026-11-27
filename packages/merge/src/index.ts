@@ -3,6 +3,8 @@ export { MergedMaterial, materialId } from "./material.ts";
 export {
   blockFormatOf,
   rebatch,
+  VERTEX_ARRAYS,
+  type VertexArray,
   type AOMapData,
   type BakedData,
   type BatchData,

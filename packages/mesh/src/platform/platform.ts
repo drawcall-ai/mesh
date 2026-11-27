@@ -14,8 +14,11 @@ export interface Platform {
    * channel, or to a bitmap of them; upside down if `flipped`.
    */
   decodeFile(file: Uint8Array, flipped: boolean): Promise<Uint8Array<ArrayBuffer> | ImageBitmap>;
-  /** The image file at `url` that the source loaded, with its texels, if this platform stores such files as they are. */
-  sourceFile(url: string): Promise<SourceFile | null>;
+  /**
+   * The image file at `url` that the source loaded, with its texels, on a platform that stores such files as they are.
+   * A page that merges for itself encodes every texture: comparing the files texel by texel would take long.
+   */
+  sourceFile?(url: string): Promise<SourceFile>;
 }
 
 /** The texture-compression features among `features`, which a device for drawing and encoding blocks needs. */

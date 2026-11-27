@@ -34,8 +34,6 @@ export const browser: Platform = {
       premultiplyAlpha: "none",
       imageOrientation: flipped ? "flipY" : "from-image",
     }),
-  // A page that merges for itself encodes every texture: comparing its source files texel by texel would take long.
-  sourceFile: async () => null,
 };
 
 function context(canvas: OffscreenCanvas): OffscreenCanvasRenderingContext2D {

@@ -1,14 +1,4 @@
-import type { BatchData } from "@drawcall/merge";
-
-/** The vertex arrays of a batch that cutting interpolates, with their item sizes. */
-const ARRAYS = [
-  ["position", 3],
-  ["normal", 3],
-  ["tangent", 4],
-  ["uv", 2],
-  ["color", 4],
-  ["materialId", 1],
-] as const;
+import { VERTEX_ARRAYS, type BatchData, type VertexArray } from "@drawcall/merge";
 
 /**
  * Within what share of the AO radius `mend` takes vertices for one point, or for lying on an edge: a tenth of a
@@ -50,7 +40,7 @@ const sideOf = (a: Corner, b: Corner): [number, number] | null =>
 /** One batch as its triangles are cut or mended, on vertices it adds to as it goes. */
 class Remesher {
   /** The batch's vertex arrays as they grow, those it has. */
-  private readonly values: { position: number[]; normal: number[] } & Partial<Record<(typeof ARRAYS)[number][0], number[]>>;
+  private readonly values: { position: number[]; normal: number[] } & Partial<Record<VertexArray, number[]>>;
   private readonly made = new Map<string, number>();
   private count: number;
 
@@ -246,7 +236,7 @@ class Remesher {
 
   /** A new vertex `t` of the way from `a` to `b`, every array interpolated, the material ID `a`'s. */
   private between(a: number, b: number, t: number): number {
-    for (const [name, size] of ARRAYS) {
+    for (const [name, size] of VERTEX_ARRAYS) {
       const values = this.values[name];
       if (values)
         for (let k = 0; k < size; k++)

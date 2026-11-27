@@ -104,7 +104,8 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     let loaded: string[] = [];
     const baked = await session((renderer) =>
       scoped(deviceOf(renderer), async () => {
-        const { result: object, urls } = await withImageURLs(async () => source({ manager: this.manager }));
+        const load = async () => source({ manager: this.manager });
+        const { result: object, urls } = sourceFile ? await withImageURLs(load) : { result: await load(), urls: [] };
         loaded = urls;
         if (!options) return build(object, renderer);
         const { bakeAO } = await import("@drawcall/ao");
@@ -113,8 +114,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     );
     const save = async () => {
       await geometryEntry.save(await encodeGeometry(baked, baked.images));
-      const files = await Promise.all(loaded.map(sourceFile));
-      const sources = files.filter((file) => file !== null);
+      const sources = sourceFile ? await Promise.all(loaded.map(sourceFile)) : [];
       // Which textures need entries is known only now; their entries depend on nothing the build reads.
       await Promise.all(
         baked.images.map(async (image, index) => {

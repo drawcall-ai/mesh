@@ -114,6 +114,24 @@ export type BakedData = Omit<MergedData, "format" | "textures"> & { images: Text
  */
 export type BatchMaterial = { state: Record<string, number | boolean> } | { kept: MaterialJSON; castShadow: boolean; receiveShadow: boolean };
 
+/** A batch's vertex arrays, in the order they are stored, with each one's components per vertex. */
+export const VERTEX_ARRAYS = [
+  ["position", 3],
+  ["normal", 3],
+  ["tangent", 4],
+  ["uv", 2],
+  ["color", 4],
+  ["materialId", 1],
+  ["aoUv", 2],
+] as const;
+export type VertexArray = (typeof VERTEX_ARRAYS)[number][0];
+
+/** The components per vertex of vertex array `name`. */
+export function itemSize(name: VertexArray): number {
+  for (const [array, size] of VERTEX_ARRAYS) if (array === name) return size;
+  throw new Error(`@drawcall/mesh: no vertex array ${name}`);
+}
+
 export interface BatchData {
   material: BatchMaterial;
   position: Float32Array;
@@ -130,39 +148,24 @@ export interface BatchData {
   index: Uint32Array;
 }
 
-/**
- * `batch` on new vertices, drawn by `index`: vertex i takes the arrays of source vertex `from[i]`, or, where `toward`
- * is given, interpolates them `t[i]` of the way to `toward[i]`, its material ID still `from[i]`'s.
- */
-export function rebatch(
-  batch: BatchData,
-  index: Uint32Array,
-  from: ArrayLike<number>,
-  toward?: { vertex: ArrayLike<number>; t: ArrayLike<number> },
-): BatchData {
-  const count = from.length;
-  // Integers, whether interpolated or kept, rounded to the nearest step.
-  const fill = <T extends Float32Array | Uint16Array | Uint8Array>(source: T, out: T, size: number, interpolate: boolean): T => {
-    const round = out instanceof Float32Array ? (x: number) => x : Math.round;
-    for (let v = 0; v < count; v++) {
-      const [a, t] = [from[v], toward && interpolate ? toward.t[v] : 0];
-      const b = toward ? toward.vertex[v] : a;
-      for (let k = 0; k < size; k++)
-        out[v * size + k] = t ? round(source[a * size + k] + t * (source[b * size + k] - source[a * size + k])) : source[a * size + k];
-    }
+/** `batch` on new vertices, drawn by `index`: vertex i takes the arrays of source vertex `from[i]`. */
+export function rebatch(batch: BatchData, index: Uint32Array, from: ArrayLike<number>): BatchData {
+  const gather = <T extends Float32Array | Uint16Array | Uint8Array>(name: VertexArray, source: T, make: (length: number) => T): T => {
+    const size = itemSize(name);
+    const out = make(from.length * size);
+    for (let v = 0; v < from.length; v++) out.set(source.subarray(from[v] * size, from[v] * size + size), v * size);
     return out;
   };
-  const floats = (source: Float32Array, size: number) => fill(source, new Float32Array(count * size), size, true);
-  const optional = <T extends Float32Array | Uint16Array | Uint8Array>(source: T | null, make: (source: T) => T) => source && make(source);
+  const [floats, shorts, bytes] = [(n: number) => new Float32Array(n), (n: number) => new Uint16Array(n), (n: number) => new Uint8Array(n)];
   return {
     ...batch,
-    position: floats(batch.position, 3),
-    normal: floats(batch.normal, 3),
-    tangent: optional(batch.tangent, (source) => floats(source, 4)),
-    uv: optional(batch.uv, (source) => floats(source, 2)),
-    color: optional(batch.color, (source) => fill(source, new Uint8Array(count * 4), 4, true)),
-    materialId: optional(batch.materialId, (source) => fill(source, new Uint16Array(count), 1, false)),
-    aoUv: optional(batch.aoUv, (source) => fill(source, new Uint16Array(count * 2), 2, true)),
+    position: gather("position", batch.position, floats),
+    normal: gather("normal", batch.normal, floats),
+    tangent: batch.tangent && gather("tangent", batch.tangent, floats),
+    uv: batch.uv && gather("uv", batch.uv, floats),
+    color: batch.color && gather("color", batch.color, bytes),
+    materialId: batch.materialId && gather("materialId", batch.materialId, shorts),
+    aoUv: batch.aoUv && gather("aoUv", batch.aoUv, shorts),
     index,
   };
 }

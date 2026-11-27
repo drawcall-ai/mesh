@@ -78,7 +78,7 @@ test("gives the faces of a solid sunk into another, where they are hidden, the A
   const sunk = batches[1];
   const hidden = vertices(sunk).filter(({ y, v }) => sunk.normal[3 * v + 1] === 0 && y < -0.05);
   expect(hidden.length).toBeGreaterThan(0);
-  // Traced from inside the slab, they read about 0.
+  // Traced from inside the slab they would read about 0; they take the AO of the visible side above instead.
   expect(Math.min(...hidden.map(({ v }) => aoAt(aoMap, sunk, v)))).toBeGreaterThan(0.3);
 });
 

@@ -16,7 +16,7 @@ import {
   type UniformNode,
 } from "three/webgpu";
 import { DepthMaterial, MaterialTable, MergedMaterial } from "./material.ts";
-import type { BatchData, BlockFormat, MergedData, TextureData } from "./data.ts";
+import { VERTEX_ARRAYS, type BatchData, type BlockFormat, type MergedData, type TextureData } from "./data.ts";
 
 /** The name and `userData` a source material had, by material ID. */
 export interface MaterialInfo {
@@ -99,15 +99,12 @@ function depthFirst(state: Record<string, number | boolean>): boolean {
 }
 
 function geometryOf(batch: BatchData): BufferGeometry {
-  const geometry = new BufferGeometry()
-    .setAttribute("position", new BufferAttribute(batch.position, 3))
-    .setAttribute("normal", new BufferAttribute(batch.normal, 3))
-    .setIndex(new BufferAttribute(batch.index, 1));
-  if (batch.tangent) geometry.setAttribute("tangent", new BufferAttribute(batch.tangent, 4));
-  if (batch.uv) geometry.setAttribute("uv", new BufferAttribute(batch.uv, 2));
-  if (batch.color) geometry.setAttribute("color", new BufferAttribute(batch.color, 4, true));
-  if (batch.materialId) geometry.setAttribute("materialId", new BufferAttribute(batch.materialId, 1));
-  if (batch.aoUv) geometry.setAttribute("aoUv", new BufferAttribute(batch.aoUv, 2, true));
+  const geometry = new BufferGeometry().setIndex(new BufferAttribute(batch.index, 1));
+  // Colours and places in the AO map are stored normalized.
+  for (const [name, size] of VERTEX_ARRAYS) {
+    const array = batch[name];
+    if (array) geometry.setAttribute(name, new BufferAttribute(array, size, name === "color" || name === "aoUv"));
+  }
   geometry.computeBoundingSphere();
   return geometry;
 }
