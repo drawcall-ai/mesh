@@ -30,7 +30,7 @@ const SMALL = 4;
  * 3. The rest are unwrapped into charts, their vertices split on chart seams, and every texel bilinear filtering reads
  *    is traced, then filled and averaged into mip levels. Corner AO next to a chart takes the map's AO there.
  *
- * Double-sided batches take the AO of their front, or of their back where the front is enclosed. Every opaque batch
+ * Double-sided batches take the darker AO of their sides open to the air. Every opaque batch
  * occludes, an alpha-tested one by the share of each triangle `coverage` gives; transparent batches, and batches of
  * materials kept as they are, pass unchanged.
  */
@@ -113,8 +113,11 @@ async function divide(
       for (let t = 0; t < sampled.length; t++) if (sampling(b, t)) sampled[t] = 1;
     });
     const split = (b: number, t: number) => large(lengths[b][t]) && lengths[b][t] > CHARTED * radius && !divided[b].even.has(t);
-    if (!divided.some(({ sampled }, b) => sampled.some((_, t) => split(b, t)))) return divided;
-    divided = divided.map(({ batch, even, sampled }, b) => {
+    const splitting = divided.map(({ sampled }, b) => sampled.some((_, t) => split(b, t)));
+    if (!splitting.includes(true)) return divided;
+    divided = divided.map((piece, b) => {
+      if (!splitting[b]) return piece;
+      const { batch, even, sampled } = piece;
       const halved = halve(batch, (t) => split(b, t));
       const next = { batch: halved.batch, even: new Map<number, number>(), sampled: new Uint8Array(halved.kept.length) };
       halved.kept.forEach((t, i) => {

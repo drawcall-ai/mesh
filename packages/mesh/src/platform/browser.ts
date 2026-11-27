@@ -21,10 +21,5 @@ export const browser: Platform = {
   },
   // A bitmap of the file's values as they are, without colour management or colour multiplied by alpha, which the GPU
   // takes as it is.
-  decodeFile: (file, flipped) =>
-    createImageBitmap(new Blob([new Uint8Array(file)]), {
-      colorSpaceConversion: "none",
-      premultiplyAlpha: "none",
-      imageOrientation: flipped ? "flipY" : "from-image",
-    }),
+  decodeFile: (file) => createImageBitmap(new Blob([new Uint8Array(file)]), { colorSpaceConversion: "none", premultiplyAlpha: "none" }),
 };

@@ -16,7 +16,7 @@ import {
   type UniformNode,
 } from "three/webgpu";
 import { DepthMaterial, MaterialTable, MergedMaterial } from "./material.ts";
-import { VERTEX_ARRAYS, type BatchData, type BlockFormat, type MergedData, type TextureData } from "./data.ts";
+import { type BatchData, type BlockFormat, type MergedData, type TextureData } from "./data.ts";
 
 /** The name and `userData` a source material had, by material ID. */
 export interface MaterialInfo {
@@ -48,8 +48,9 @@ export class MergedMesh extends Group {
       merged.textures.map((texture) => textureOf(merged.format, texture)),
     );
     this.materials = merged.materials.map(({ name, userData }) => ({ name, userData }));
-    this.occlusion =
-      merged.bakedMap === null ? null : this.table.sample(merged.bakedMap, attribute<"vec2">("bakedUv", "vec2")).x.mul(attribute<"vec4">("baked", "vec4").x);
+    // The AO map's at each fragment, times the corner AO each vertex carries above its material ID.
+    const corner = attribute<"uint">("materialAO", "uint").shiftRight(16).toFloat().div(255);
+    this.occlusion = merged.bakedMap === null ? null : this.table.sample(merged.bakedMap, attribute<"vec2">("bakedUv", "vec2")).x.mul(corner);
     const applied = this.occlusion && mix(float(1), this.occlusion, this.aoIntensity);
     const loader = new MaterialLoader();
     for (const batch of merged.batches) {
@@ -61,7 +62,7 @@ export class MergedMesh extends Group {
         mesh.castShadow = merged.materials.some((m, id) => ids.has(id) && m.castShadow);
         mesh.receiveShadow = merged.materials.some((m, id) => ids.has(id) && m.receiveShadow);
         // Its depth first, as a child that hides with it.
-        if (depthFirst(material.state)) {
+        if (depthFirst(material.state, batch.index.length / 3)) {
           const depth = new Mesh(mesh.geometry, new DepthMaterial(mesh.material));
           depth.renderOrder = -1;
           depth.raycast = () => {};
@@ -94,20 +95,43 @@ export class MergedMesh extends Group {
 }
 
 /**
- * Whether a table batch of `state` draws its depth first: an opaque one that writes depth and tests it as three does by
- * default. An alpha-tested one would sample its maps for alpha twice, which costs more than its shading saves.
+ * Whether a table batch of `state` and `triangles` draws its depth first: an opaque one that writes depth and tests it
+ * as three does by default. An alpha-tested one would sample its maps for alpha twice, and one of a few triangles
+ * shades too few pixels, either costing more than the shading it saves.
  */
-function depthFirst(state: Record<string, number | boolean>): boolean {
-  return !state.transparent && !state.alphaTested && state.depthTest !== false && state.depthWrite !== false && state.depthFunc === LessEqualDepth;
+function depthFirst(state: Record<string, number | boolean>, triangles: number): boolean {
+  return (
+    triangles >= 256 &&
+    !state.transparent &&
+    !state.alphaTested &&
+    state.depthTest !== false &&
+    state.depthWrite !== false &&
+    state.depthFunc === LessEqualDepth
+  );
 }
 
+/**
+ * The geometry of `batch` as drawn, in the fewest bytes per vertex that keep what it draws: normals and tangents in a
+ * byte per component, and each vertex's material ID and its corner AO, from `baked`, in one `materialAO` of 32 bits.
+ */
 function geometryOf(batch: BatchData): BufferGeometry {
   const geometry = new BufferGeometry().setIndex(new BufferAttribute(batch.index, 1));
-  // Colours, places in the baked map and baked signals are stored normalized.
-  for (const [name, size] of VERTEX_ARRAYS) {
-    const array = batch[name];
-    if (array) geometry.setAttribute(name, new BufferAttribute(array, size, name === "color" || name === "bakedUv" || name === "baked"));
-  }
+  const units = (array: Float32Array) => Int8Array.from(array, (v) => Math.round(v * 127));
+  const { position, normal, tangent, uv, color, materialId, bakedUv, baked } = batch;
+  geometry.setAttribute("position", new BufferAttribute(position, 3));
+  geometry.setAttribute("normal", new BufferAttribute(units(normal), 3, true));
+  if (tangent) geometry.setAttribute("tangent", new BufferAttribute(units(tangent), 4, true));
+  if (uv) geometry.setAttribute("uv", new BufferAttribute(uv, 2));
+  if (color) geometry.setAttribute("color", new BufferAttribute(color, 4, true));
+  if (materialId)
+    geometry.setAttribute(
+      "materialAO",
+      new BufferAttribute(
+        Uint32Array.from(materialId, (id, v) => id | ((baked?.[4 * v] ?? 255) << 16)),
+        1,
+      ),
+    );
+  if (bakedUv) geometry.setAttribute("bakedUv", new BufferAttribute(bakedUv, 2, true));
   geometry.computeBoundingSphere();
   return geometry;
 }

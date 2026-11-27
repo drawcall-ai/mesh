@@ -68,9 +68,9 @@ test("merges the table's materials into a draw per pipeline state, side, texture
   expect(merged.materials.find(({ name }) => name === "tiles")?.userData).toEqual({ weather: 0.5 });
   expect([table.castShadow, table.receiveShadow]).toEqual([true, true]);
   expect([glass.castShadow, glass.receiveShadow]).toEqual([false, false]);
-  // The opaque table draws but the alpha-tested leaves draw their depth first.
+  // The opaque table draws of more than a few triangles draw their depth first; the alpha-tested leaves do not.
   const depths = meshes.map((mesh) => mesh.children.filter((child) => child instanceof Mesh).length);
-  expect(depths).toEqual([1, 1, 0, 0, 1, 1, 0, 0]);
+  expect(depths).toEqual([0, 0, 0, 0, 1, 1, 0, 0]);
   // Nodes added to a merged material later reach its depth too, which compiles again with it.
   const [tableDepth] = table.children;
   if (!(tableDepth instanceof Mesh)) throw new Error("the table draws no depth first");
@@ -79,7 +79,7 @@ test("merges the table's materials into a draw per pipeline state, side, texture
   table.material.needsUpdate = true;
   expect(tableDepth.material.alphaTestNode).toBe(table.material.alphaTestNode);
   expect(tableDepth.material.version).toBe(version + 1);
-  for (const name of ["position", "normal", "uv", "color", "materialId"])
+  for (const name of ["position", "normal", "uv", "color", "materialAO"])
     expect(table.geometry.getAttribute(name).count).toBe(table.geometry.getAttribute("position").count);
   merged.dispose();
 });

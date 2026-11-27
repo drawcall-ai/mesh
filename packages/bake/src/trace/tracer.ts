@@ -185,8 +185,8 @@ export class Tracer {
   /**
    * Per point of `points`, a point of a surface and its unit normal (x, y, z, nx, ny, nz each), its AO from 0
    * (occluded) to 1, or NaN where it lies inside a solid, as most of its rays meet back faces first. Points
-   * `twoSided` gives take their front's AO, or their back's where the front is inside a solid or enclosed, every ray
-   * meeting a face, as a double-sided surface whose normals point inward shows its back.
+   * `twoSided` gives take the darker AO of their two sides, leaving out a side inside a solid or enclosed, every ray
+   * meeting a face, as inside a double-sided model whose normals point inward; with neither side left, they lie inside.
    */
   async trace(points: ArrayLike<number>, twoSided: (point: number) => boolean = () => false): Promise<Float32Array> {
     const count = points.length / 6;
@@ -210,8 +210,9 @@ export class Tracer {
     const ao = new Float32Array(count).fill(NaN);
     sides.forEach((i, side) => {
       const value = rays[2 * side + 1] >= HIDDEN ? NaN : rays[2 * side];
-      // A point's front comes first; its back replaces it where the front shows nothing.
-      if (Number.isNaN(ao[i]) || (ao[i] < ENCLOSED && !Number.isNaN(value))) ao[i] = value;
+      // A side of a two-sided point counts only where it is neither inside a solid nor enclosed, and the darker counts.
+      if (Number.isNaN(value) || (twoSided(i) && value < ENCLOSED)) return;
+      ao[i] = Number.isNaN(ao[i]) ? value : Math.min(ao[i], value);
     });
     return ao;
   }

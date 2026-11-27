@@ -1,5 +1,5 @@
 import type { WebGPURenderer } from "three/webgpu";
-import type { ImageKind, SourceFile } from "../codec.ts";
+import type { ImageKind } from "../codec.ts";
 
 /** What loading needs from where it runs: its GPU, a renderer to build with, and image files for textures. */
 export interface Platform {
@@ -12,16 +12,8 @@ export interface Platform {
    * platform that stores entries, which browsers do not, encodes them.
    */
   encodeFile?(texels: Uint8Array, width: number, height: number, kind: ImageKind): Promise<Uint8Array>;
-  /**
-   * An image file `encodeFile` wrote, or that the source loaded, decoded to RGBA8 texels, a grey one's in every colour
-   * channel, or to a bitmap of them; upside down if `flipped`.
-   */
-  decodeFile(file: Uint8Array, flipped: boolean): Promise<Uint8Array<ArrayBuffer> | ImageBitmap>;
-  /**
-   * The image file at `url` that the source loaded, with its texels, on a platform that stores entries, which keeps
-   * such files as they are.
-   */
-  sourceFile?(url: string): Promise<SourceFile>;
+  /** An image file `encodeFile` wrote decoded to RGBA8 texels, a grey one's in every colour channel, or to a bitmap of them. */
+  decodeFile(file: Uint8Array): Promise<Uint8Array<ArrayBuffer> | ImageBitmap>;
 }
 
 /** The texture-compression features among `features`, which a device for drawing and encoding blocks needs. */

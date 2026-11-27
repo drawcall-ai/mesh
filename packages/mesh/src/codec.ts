@@ -16,8 +16,9 @@ export type ImageKind = "colour" | "data" | "grey";
 
 /**
  * Per vertex array, how meshoptimizer stores it: its bytes per vertex as stored and its filter. Positions and uvs keep
- * an 18- and a 20-bit mantissa, one exponent shared by a vertex's components: a quarter of a millimetre at 30 m, and a
- * tenth of a texel of a 2048² texture repeated 30 times. Normals and tangents keep 12 bits of octahedral angle, the w
+ * an 18- and a 20-bit mantissa, one exponent shared by a vertex's components: positions from their batch's centre, a
+ * quarter of a millimetre 30 m from it however far the batch lies from the origin, and uvs a tenth of a texel of a
+ * 2048² texture repeated 30 times. Normals and tangents keep 12 bits of octahedral angle, the w
  * of tangents their handedness.
  */
 const STORED = {
@@ -35,45 +36,57 @@ type ArrayName = VertexArray | "index";
 
 interface GeometryHeader {
   materials: Geometry["materials"];
-  /**
-   * Each texture: one of a single colour, which a page makes itself, such as a default map, with that colour, or
-   * null for one stored in a texture entry of its index.
-   */
-  textures: ((Omit<TextureImage, "pixels"> & { fill: number[] }) | null)[];
-  /** Each batch, its counts of vertices and indices, and its arrays as files. */
-  batches: (Omit<BatchData, ArrayName> & { vertices: number; indices: number; arrays: Partial<Record<ArrayName, number>> })[];
+  /** Each batch, its counts of vertices and indices, the centre of its bounds, and its arrays as files. */
+  batches: (Omit<BatchData, ArrayName> & { vertices: number; indices: number; centre: number[]; arrays: Partial<Record<ArrayName, number>> })[];
   bakedMap: number | null;
 }
 
 /** A texture, the texels of each mip level it is given as an image file. */
-type ImageHeader = Omit<TextureImage, "pixels"> & {
-  files: number[];
-  /** Whether the files decode upside down: a file the source loaded, stored as it is, which three flipped as it read. */
-  flipped: boolean;
-};
+type ImageHeader = Omit<TextureImage, "pixels"> & { files: number[] };
 
-/** A file the source loaded, as stored and decoded to RGBA8 texels. */
-export interface SourceFile {
-  bytes: Uint8Array;
-  width: number;
-  height: number;
-  texels: Uint8Array;
-}
+/**
+ * Each texture: one of a single colour, which a page makes itself, with that colour, or null for one stored in a
+ * texture entry of its index.
+ */
+type TexturesHeader = ((Omit<TextureImage, "pixels"> & { fill: number[] }) | null)[];
 
-/** The geometry entry of a merged mesh of `images`, with those of a single colour in it. */
-export async function encodeGeometry({ materials, batches, bakedMap }: Geometry, images: readonly TextureImage[]): Promise<Uint8Array> {
-  const textures = images.map(({ pixels, ...image }) => {
+/** The textures entry of a merged mesh of `images`: which have entries of their own, and those of a single colour. */
+export function encodeTextures(images: readonly TextureImage[]): Uint8Array {
+  const header: TexturesHeader = images.map(({ pixels, ...image }) => {
     const fill = fillOf(pixels);
     return fill ? { ...image, fill } : null;
   });
+  return new TextEncoder().encode(JSON.stringify(header));
+}
+
+/** A textures entry's textures: the image of one of a single colour, or null for one in its entry. */
+export function decodeTextures(stored: Uint8Array): (TextureImage | null)[] {
+  // The entry's version names this layout, so the header is one `encodeTextures` wrote.
+  const header: TexturesHeader = JSON.parse(new TextDecoder().decode(stored));
+  return header.map((texture) => {
+    if (!texture) return null;
+    const { fill, ...image } = texture;
+    const pixels = new Uint8Array(image.width * image.height * 4);
+    for (let i = 0; i < pixels.length; i++) pixels[i] = fill[i % 4];
+    return { ...image, pixels: [pixels] };
+  });
+}
+
+/** The geometry entry of a merged mesh. */
+export async function encodeGeometry({ materials, batches, bakedMap }: Geometry): Promise<Uint8Array> {
   await MeshoptEncoder.ready;
   const files: Uint8Array[] = [];
   const header: GeometryHeader = {
     materials,
-    textures,
     batches: batches.map((unordered) => {
       const batch = reordered(unordered);
       const vertices = batch.position.length / 3;
+      const centre = [0, 1, 2].map((k) => {
+        let [low, high] = [Infinity, -Infinity];
+        for (let v = 0; v < vertices; v++) [low, high] = [Math.min(low, batch.position[3 * v + k]), Math.max(high, batch.position[3 * v + k])];
+        return (low + high) / 2;
+      });
+      batch.position = batch.position.map((x, i) => x - centre[i % 3]);
       const arrays: GeometryHeader["batches"][number]["arrays"] = {};
       for (const [name] of VERTEX_ARRAYS) {
         const { bytes: size, filter, bits } = STORED[name];
@@ -90,21 +103,19 @@ export async function encodeGeometry({ materials, batches, bakedMap }: Geometry,
         arrays[name] = files.push(MeshoptEncoder.encodeVertexBuffer(filtered, vertices, size)) - 1;
       }
       arrays.index = files.push(MeshoptEncoder.encodeIndexBuffer(bytes(batch.index), batch.index.length, 4)) - 1;
-      return { material: batch.material, vertices, indices: batch.index.length, arrays };
+      return { material: batch.material, vertices, indices: batch.index.length, centre, arrays };
     }),
     bakedMap,
   };
   return gzip(pack(header, files));
 }
 
-/**
- * A geometry entry's geometry, and each texture: the image of one of a single colour, or null for one in its entry.
- */
-export async function decodeGeometry(stored: Uint8Array): Promise<{ geometry: Geometry; textures: (TextureImage | null)[] }> {
+/** A geometry entry's geometry. */
+export async function decodeGeometry(stored: Uint8Array): Promise<Geometry> {
   await MeshoptDecoder.ready;
   // The entry's version names this layout, so the header is one `encodeGeometry` wrote.
   const { header, files } = unpack<GeometryHeader>(await gunzip(stored));
-  const batches = header.batches.map(({ material, vertices, indices, arrays }): BatchData => {
+  const batches = header.batches.map(({ material, vertices, indices, centre, arrays }): BatchData => {
     const decoded = (name: VertexArray) => {
       const file = arrays[name];
       if (file === undefined) return null;
@@ -125,6 +136,7 @@ export async function decodeGeometry(stored: Uint8Array): Promise<{ geometry: Ge
     const shorts = (data: Uint8Array | null) => data && new Uint16Array(data.buffer);
     const [position, normal, ids] = [floats(decoded("position")), units(decoded("normal"), 3), decoded("materialId")];
     if (!position || !normal || arrays.index === undefined) throw new Error("@drawcall/mesh: a stored batch has no geometry");
+    for (let i = 0; i < position.length; i++) position[i] += centre[i % 3];
     const index = new Uint32Array(indices);
     MeshoptDecoder.decodeIndexBuffer(new Uint8Array(index.buffer), indices, 4, files[arrays.index]);
     return {
@@ -140,14 +152,7 @@ export async function decodeGeometry(stored: Uint8Array): Promise<{ geometry: Ge
       index,
     };
   });
-  const textures = header.textures.map((texture) => {
-    if (!texture) return null;
-    const { fill, ...image } = texture;
-    const pixels = new Uint8Array(image.width * image.height * 4);
-    for (let i = 0; i < pixels.length; i++) pixels[i] = fill[i % 4];
-    return { ...image, pixels: [pixels] };
-  });
-  return { geometry: { materials: header.materials, batches, bakedMap: header.bakedMap }, textures };
+  return { materials: header.materials, batches, bakedMap: header.bakedMap };
 }
 
 /** The colour of every texel of an image given its first level alone, if they all have one. */
@@ -162,17 +167,9 @@ export function fillOf(pixels: TextureImage["pixels"]): number[] | null {
 export async function encodeImage(
   { pixels, ...image }: TextureImage,
   encodeFile: (texels: Uint8Array, width: number, height: number, kind: ImageKind) => Promise<Uint8Array>,
-  sources: readonly SourceFile[],
 ): Promise<Uint8Array> {
   const [first] = pixels;
   if (!(first instanceof Uint8Array)) throw new Error("@drawcall/mesh: a decoded texture cannot be stored again");
-  // A texture that is a file the source loaded, unchanged, keeps that file, which a second lossy encoding would wear.
-  for (const source of sources)
-    for (const flipped of [false, true])
-      if (pixels.length === 1 && copies(first, image.width, image.height, source, flipped)) {
-        const header: ImageHeader = { ...image, files: [0], flipped };
-        return pack(header, [source.bytes]);
-      }
   const kind = image.channels === 1 ? "grey" : image.srgb ? "colour" : "data";
   const files = await Promise.all(
     pixels.map((level, mip) => {
@@ -180,37 +177,16 @@ export async function encodeImage(
       return encodeFile(level, Math.max(1, image.width >> mip), Math.max(1, image.height >> mip), kind);
     }),
   );
-  const header: ImageHeader = { ...image, files: files.map((_, i) => i), flipped: false };
+  const header: ImageHeader = { ...image, files: files.map((_, i) => i) };
   return pack(header, files);
 }
 
-/**
- * Whether `texels` are `source`'s, read upside down if `flipped`: within 2 of each other, as baking the texture
- * through the GPU keeps them, at every texel.
- */
-function copies(texels: Uint8Array, width: number, height: number, source: SourceFile, flipped: boolean): boolean {
-  if (source.width !== width || source.height !== height) return false;
-  const row = width * 4;
-  const differs = (y: number) => {
-    const from = (flipped ? height - 1 - y : y) * row;
-    for (let i = 0; i < row; i++) if (Math.abs(texels[y * row + i] - source.texels[from + i]) > 2) return true;
-    return false;
-  };
-  // A few rows first, which tell most textures apart at once.
-  for (let y = 0; y < height; y += 97) if (differs(y)) return false;
-  for (let y = 0; y < height; y++) if (differs(y)) return false;
-  return true;
-}
-
 /** The image of a texture entry, its files decoded. */
-export async function decodeImage(
-  stored: Uint8Array,
-  decodeFile: (file: Uint8Array, flipped: boolean) => Promise<Uint8Array<ArrayBuffer> | ImageBitmap>,
-): Promise<TextureImage> {
+export async function decodeImage(stored: Uint8Array, decodeFile: (file: Uint8Array) => Promise<Uint8Array<ArrayBuffer> | ImageBitmap>): Promise<TextureImage> {
   // The entry's version names this layout, so the header is one `encodeImage` wrote.
   const { header, files } = unpack<ImageHeader>(stored);
-  const { files: levels, flipped, ...image } = header;
-  return { ...image, pixels: await Promise.all(levels.map((file) => decodeFile(files[file], flipped))) };
+  const { files: levels, ...image } = header;
+  return { ...image, pixels: await Promise.all(levels.map((file) => decodeFile(files[file]))) };
 }
 
 function pack(header: object, files: Uint8Array[]): Uint8Array {

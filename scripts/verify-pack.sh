@@ -7,6 +7,7 @@ set -eu
 out="${1:-$(mktemp -d)}"
 mkdir -p "$out"
 stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
 cp -r packages/mesh/dist packages/mesh/skills packages/mesh/README.md LICENSE "$stage"
 node -e '
   const manifest = JSON.parse(require("fs").readFileSync("packages/mesh/package.json", "utf8"));

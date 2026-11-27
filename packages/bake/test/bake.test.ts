@@ -187,13 +187,14 @@ test("takes a double-sided surface's front, or its back where the front is enclo
   expect(await top(DoubleSide)).toBeGreaterThan(0.75);
 });
 
-test("keeps the contact shadow on a double-sided floor", async () => {
+test("keeps the contact shadow on a double-sided floor, whichever way its normals point", async () => {
   const box = batchOf(new BoxGeometry(0.4, 0.4, 0.4).translate(0, 0.2, 0), 1);
-  const foot = async (side: number) => {
-    const { batches, map } = await bake([batchOf(new PlaneGeometry(4, 4).rotateX(-Math.PI / 2), 0, false, side), box]);
+  const foot = async (side: number, turn: number) => {
+    const { batches, map } = await bake([batchOf(new PlaneGeometry(4, 4).rotateX(turn), 0, false, side), box]);
     return aoAtPoint(map, batches[0], 0.22, 0);
   };
-  const front = await foot(FrontSide);
+  const front = await foot(FrontSide, -Math.PI / 2);
   expect(front).toBeLessThan(0.6);
-  expect(Math.abs((await foot(DoubleSide)) - front)).toBeLessThan(0.05);
+  // Facing up, and facing down, as a floor exported with flipped normals, where its front sees open air.
+  for (const turn of [-Math.PI / 2, Math.PI / 2]) expect(Math.abs((await foot(DoubleSide, turn)) - front)).toBeLessThan(0.05);
 });
