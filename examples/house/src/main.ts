@@ -103,8 +103,13 @@ try {
   // The light on a room's walls: about 5 % of the sky's irradiance gets in through the windows, and a lamp gives its
   // candela over the square of the 2 m to them. The exposure renders this much light as a well-lit room.
   const [skyShare, lampDistance, wellLit] = [0.052, 2, 1.875];
-  /** The exposure indoors, as an eye adapts to the light there, and 15 by day at most. */
-  const adapt = () => (places.inside.exposure = Math.min(15, wellLit / (sky.intensity * skyShare + (lampShare * lampIntensity) / lampDistance ** 2)));
+  /**
+   * The exposure indoors, as an eye adapts to the light there, at most as for a room under its lamp: dimmed lamps, or
+   * none at night, darken it.
+   */
+  const adapt = () =>
+    (places.inside.exposure =
+      wellLit / Math.max(sky.intensity * skyShare + (lampShare * lampIntensity) / lampDistance ** 2, lampIntensity / lampDistance ** 2));
 
   /** The sun and sky at `hour`, rising in the east at 6 and setting in the west at 21, and the inside's sky light. */
   const daylight = (hour: number) => {
@@ -113,10 +118,12 @@ try {
     sun.position.set(-Math.cos(turn) * 22, 4 + up * 24, 9 + up * 4);
     sun.color.copy(new Color("#ffb070").lerp(new Color("white"), Math.min(1, up * 2.5)));
     sun.intensity = 2.2 * Math.min(1, up * 4);
-    const day = 0.02 + 0.98 * Math.min(1, up * 3);
+    // From a night sky of a few lux.
+    const day = 0.0005 + 0.9995 * Math.min(1, up * 3);
     sky.intensity = 2.4 * day;
     scene.environmentIntensity = 0.8 * day;
-    scene.background = new Color("#1d2433").lerp(new Color("#c9d6e3"), day);
+    // The sky as bright as its light, which the exposure indoors at night would otherwise blow out.
+    scene.background = new Color("#c9d6e3").multiplyScalar(day);
     inside.skyLight.value.copy(sky.color).multiplyScalar(sky.intensity);
     adapt();
     reflections.update();
