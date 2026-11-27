@@ -1,8 +1,9 @@
 import { bindless, bindlessDevice, deviceOf } from "@drawcall/bindless";
-import { BlockEncoder, MergedMesh, type BlockFormat } from "@drawcall/merge";
+import { MergedMesh, type BlockFormat } from "@drawcall/merge";
 import { build } from "@drawcall/merge/build";
 import { DirectionalLight, HemisphereLight, PerspectiveCamera, RenderTarget, Scene, WebGPURenderer, type Object3D } from "three/webgpu";
 import { expect, test } from "vitest";
+import { encodeAll } from "./blocks.ts";
 import { scene } from "./scene.ts";
 
 const adapter = await navigator.gpu.requestAdapter();
@@ -57,12 +58,7 @@ for (const tables of [false, true])
     );
     const baked = await build(scene(), renderer);
     const merged = await Promise.all(
-      formats.map(async (format: BlockFormat) => {
-        const encoder = await BlockEncoder.on(device, format);
-        const textures = await Promise.all(baked.images.map((image) => encoder.encode(image)));
-        encoder.destroy();
-        return new MergedMesh({ ...baked, format, textures });
-      }),
+      formats.map(async (format: BlockFormat) => new MergedMesh({ ...baked, format, textures: await encodeAll(device, baked.images, format) })),
     );
     // Losing any map, transform or shadow flag of the scene moves over 0.5% of the pixels; compression moves far fewer.
     for (const after of merged) {

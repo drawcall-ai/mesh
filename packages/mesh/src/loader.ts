@@ -1,7 +1,8 @@
 import { CacheEntry, type Value } from "@drawcall/cache";
 import { resolveAO, type AOOptions } from "@drawcall/ao/options";
 import { deviceOf } from "@drawcall/bindless";
-import { BlockEncoder, MergedMesh } from "@drawcall/merge";
+import { MergedMesh } from "@drawcall/merge";
+import { BlockEncoder } from "./blocks.ts";
 import { Loader, type LoadingManager, type Object3D } from "three/webgpu";
 import { decodeGeometry, decodeImage, encodeGeometry, encodeImage } from "./codec.ts";
 import { browser } from "./platform/browser.ts";

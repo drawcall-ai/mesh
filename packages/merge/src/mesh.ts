@@ -7,7 +7,6 @@ import {
   LessEqualDepth,
   MaterialLoader,
   Mesh,
-  MeshBasicNodeMaterial,
   NoColorSpace,
   RED_RGTC1_Format,
   RGBA_ASTC_4x4_Format,
@@ -16,7 +15,7 @@ import {
   type Node,
   type UniformNode,
 } from "three/webgpu";
-import { MaterialTable, MergedMaterial } from "./material.ts";
+import { DepthMaterial, MaterialTable, MergedMaterial } from "./material.ts";
 import type { BatchData, BlockFormat, MergedData, TextureData } from "./data.ts";
 
 /** The name and `userData` a source material had, by material ID. */
@@ -26,9 +25,8 @@ export interface MaterialInfo {
 }
 
 /**
- * A merged mesh: a group of a mesh per batch, each one draw, and after each opaque table batch the depth-only draw of
- * it that `prepass` makes, which draws first. Table batches draw with a `MergedMaterial`, which reads each vertex's material from the
- * table by its `materialId`.
+ * A merged mesh: a group of a mesh per batch, each one draw. Table batches draw with a `MergedMaterial`, which reads
+ * each vertex's material from the table by its `materialId`; an opaque one has a child that draws its depth first.
  */
 export class MergedMesh extends Group {
   /**
@@ -62,8 +60,14 @@ export class MergedMesh extends Group {
         const ids = new Set(batch.materialId);
         mesh.castShadow = merged.materials.some((m, id) => ids.has(id) && m.castShadow);
         mesh.receiveShadow = merged.materials.some((m, id) => ids.has(id) && m.receiveShadow);
+        // Its depth first, as a child that hides with it.
+        if (depthFirst(material.state)) {
+          const depth = new Mesh(mesh.geometry, new DepthMaterial(mesh.material));
+          depth.renderOrder = -1;
+          depth.raycast = () => {};
+          mesh.add(depth);
+        }
         this.add(mesh);
-        if (prepassed(material.state)) this.add(prepass(mesh.geometry, material.state));
       } else {
         const mesh = new Mesh(geometryOf(batch), loader.parse(material.kept));
         mesh.castShadow = material.castShadow;
@@ -80,37 +84,18 @@ export class MergedMesh extends Group {
 
   /** Free the meshes' geometries and materials and the table's textures. */
   dispose(): void {
-    for (const child of this.children)
-      if (child instanceof Mesh) {
-        child.geometry.dispose();
-        child.material.dispose();
-      }
+    this.traverse((node) => {
+      if (!(node instanceof Mesh)) return;
+      node.geometry.dispose();
+      node.material.dispose();
+    });
     this.table.dispose();
   }
 }
 
-/**
- * Whether a table batch of `state` draws its depth first: an opaque one that writes depth and tests it as three does by
- * default, and tests no alpha, which a depth-only draw would not cut out.
- */
-function prepassed(state: Record<string, number | boolean>): boolean {
-  return !state.transparent && !state.alphaTested && state.depthTest !== false && state.depthWrite !== false && state.depthFunc === LessEqualDepth;
-}
-
-/**
- * A depth-only draw of a table batch's `geometry` before every opaque draw. One draw has no order three can sort front
- * to back, and shades every fragment that passes the depth drawn so far: with the depth drawn first, it shades each
- * pixel once.
- */
-function prepass(geometry: BufferGeometry, { polygonOffset, polygonOffsetFactor, polygonOffsetUnits }: Record<string, number | boolean>): Mesh {
-  const material = new MeshBasicNodeMaterial({ colorWrite: false });
-  material.polygonOffset = polygonOffset === true;
-  material.polygonOffsetFactor = Number(polygonOffsetFactor);
-  material.polygonOffsetUnits = Number(polygonOffsetUnits);
-  const depth = new Mesh(geometry, material);
-  depth.renderOrder = -1;
-  depth.raycast = () => {};
-  return depth;
+/** Whether a table batch of `state` draws its depth first: an opaque one that writes depth and tests it as three does by default. */
+function depthFirst(state: Record<string, number | boolean>): boolean {
+  return !state.transparent && state.depthTest !== false && state.depthWrite !== false && state.depthFunc === LessEqualDepth;
 }
 
 function geometryOf(batch: BatchData): BufferGeometry {

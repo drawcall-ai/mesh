@@ -107,9 +107,6 @@ importers:
       '@drawcall/bindless':
         specifier: workspace:*
         version: link:../bindless
-      gputex:
-        specifier: ^0.16.0
-        version: 0.16.0(three@0.187.0)
     devDependencies:
       '@types/three':
         specifier: ^0.187.0
@@ -120,6 +117,9 @@ importers:
       '@webgpu/types':
         specifier: ^0.1.74
         version: 0.1.74
+      gputex:
+        specifier: ^0.16.0
+        version: 0.16.0(three@0.187.0)
       playwright:
         specifier: ^1.63.0
         version: 1.65.1

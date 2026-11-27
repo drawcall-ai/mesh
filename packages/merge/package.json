@@ -12,8 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@drawcall/bindless": "workspace:*",
-    "gputex": "^0.16.0"
+    "@drawcall/bindless": "workspace:*"
   },
   "peerDependencies": {
     "three": ">=0.187.0 <0.188.0"
@@ -22,6 +21,7 @@
     "@types/three": "^0.187.0",
     "@vitest/browser-playwright": "^4.1.11",
     "@webgpu/types": "^0.1.74",
+    "gputex": "^0.16.0",
     "playwright": "^1.63.0",
     "three": "^0.187.0",
     "typescript": "^5.9.3",

@@ -1,7 +1,7 @@
 import { deviceOf } from "@drawcall/bindless";
-import { BlockEncoder, MergedMaterial, MergedMesh } from "@drawcall/merge";
+import { MergedMaterial, MergedMesh, blockFormatOf } from "@drawcall/merge";
 import { build } from "@drawcall/merge/build";
-import { color } from "three/tsl";
+import { color, float } from "three/tsl";
 import {
   BatchedMesh,
   BoxGeometry,
@@ -19,23 +19,24 @@ import {
   type Object3D,
 } from "three/webgpu";
 import { afterAll, expect, test } from "vitest";
+import { encodeAll } from "./blocks.ts";
 import { checker, scene } from "./scene.ts";
 
 const renderer = new WebGPURenderer();
 await renderer.init();
 afterAll(() => renderer.dispose());
 
-const encoder = await BlockEncoder.on(deviceOf(renderer));
-afterAll(() => encoder.destroy());
+const device = deviceOf(renderer);
+const format = blockFormatOf(device.features);
 const merge = async (object: Object3D) => {
   const baked = await build(object, renderer);
-  return new MergedMesh({ ...baked, format: encoder.format, textures: await Promise.all(baked.images.map((image) => encoder.encode(image))) });
+  return new MergedMesh({ ...baked, format, textures: await encodeAll(device, baked.images, format) });
 };
 const triangles = (geometry: BufferGeometry) => (geometry.index?.count ?? 0) / 3;
 
 test("merges the table's materials into a draw per pipeline state and tangents, and keeps a transparent physical material", async () => {
   const merged = await merge(scene());
-  const meshes = merged.children.filter((child) => child instanceof Mesh).filter((mesh) => mesh.renderOrder === 0);
+  const meshes = merged.children.filter((child) => child instanceof Mesh);
   expect(meshes).toHaveLength(6);
   const [table, leaf, tangentLeaf, panel, frost, glass] = meshes;
   expect(table.material).toBeInstanceOf(MergedMaterial);
@@ -56,9 +57,20 @@ test("merges the table's materials into a draw per pipeline state and tangents, 
   expect(merged.materials.find(({ name }) => name === "tiles")?.userData).toEqual({ weather: 0.5 });
   expect([table.castShadow, table.receiveShadow]).toEqual([true, true]);
   expect([glass.castShadow, glass.receiveShadow]).toEqual([false, false]);
-  // The opaque table draws without alpha testing draw their depth first.
-  const depths = merged.children.filter((child) => child instanceof Mesh).filter((mesh) => mesh.renderOrder === -1);
-  expect(depths.map((mesh) => [table.geometry, panel.geometry].indexOf(mesh.geometry))).toEqual([0, 1]);
+  // The opaque table draws, the alpha-tested leaves too, draw their depth first, cut out as they are.
+  const depths = meshes.map((mesh) => mesh.children.filter((child) => child instanceof Mesh).length);
+  expect(depths).toEqual([1, 1, 1, 1, 0, 0]);
+  const [leafDepth] = leaf.children;
+  if (!(leafDepth instanceof Mesh)) throw new Error("the leaf draws no depth first");
+  expect(leafDepth.material.alphaTestNode).toBe(leaf.material.alphaTestNode);
+  // Nodes added to a merged material later reach its depth too, which compiles again with it.
+  const [tableDepth] = table.children;
+  if (!(tableDepth instanceof Mesh)) throw new Error("the table draws no depth first");
+  const version = tableDepth.material.version;
+  table.material.alphaTestNode = float(0.5);
+  table.material.needsUpdate = true;
+  expect(tableDepth.material.alphaTestNode).toBe(table.material.alphaTestNode);
+  expect(tableDepth.material.version).toBe(version + 1);
   for (const name of ["position", "normal", "uv", "color", "materialId"])
     expect(table.geometry.getAttribute(name).count).toBe(table.geometry.getAttribute("position").count);
   merged.dispose();
@@ -83,6 +95,5 @@ test("merges a mesh of one material whole, whatever its geometry's groups, as th
   grouped.clearGroups();
   grouped.addGroup(0, 6, 0);
   const merged = await merge(new Group().add(new Mesh(grouped, new MeshStandardMaterial())));
-  // The draw, and its depth first.
-  expect(merged.children.map((child) => (child instanceof Mesh ? triangles(child.geometry) : 0))).toEqual([12, 12]);
+  expect(merged.children.map((child) => (child instanceof Mesh ? triangles(child.geometry) : 0))).toEqual([12]);
 });

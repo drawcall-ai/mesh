@@ -1,6 +1,6 @@
 import { bindless, type BindlessTextures } from "@drawcall/bindless";
 import { Fn, attribute, float, mix, normalMap, positionLocal, storage, uint, uv, vec2, vec3, vec4 } from "three/tsl";
-import { MeshStandardNodeMaterial, StorageBufferAttribute, type Renderer, type CompressedTexture, type Node, type StorageBufferNode } from "three/webgpu";
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, StorageBufferAttribute, type Renderer, type CompressedTexture, type Node, type StorageBufferNode } from "three/webgpu";
 import { SLOTS, type MaterialData, type Slot } from "./data.ts";
 
 /** Each vertex's index into the material table: the source material it was drawn with, for nodes of your own. */
@@ -168,5 +168,28 @@ export class MergedMaterial extends MeshStandardNodeMaterial {
   /** A merged material belongs to its merged mesh's table. */
   override clone(): this {
     throw new Error("@drawcall/mesh: a merged material cannot be cloned; add nodes to it instead");
+  }
+}
+
+/**
+ * The depth a merged material draws, alone, which its draw draws first: one draw has no order three can sort front to
+ * back, and with its depth drawn first it shades each pixel once. It reads the merged material's position, polygon
+ * offset and what it discards by, `maskNode` and `alphaTestNode`, as they are at each compile, so that nodes added to
+ * the merged material later move and cut out its depth alike. A discard elsewhere, such as in a colour node, it does
+ * not see.
+ */
+export class DepthMaterial extends MeshBasicNodeMaterial {
+  constructor(source: MergedMaterial) {
+    super();
+    this.colorWrite = false;
+    const read = (name: keyof MergedMaterial, value: () => unknown) =>
+      // Its own fields are set once by three's constructors, then read through to the merged material.
+      Object.defineProperty(this, name, { enumerable: true, get: value, set: () => {} });
+    for (const name of ["positionNode", "maskNode", "alphaTestNode", "vertexColors", "polygonOffset", "polygonOffsetFactor", "polygonOffsetUnits", "version"] as const)
+      read(name, () => source[name]);
+    // Alpha testing reads the colour's alpha; without it, the colour, and any costly shading added to it, would only
+    // be computed for nothing.
+    read("colorNode", () => (source.alphaTestNode ? source.colorNode : null));
+    read("opacityNode", () => (source.alphaTestNode ? source.opacityNode : null));
   }
 }

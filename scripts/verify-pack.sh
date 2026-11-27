@@ -1,9 +1,10 @@
 #!/bin/sh
-# Pack @drawcall/mesh into $1 from a staging directory, whose manifest leaves out what only the workspace uses: its
-# scripts and devDependencies, among them the internal packages the builds inline. Then check the tarball: the bundled
-# builds, their types, the skill, the readme and the licence, and nothing that names the internal packages.
+# Pack @drawcall/mesh into $1, or a temporary directory, from a staging directory, whose manifest leaves out what only
+# the workspace uses: its scripts and devDependencies, among them the internal packages the builds inline. Then check
+# the tarball: the bundled builds, their types, the skill, the readme and the licence, and nothing that names the
+# internal packages.
 set -eu
-out="$1"
+out="${1:-$(mktemp -d)}"
 mkdir -p "$out"
 stage=$(mktemp -d)
 cp -r packages/mesh/dist packages/mesh/skills packages/mesh/README.md LICENSE "$stage"

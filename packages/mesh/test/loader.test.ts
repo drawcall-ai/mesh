@@ -46,8 +46,7 @@ test("stores a merged mesh's geometry, and each texture as image files, and read
   const entries = await saved();
   // The geometry, and the brick's map and the default map the ground samples, an entry each.
   expect(entries).toHaveLength(before + 3);
-  // The table's draw and its depth first.
-  expect(built.children).toHaveLength(2);
+  expect(built.children).toHaveLength(1);
   // Under the same identity, the cache key; reading it must not run the source.
   const unrun = () => {
     throw new Error("the stored mesh was built again");

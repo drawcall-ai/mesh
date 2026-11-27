@@ -1,5 +1,5 @@
 import { ASTC4x4Encoder, BC4Encoder, BC7Encoder, type Encoder } from "gputex";
-import { blockFormatOf, type BlockFormat, type TextureData, type TextureImage } from "./data.ts";
+import { blockFormatOf, type BlockFormat, type TextureData, type TextureImage } from "@drawcall/merge";
 
 // Table textures as GPU blocks, encoded by gputex's compute shaders: each image is uploaded once, its missing mip
 // levels averaged on the GPU, sRGB colour as linear light, and every level encoded from there. BC7 and ASTC 4x4 both
