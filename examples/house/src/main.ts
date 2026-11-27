@@ -177,37 +177,30 @@ try {
     return { meanError: sum / count, psnr: 10 * Math.log10((255 * 255) / (squares / count)) };
   };
   /**
-   * The GPU and the CPU time of a frame of `view`, medians over 9 runs of 20 frames of the animation loop drawn into a
-   * target, which renders the shadow map anew each frame as a page does: the GPU's from timestamp queries of the last
-   * frame of a run, NaN without them, and the CPU's the time `render` takes to record and submit a frame.
+   * The GPU and the CPU time of a frame of `view`, medians over 9 runs of 20 frames drawn back to back into a target:
+   * the GPU's from timestamp queries, NaN without them, and the CPU's the time `render` takes to record and submit a
+   * frame. Each frame draws through a camera of its own, for which three renders the shadow map again, as it does once
+   * per frame of the animation loop.
    */
-  const frameTime = (view: View) =>
-    new Promise<{ gpu: number; cpu: number }>((resolve) => {
-      show(view);
-      const [gpu, cpu]: number[][] = [[], []];
-      let [frames, recording, waiting] = [0, 0, true];
-      void renderer.resolveTimestampsAsync("render").then(() => (waiting = false));
-      renderer.setAnimationLoop(() => {
-        if (waiting) return;
-        const start = performance.now();
-        renderer.setRenderTarget(targets[0]);
-        renderer.render(scene, viewOf(view));
-        renderer.setRenderTarget(null);
-        recording += performance.now() - start;
-        if (++frames < 20) return;
-        waiting = true;
-        void renderer.resolveTimestampsAsync("render").then((time) => {
-          // Timestamp queries give the last frame's time.
-          gpu.push(time ?? NaN);
-          cpu.push(recording / frames);
-          [frames, recording, waiting] = [0, 0, false];
-          if (gpu.length < 9) return;
-          renderer.setAnimationLoop(null);
-          const median = (times: number[]) => times.sort((a, b) => a - b)[times.length >> 1];
-          resolve({ gpu: median(gpu), cpu: median(cpu) });
-        });
-      });
-    });
+  const frameTime = async (view: View) => {
+    show(view);
+    const draw = () => {
+      renderer.setRenderTarget(targets[0]);
+      renderer.render(scene, viewOf(view).clone());
+      renderer.setRenderTarget(null);
+    };
+    draw();
+    await renderer.resolveTimestampsAsync("render");
+    const [gpu, cpu]: number[][] = [[], []];
+    for (let run = 0; run < 9; run++) {
+      const start = performance.now();
+      for (let i = 0; i < 20; i++) draw();
+      cpu.push((performance.now() - start) / 20);
+      gpu.push(((await renderer.resolveTimestampsAsync("render")) ?? NaN) / 20);
+    }
+    const median = (times: number[]) => times.sort((a, b) => a - b)[times.length >> 1];
+    return { gpu: median(gpu), cpu: median(cpu) };
+  };
 
   let view: View = "ao";
   const resize = () => {
