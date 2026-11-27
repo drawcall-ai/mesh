@@ -14,8 +14,8 @@ const PADDING = 4;
  */
 export const LEVELS = Math.log2(PADDING) + 2;
 /**
- * The side of the white block, and of the map's dimensions a multiple: a whole block of 4×4 texels, as block compression
- * needs, at every level, and on the coarsest a block around the white block's centre.
+ * The side of the white and the black block, and of the map's dimensions a multiple: a whole block of 4×4 texels, as
+ * block compression needs, at every level, and on the coarsest a block around each block's centre.
  */
 export const WHITE = 4 << (LEVELS - 1);
 
@@ -41,7 +41,10 @@ interface Unwrapped {
   index: Uint32Array;
 }
 
-/** A batch unwrapped: with `aoUv`, and per triangle its chart, or -1 for the open triangles of the white block. */
+/** A block of the map that triangles of one AO throughout share: white for 1, black for 0. */
+export type Block = "white" | "black";
+
+/** A batch unwrapped: with `aoUv`, and per triangle its chart, or -1 for the triangles of a block. */
 export interface UnwrappedBatch {
   batch: BatchData;
   charts: Int32Array;
@@ -50,28 +53,33 @@ export interface UnwrappedBatch {
 /**
  * `batches` unwrapped into one AO map of `density` texels per unit, or less where the map would outgrow LARGEST a
  * side: xatlas cuts their surfaces into charts and packs them into a map as small as they fit, splitting vertices on
- * chart seams. The triangles that `open` picks, whose AO is 1 throughout, take no charts: their vertices all point at
- * a white block in a row of blocks below the charts. Each batch comes back with its arrays following its new vertices
- * and their place in the map as `aoUv`.
+ * chart seams. The triangles that `block` gives a block, whose AO is 1 or 0 throughout, take no charts: their
+ * vertices all point at the white or the black block, in a row below the charts. Each batch comes back with its arrays
+ * following its new vertices and their place in the map as `aoUv`.
  */
 export async function unwrap(
   batches: BatchData[],
-  open: (batch: number, triangle: number) => boolean,
+  block: (batch: number, triangle: number) => Block | null,
   density: number,
-): Promise<{ batches: UnwrappedBatch[]; width: number; height: number; white: [number, number] }> {
+): Promise<{ batches: UnwrappedBatch[]; width: number; height: number; blocks: Record<Block, [number, number]> }> {
   const xatlas = await (module ??= instantiate());
   const triangles = batches.map((batch, b) => {
-    const [charted, opened]: number[][] = [[], []];
-    for (let t = 0; t < batch.index.length / 3; t++) (open(b, t) ? opened : charted).push(t);
-    return { charted, opened };
+    const charted: number[] = [];
+    const blocked: [number, Block][] = [];
+    for (let t = 0; t < batch.index.length / 3; t++) {
+      const which = block(b, t);
+      if (which) blocked.push([t, which]);
+      else charted.push(t);
+    }
+    return { charted, blocked };
   });
   const meshes = batches.flatMap((batch, b) => {
     const index = Uint32Array.from(triangles[b].charted.flatMap((t) => [batch.index[3 * t], batch.index[3 * t + 1], batch.index[3 * t + 2]]));
     return index.length ? [{ batch: b, index, positions: batch.position, normals: batch.normal }] : [];
   });
-  // A row below for the white block.
+  // A row below for the blocks.
   const sides = (atlas: { width: number; height: number }) => ({
-    width: Math.max(1, Math.ceil(atlas.width / WHITE)) * WHITE,
+    width: Math.max(2, Math.ceil(atlas.width / WHITE)) * WHITE,
     height: Math.ceil(atlas.height / WHITE) * WHITE + WHITE,
   });
   const atlas = pack(xatlas, meshes, density, (packed) => {
@@ -79,9 +87,9 @@ export async function unwrap(
     return Math.max(width, height) <= LARGEST ? 1 : (0.95 * LARGEST) / Math.max(width, height);
   });
   const { width, height } = sides(atlas);
-  const white: [number, number] = [0, height - WHITE];
+  const blocks: Record<Block, [number, number]> = { white: [0, height - WHITE], black: [WHITE, height - WHITE] };
   const of = (b: number) => meshes.flatMap((mesh, i) => (mesh.batch === b ? [atlas.meshes[i]] : []));
-  return { batches: batches.map((batch, b) => remap(batch, of(b), triangles[b].opened, width, height, white)), width, height, white };
+  return { batches: batches.map((batch, b) => remap(batch, of(b), triangles[b].blocked, width, height, blocks)), width, height, blocks };
 }
 
 /**
@@ -169,9 +177,16 @@ function pack(
 
 /**
  * `batch` on the vertices of its `meshes`, one after another, each vertex taking the arrays of the vertex it came from,
- * then on vertices of its own for each of its `opened` triangles, which point at the white block.
+ * then on vertices of its own for each of its `blocked` triangles, which point at their block.
  */
-function remap(batch: BatchData, meshes: Unwrapped[], opened: number[], width: number, height: number, white: [number, number]): UnwrappedBatch {
+function remap(
+  batch: BatchData,
+  meshes: Unwrapped[],
+  blocked: [number, Block][],
+  width: number,
+  height: number,
+  blocks: Record<Block, [number, number]>,
+): UnwrappedBatch {
   const from: number[] = [],
     uvs: number[] = [],
     index: number[] = [],
@@ -185,13 +200,13 @@ function remap(batch: BatchData, meshes: Unwrapped[], opened: number[], width: n
     for (const v of mesh.index) index.push(base + v);
     for (let t = 0; t < mesh.index.length; t += 3) charts.push(mesh.chart[mesh.index[t]]);
   }
-  for (const t of opened)
+  for (const [t, which] of blocked)
     for (let q = 0; q < 3; q++) {
       index.push(from.length);
       from.push(batch.index[3 * t + q]);
-      uvs.push((white[0] + WHITE / 2) / width, (white[1] + WHITE / 2) / height);
+      uvs.push((blocks[which][0] + WHITE / 2) / width, (blocks[which][1] + WHITE / 2) / height);
     }
-  charts.push(...opened.map(() => -1));
+  charts.push(...blocked.map(() => -1));
   const pick = <T extends Float32Array | Uint16Array | Uint8Array>(array: T | null, itemSize: number, make: (length: number) => T): T | null => {
     if (!array) return null;
     const out = make(from.length * itemSize);

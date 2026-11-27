@@ -1,4 +1,4 @@
-import type { UnwrappedBatch } from "./unwrap.ts";
+import type { Block, UnwrappedBatch } from "./unwrap.ts";
 
 /** The texels of a `width`×`height` AO map that bilinear filtering reads on charts, and where on their surfaces each lies. */
 export interface Texels {
@@ -127,7 +127,7 @@ const FILL = 8;
 
 /**
  * The AO map's mip levels, `levels` of them, from the traced texels: per texel its AO and the share of its rays that met
- * a back face first, as `Tracer.trace` gives them, and the white block of `whiteSize` texels at `white`. Texels inside
+ * a back face first, as `Tracer.trace` gives them, and the white and the black block of `blockSize` texels at `blocks`. Texels inside
  * solids, whose AO was traced from within, and the padding around charts take the mean of their known neighbours of
  * the same chart, spreading a few texels: the visible surface next to a buried one then carries its AO rather than
  * black. The visible texels are first smoothed within their chart. Each coarser level averages each texel's chart alone, its chart the one most of the texels it covers belong to,
@@ -138,8 +138,8 @@ export function aoMapOf(
   { width, height, indices, charts }: Texels,
   traced: Float32Array,
   hidden: number,
-  white: [number, number],
-  whiteSize: number,
+  blocks: Record<Block, [number, number]>,
+  blockSize: number,
   levels: number,
 ): Uint8Array[] {
   let level: Level = { width, height, ao: new Float32Array(width * height).fill(1), known: new Uint8Array(width * height), charts: charts.slice() };
@@ -148,14 +148,18 @@ export function aoMapOf(
     level.ao[texel] = traced[2 * i];
     level.known[texel] = 1;
   });
-  // The white block as a chart of its own.
-  let whiteChart = 0;
-  for (const chart of charts) whiteChart = Math.max(whiteChart, chart + 1);
-  for (let y = white[1]; y < white[1] + whiteSize; y++)
-    for (let x = white[0]; x < white[0] + whiteSize; x++) {
-      level.known[y * width + x] = 1;
-      level.charts[y * width + x] = whiteChart;
-    }
+  // Each block as a chart of its own, of its AO.
+  let chart = 0;
+  for (const c of charts) chart = Math.max(chart, c + 1);
+  for (const [which, [x0, y0]] of Object.entries(blocks)) {
+    for (let y = y0; y < y0 + blockSize; y++)
+      for (let x = x0; x < x0 + blockSize; x++) {
+        level.ao[y * width + x] = which === "white" ? 1 : 0;
+        level.known[y * width + x] = 1;
+        level.charts[y * width + x] = chart;
+      }
+    chart++;
+  }
   smooth(level);
   fill(level, FILL);
   const out = [bytesOf(level)];
