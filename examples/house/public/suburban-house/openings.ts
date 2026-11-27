@@ -41,8 +41,8 @@ export function windowUnit(materials: Materials, parts: Parts, o: Opening, d: Dr
       for (const f of [1 / 3, 2 / 3]) parts.add(d.frame, box(gw, 0.024, 0.03).translate(cx, cy + 0.075 + gh * f, z + 0.022));
     }
   }
-  // the sill sheds water past the wall face
-  parts.add(d.sill, box(o.w + 0.12, 0.035, inset + 0.07).translate(o.x, o.y - 0.0175, (0.07 - inset) / 2));
+  // the sill sheds water past the wall face; its top stands 3 mm above the opening's bottom, out of the reveal's plane
+  parts.add(d.sill, box(o.w + 0.12, 0.035, inset + 0.07).translate(o.x, o.y - 0.0145, (0.07 - inset) / 2));
 
   if (d.surround) {
     const b = 0.13;

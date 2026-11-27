@@ -194,7 +194,7 @@
           <h1>Merged house with AO</h1>
           <p class="lede">
             The Drawcall Market's suburban house, a mesh per material with Poly Haven PBR textures, merged into one draw for its opaque materials and one for
-            its glass, with ambient occlusion baked per vertex. Drag to orbit.
+            its glass, with ambient occlusion baked into an AO map. Drag to orbit.
           </p>
         </header>
         <div class="group">
@@ -222,8 +222,8 @@
             <li>The materials' factors and texture handles form a table the shader reads per pixel; textures are stored as BC7 and ASTC blocks.</li>
             <li>The house's weathering, which it shades with nodes, is kept per material and shaded again on the merged material.</li>
             <li>
-              AO is traced among the merged triangles, which are split wherever AO interpolated between their corners would miss it; the merged materials apply
-              it to indirect light.
+              The merged surfaces are unwrapped into one AO map, whose texels are traced among the merged triangles on the GPU; the merged materials apply it to
+              indirect light.
             </li>
           </ol>
         </div>

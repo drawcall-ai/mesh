@@ -6,17 +6,19 @@ import type { BatchData, BlockFormat, MergedData } from "@drawcall/merge";
 // so a corrupt entry fails to decode instead of decoding wrong.
 
 /** A merged mesh's geometry and material table. */
-export type Geometry = Pick<MergedData, "materials" | "batches">;
+export type Geometry = Pick<MergedData, "materials" | "batches" | "aoMap">;
 /** A merged mesh's textures in one block format. */
 export type Textures = Pick<MergedData, "format" | "textures">;
 
-const ARRAYS = ["position", "normal", "tangent", "uv", "color", "materialId", "ao", "index"] as const;
+const ARRAYS = ["position", "normal", "tangent", "uv", "color", "materialId", "aoUv", "index"] as const;
 type ArrayName = (typeof ARRAYS)[number];
 
 interface GeometryHeader {
   materials: Geometry["materials"];
   /** Each batch, its arrays as files. */
   batches: (Omit<BatchData, ArrayName> & { arrays: Partial<Record<ArrayName, number>> })[];
+  /** The AO map, its texels as a file. */
+  aoMap: { size: number; texels: number } | null;
 }
 
 interface TexturesHeader {
@@ -25,7 +27,7 @@ interface TexturesHeader {
   textures: (Omit<Textures["textures"][number], "levels"> & { levels: number[] })[];
 }
 
-export async function encodeGeometry({ materials, batches }: Geometry): Promise<Uint8Array> {
+export async function encodeGeometry({ materials, batches, aoMap }: Geometry): Promise<Uint8Array> {
   const files: Uint8Array[] = [];
   const file = (bytes: Uint8Array) => files.push(bytes) - 1;
   const header: GeometryHeader = {
@@ -38,6 +40,7 @@ export async function encodeGeometry({ materials, batches }: Geometry): Promise<
       }
       return { material: batch.material, arrays };
     }),
+    aoMap: aoMap && { size: aoMap.size, texels: file(aoMap.texels) },
   };
   return pack(header, files);
 }
@@ -50,11 +53,12 @@ export async function decodeGeometry(bytes: Uint8Array): Promise<Geometry> {
   const batches = header.batches.map(({ arrays, material }): BatchData => {
     const [position, normal, index] = [view(Float32Array, arrays.position), view(Float32Array, arrays.normal), view(Uint32Array, arrays.index)];
     if (!position || !normal || !index) throw new Error("@drawcall/mesh: a stored batch has no geometry");
-    const [tangent, uv] = [arrays.tangent, arrays.uv].map((file) => view(Float32Array, file));
+    const [tangent, uv, aoUv] = [arrays.tangent, arrays.uv, arrays.aoUv].map((file) => view(Float32Array, file));
     const [color, materialId] = [arrays.color, arrays.materialId].map((file) => view(Uint16Array, file));
-    return { material, position, normal, index, tangent, uv, color, materialId, ao: view(Uint8Array, arrays.ao) };
+    return { material, position, normal, index, tangent, uv, color, materialId, aoUv };
   });
-  return { materials: header.materials, batches };
+  const { aoMap } = header;
+  return { materials: header.materials, batches, aoMap: aoMap && { size: aoMap.size, texels: files[aoMap.texels].slice() } };
 }
 
 export async function encodeTextures({ format, textures }: Textures): Promise<Uint8Array> {

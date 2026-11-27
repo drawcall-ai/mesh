@@ -6,9 +6,6 @@ import { SLOTS, type MaterialData, type Slot } from "./data.ts";
 /** Each vertex's index into the material table: the source material it was drawn with, for nodes of your own. */
 export const materialId: Node<"uint"> = attribute("materialId", "uint");
 
-/** Each vertex's ambient occlusion, from 0 (occluded) to 1, where the merged mesh has it. */
-export const occlusion: Node<"float"> = attribute("ao", "float");
-
 /**
  * vec4s per material: colour and opacity; emission and roughness; metalness, occlusion intensity and normal scale;
  * alpha test, casts and receives shadows; then two uv transform rows per slot.
@@ -125,7 +122,7 @@ export class MergedMaterial extends MeshStandardNodeMaterial {
   declare colorNode: Node<"vec4">;
 
   /** Made by a `MergedMesh`. */
-  constructor(table: MaterialTable, state: Record<string, number | boolean>, vertexColors: boolean, occluded: boolean) {
+  constructor(table: MaterialTable, state: Record<string, number | boolean>, vertexColors: boolean, occlusion: Node<"float"> | null) {
     super();
     const { alphaTested, ...values } = state;
     this.setValues(values);
@@ -147,7 +144,7 @@ export class MergedMaterial extends MeshStandardNodeMaterial {
     this.metalnessNode = surface.x.mul(orm.z);
     // three applies the occlusion node to indirect light only.
     const mapped = mix(float(1), orm.x, surface.y);
-    this.aoNode = occluded ? mapped.mul(occlusion) : mapped;
+    this.aoNode = occlusion ? mapped.mul(occlusion) : mapped;
     if (has("normalMap")) this.normalNode = normalMap(table.texel("normalMap").xyz, surface.zw);
     // Materials that cast no shadow collapse to a point in shadow passes; those that receive none ignore shadows.
     this.castShadowPositionNode = positionLocal.mul(flags.y);

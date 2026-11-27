@@ -93,7 +93,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let direction = normalize(tangent * d.x + bitangent * d.y + normal * d.z);
     let hit = nearest(origin, direction, params.radius);
     if (hit.x <= params.radius) {
-      occluded += 1.0 - (hit.x / params.radius) * (hit.x / params.radius);
+      occluded += 1.0;
       back += hit.y;
     }
   }
@@ -117,8 +117,8 @@ function directions(): Float32Array<ArrayBuffer> {
 
 /**
  * Traces ambient occlusion among occluding triangles on a WebGPU device: rays from each point over the hemisphere
- * around its normal, a hit at distance t darkening by 1 − (t / radius)²: nearly fully near the surface, fading to
- * nothing at the radius. Until `destroy`.
+ * around its normal, each that meets an occluder within a radius darkening fully, so that AO is the share of the
+ * cosine-weighted hemisphere open to the radius. Until `destroy`.
  */
 export class Tracer {
   private readonly pipeline: GPUComputePipeline;
@@ -129,7 +129,6 @@ export class Tracer {
     private readonly device: GPUDevice,
     /** Nine coordinates per triangle. */
     occluders: Float32Array,
-    private readonly radius: number,
   ) {
     const bvh = bvhOf(occluders);
     const upload = (data: Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>) => {
@@ -147,25 +146,10 @@ export class Tracer {
   }
 
   /**
-   * Per point of `points` (x, y, z, and a unit normal nx, ny, nz each) two values: its AO, from 0 (occluded) to 1, and
-   * the share of its rays that meet a back face first, as from inside a solid.
+   * Per point of `points` (x, y, z, and a unit normal nx, ny, nz each) two values: its AO within `radius`, from 0
+   * (occluded) to 1, and the share of its rays that meet a back face first, as from inside a solid.
    */
-  async trace(points: Float32Array<ArrayBuffer>): Promise<Float32Array> {
-    const { device } = this;
-    // A GPU error is only logged otherwise, and the AO read back as zeros.
-    device.pushErrorScope("out-of-memory");
-    device.pushErrorScope("validation");
-    const traced = this.run(points);
-    // The scopes close whether or not tracing failed; a GPU error, which a failure may follow from, wins.
-    await traced.catch(() => {});
-    const invalid = await device.popErrorScope();
-    const outOfMemory = await device.popErrorScope();
-    const failure = invalid ?? outOfMemory;
-    if (failure) throw new Error(`@drawcall/mesh: the GPU failed while tracing AO: ${failure.message}`);
-    return traced;
-  }
-
-  private async run(points: Float32Array<ArrayBuffer>): Promise<Float32Array> {
+  async trace(points: Float32Array<ArrayBuffer>, radius: number): Promise<Float32Array> {
     const count = points.length / 6;
     if (!count) return new Float32Array(0);
     const { device } = this;
@@ -185,7 +169,7 @@ export class Tracer {
         const chunk = Math.min(CHUNK, count - first);
         const values = new ArrayBuffer(16);
         new Uint32Array(values, 0, 2).set([first, chunk]);
-        new Float32Array(values, 8, 1)[0] = this.radius;
+        new Float32Array(values, 8, 1)[0] = radius;
         device.queue.writeBuffer(params, 0, values);
         const encoder = device.createCommandEncoder();
         const pass = encoder.beginComputePass();

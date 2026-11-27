@@ -3,13 +3,17 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./options": "./src/options.ts"
+  },
   "scripts": {
     "typecheck": "tsc",
     "test": "vitest run"
   },
   "dependencies": {
-    "@drawcall/merge": "workspace:*"
+    "@drawcall/merge": "workspace:*",
+    "xatlas-wasm": "0.1.3"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",

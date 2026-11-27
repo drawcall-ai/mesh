@@ -1,11 +1,11 @@
 ---
 name: mesh
-description: Merge a static three.js scene (primitives and loaded models with PBR materials and textures) into as few draw calls as possible with @drawcall/mesh's CachedMeshLoader, optionally baking ambient occlusion per vertex, for WebGPURenderer, cached with @drawcall/cache. Use when a static scene draws too many calls, holds too much texture memory, or needs baked AO; not for animated, skinned or individually culled and picked objects.
+description: Merge a static three.js scene (primitives and loaded models with PBR materials and textures) into as few draw calls as possible with @drawcall/mesh's CachedMeshLoader, optionally baking ambient occlusion into an AO map, for WebGPURenderer, cached with @drawcall/cache. Use when a static scene draws too many calls, holds too much texture memory, or needs baked AO; not for animated, skinned or individually culled and picked objects.
 ---
 
 # @drawcall/mesh
 
-`CachedMeshLoader` turns a static scene into a `MergedMesh`: a group with one mesh per draw. Every standard material lands in a material table that one draw reads per vertex, so a room, a building or a level of dozens of textured materials draws in one call, and its textures are stored as BC7 or ASTC blocks of a byte per texel. With `ao`, it also bakes ambient occlusion into the merged geometry, one value per vertex, which the merged materials apply to indirect light. It suits scenery that never moves. Merged objects cannot move, hide, be culled or be picked one by one, so keep those as ordinary meshes beside the merged mesh. It draws with `WebGPURenderer` on WebGPU only.
+`CachedMeshLoader` turns a static scene into a `MergedMesh`: a group with one mesh per draw. Every standard material lands in a material table that one draw reads per vertex, so a room, a building or a level of dozens of textured materials draws in one call, and its textures are stored as BC7 or ASTC blocks of a byte per texel. With `ao`, it also bakes ambient occlusion into an AO map over the merged geometry, which the merged materials apply to indirect light. It suits scenery that never moves. Merged objects cannot move, hide, be culled or be picked one by one, so keep those as ordinary meshes beside the merged mesh. It draws with `WebGPURenderer` on WebGPU only.
 
 ## Write the load
 
@@ -38,29 +38,35 @@ Textures are stretched to the smallest power-of-two square that holds them, neve
 
 ## Bake ambient occlusion
 
-`ao` traces occlusion among the scene's opaque triangles on the GPU and stores it per vertex. Any geometry works, open or closed, overlapping or not. The merged triangles are split where AO changes, so expect several times the plain merge's triangles where many small parts touch large surfaces, and few more on open ones; every split triangle is drawn again in shadow passes. Transparent materials and materials kept as they are neither occlude nor receive AO; alpha-tested ones occlude as solid.
+`ao` traces occlusion among the scene's opaque triangles on the GPU into an AO map over the merged mesh, which its materials sample through a second set of coordinates. Any geometry works, open or closed, overlapping or not, and the triangles stay the merge's. Transparent materials and materials kept as they are neither occlude nor receive AO; alpha-tested ones occlude as solid. The map is a byte per texel: `density` sets its texels per unit, and a scene too large for one 4096² map gets fewer, so keep the source to what is seen, such as a ground no larger than it needs.
 
-AO darkens only indirect light, from hemisphere lights and the environment, the way three applies an `aoMap`, so a scene lit by directional lights alone looks unchanged. Scale `radius` with the scene: a smaller one gives tighter contact shadows at the cost of finer splitting. Give the scene its ground in the source: a house without one floats, with no contact shadow along its base.
+AO darkens only indirect light, from hemisphere lights and the environment, the way three applies an `aoMap`, so a scene lit by directional lights alone looks unchanged. Scale `radius` and `density` with the scene. Give the scene its ground in the source: a house without one floats, with no contact shadow along its base.
 
-The `occlusion` node reads each vertex's AO, for views of AO alone or shading of your own. The AO is the `ao` attribute of the merged meshes that have it; replacing it, such as with ones to compare with and without AO, needs no recompile.
+`occlusion` on the merged mesh reads the AO, for views of AO alone or shading of your own, and `aoIntensity` scales how much of it the materials apply, such as 0 to compare without it.
 
 ## Shade merged materials
 
-A table holds factors and textures, not nodes, so procedural shading has to be added after merging. Keep its parameters in the source material's `userData`, which must be JSON, and remove the nodes. The merged mesh lists each table material's `name` and `userData` by material ID, and the `materialId` node gives that ID per vertex:
+A table holds factors and textures, not nodes, so procedural shading has to be added after merging. Keep its parameters in the source material's `userData`, which must be JSON, and remove the nodes. The merged mesh lists each table material's `name` and `userData` by material ID, and the `materialId` node gives that ID per vertex. A node added to a merged material runs for every fragment of every table material it draws, so gate an expensive one on its material's parameter with `If`: every fragment of a material takes the same branch, which costs the GPU little.
 
 ```ts
 import { MergedMaterial, materialId } from "@drawcall/mesh";
-import { mix, uniformArray, vec3, vec4 } from "three/tsl";
-import { Mesh, type Node } from "three/webgpu";
+import { Fn, If, uniformArray, vec3, vec4 } from "three/tsl";
+import { Mesh } from "three/webgpu";
 
-// Your own shading of a material's weathering strength, here a plain darkening.
-const grime = (strength: Node<"float">) => mix(vec3(1), vec3(0.5, 0.45, 0.37), strength);
 const strength = uniformArray<"float">(
   merged.materials.map((m) => Number(m.userData.weather ?? 0)),
   "float",
 ).element(materialId);
+const grime = Fn(() => {
+  const tint = vec3(1).toVar();
+  // Your own, costly shading of the weathering, for the materials that have it.
+  If(strength.greaterThan(0), () => {
+    tint.assign(weathering(strength));
+  });
+  return vec4(tint, 1);
+})();
 merged.traverse((node) => {
-  if (node instanceof Mesh && node.material instanceof MergedMaterial) node.material.colorNode = node.material.colorNode.mul(vec4(grime(strength), 1));
+  if (node instanceof Mesh && node.material instanceof MergedMaterial) node.material.colorNode = node.material.colorNode.mul(grime);
 });
 ```
 
@@ -68,13 +74,13 @@ Positions are in world space. Nodes that read `positionGeometry` see world posit
 
 ## Draw it
 
-The merged materials register their textures with the bindless textures of the renderer that first draws them, which must be the only renderer drawing them, and the only renderer of its device. WebGPU resource tables, where the browser has them behind Chrome's unsafe-WebGPU flag, sample any number of textures; elsewhere textures share texture arrays. To use resource tables, create the renderer on a device from `bindlessDevice()`, and call `bindless(renderer, options)` before the first merged material compiles to choose otherwise; `bindless(renderer).byteLength` reports the texture memory they hold:
+The merged materials register their textures with the renderer that first draws them, which must be the only renderer drawing them, and the only renderer of its device. WebGPU resource tables, where the browser has them behind Chrome's unsafe-WebGPU flag, sample any number of textures; elsewhere textures share texture arrays. To use resource tables, create the renderer on a device from `bindlessDevice()`, and call `meshTextures(renderer, options)` before the first merged material compiles to choose otherwise; `meshTextures(renderer).byteLength` reports the texture memory they hold:
 
 ```ts
-import { bindless, bindlessDevice } from "@drawcall/mesh";
+import { bindlessDevice } from "@drawcall/mesh";
 
 const renderer = new WebGPURenderer({ device: await bindlessDevice() });
 await renderer.init();
 ```
 
-On a device with resource tables, three's `BundleGroup` cannot draw. A renderer on a device of your own needs the texture compression its adapter has, BC or else ASTC, as three requests by itself. Dispose a merged mesh before the renderer's bindless textures.
+On a device with resource tables, three's `BundleGroup` cannot draw. A renderer on a device of your own needs the texture compression its adapter has, BC or else ASTC, as three requests by itself. Dispose a merged mesh before its renderer.

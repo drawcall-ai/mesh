@@ -51,6 +51,9 @@ importers:
       '@drawcall/merge':
         specifier: workspace:*
         version: link:../merge
+      xatlas-wasm:
+        specifier: 0.1.3
+        version: 0.1.3
     devDependencies:
       '@types/three':
         specifier: ^0.187.0
@@ -141,6 +144,9 @@ importers:
       gputex:
         specifier: ^0.16.0
         version: 0.16.0(three@0.187.0)
+      xatlas-wasm:
+        specifier: 0.1.3
+        version: 0.1.3
     devDependencies:
       '@drawcall/ao':
         specifier: workspace:*
@@ -1191,6 +1197,10 @@ packages:
     resolution: {integrity: sha512-h3Fbisa2nKGPxCpm89Hk33lBLsnaGBvctQopaBSOW/uIs6FTe1ATyAnKFJrzVs9vpGdsTe73WF3V4lIsk4Gacw==}
     engines: {node: '>=18'}
 
+  xatlas-wasm@0.1.3:
+    resolution: {integrity: sha512-LGWvSyHryDda9+a3+le2bd+QWPTDMFjfu3CPlVauTm8Liqd+S9wIjQScBzlOChFTyL8OpzZ4AI0tE0zoF3kc6g==}
+    engines: {node: '>=16.0.0'}
+
   yuku@0.28.1:
     resolution: {integrity: sha512-l899L8rSywcq9OLHf8JNQKpgyrBUL7UNJ7JqefoSVy0oYaFpdf3HoF72EVQFNWYr9HqMw0nGw1r1DefNujOnLQ==}
     engines: {node: '>=16.4.0'}
@@ -2040,6 +2050,8 @@ snapshots:
   wsl-utils@0.1.0:
     dependencies:
       is-wsl: 3.1.1
+
+  xatlas-wasm@0.1.3: {}
 
   yuku@0.28.1:
     optionalDependencies:

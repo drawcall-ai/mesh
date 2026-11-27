@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CachedMeshLoader, MergedMaterial, type MergedMesh } from "@drawcall/mesh";
@@ -54,27 +54,34 @@ test("stores a merged mesh's geometry once and its textures once per block forma
   expect(shape(read)).toEqual(shape(built));
 });
 
-test("bakes AO into the merged mesh, refined where it varies, storing its geometry apart and sharing its textures", async () => {
+test("bakes AO into a map over the merged mesh, storing its geometry apart and sharing its textures", async () => {
   const plain = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "ao") });
   const before = (await saved()).length;
   const baked = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "ao"), ao: true });
   expect(await saved()).toHaveLength(before + 1);
   // The same bake under its options spelled out.
-  await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "ao"), ao: { radius: 1 } });
+  await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "ao"), ao: { radius: 1, density: 50 } });
   expect(await saved()).toHaveLength(before + 1);
   const [mesh] = baked.children;
-  if (!(mesh instanceof Mesh && mesh.material instanceof MergedMaterial)) throw new Error("the merged mesh draws no table");
-  const attribute = mesh.geometry.getAttribute("ao");
-  expect(attribute.count).toBe(mesh.geometry.getAttribute("position").count);
-  const ao = Array.from({ length: attribute.count }, (_, i) => attribute.getX(i));
-  expect(Math.min(...ao)).toBeLessThan(0.7);
-  expect(Math.max(...ao)).toBeGreaterThan(0.95);
   const [unbaked] = plain.children;
-  if (!(unbaked instanceof Mesh)) throw new Error("the merged mesh draws nothing");
-  // Refined around the box, but simplified where AO runs straight: about a thousand triangles, not the tens of thousands
-  // of a grid fine enough for its contact shadow.
-  expect(triangles(mesh.geometry)).toBeGreaterThan(triangles(unbaked.geometry));
-  expect(triangles(mesh.geometry)).toBeLessThan(2000);
+  if (!(mesh instanceof Mesh && mesh.material instanceof MergedMaterial && unbaked instanceof Mesh)) throw new Error("the merged mesh draws no table");
+  expect(mesh.geometry.getAttribute("aoUv").count).toBe(mesh.geometry.getAttribute("position").count);
+  expect(baked.occlusion).not.toBeNull();
+  expect(plain.occlusion).toBeNull();
+  // The map carries AO, so the triangles stay the merge's.
+  expect(triangles(mesh.geometry)).toBe(triangles(unbaked.geometry));
   expect(baked.materials).toEqual(plain.materials);
   await expect(new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "radius"), ao: { radius: 0 } })).rejects.toThrow(/AO radius/);
+});
+
+test("stores byte-identical entries for the same source", async () => {
+  const cache = join(directory, "public/_cache");
+  const entries = async () => {
+    await rm(cache, { recursive: true, force: true });
+    await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "same"), ao: true });
+    return Promise.all((await readdir(cache)).sort().map((name) => readFile(join(cache, name))));
+  };
+  const first = await entries();
+  expect(first).toHaveLength(3);
+  expect(await entries()).toEqual(first);
 });

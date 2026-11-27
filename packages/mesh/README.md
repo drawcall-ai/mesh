@@ -1,6 +1,6 @@
 # @drawcall/mesh
 
-Merge a static three.js scene into as few draw calls as possible, and optionally bake ambient occlusion into it per vertex. Meshes are baked into world space and appended to one geometry per draw; every standard material becomes a row of a material table, which each vertex indexes, and its textures are sampled by handle, bindlessly. A scene of dozens of opaque PBR materials draws in one call, with its textures compressed for the GPU. The merge runs once and is cached. `WebGPURenderer` only.
+Merge a static three.js scene into as few draw calls as possible, and optionally bake ambient occlusion into an AO map over it. Meshes are baked into world space and appended to one geometry per draw; every standard material becomes a row of a material table, which each vertex indexes, and its textures are sampled by handle, bindlessly. A scene of dozens of opaque PBR materials draws in one call, with its textures compressed for the GPU. The merge runs once and is cached. `WebGPURenderer` only.
 
 ```sh
 npm install @drawcall/mesh three @drawcall/cache

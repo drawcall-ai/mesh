@@ -1,0 +1,16 @@
+export interface AOOptions {
+  /**
+   * How far occluders darken a surface, in the scene's units: from fully at contact to not at all from this distance.
+   * Defaults to 1, for scenes in metres.
+   */
+  radius?: number;
+  /** AO texels per unit of surface, which sets how sharp contact shadows are. Defaults to 50, 2 cm texels in metres. */
+  density?: number;
+}
+
+/** `options` with every default filled in, checked: what a bake depends on. */
+export function resolveAO({ radius = 1, density = 50 }: AOOptions): Required<AOOptions> {
+  if (!(radius > 0 && Number.isFinite(radius))) throw new Error(`@drawcall/mesh: the AO radius must be a positive distance, got ${radius}`);
+  if (!(density > 0 && Number.isFinite(density))) throw new Error(`@drawcall/mesh: the AO density must be a positive number of texels, got ${density}`);
+  return { radius, density };
+}

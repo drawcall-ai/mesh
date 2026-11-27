@@ -1,5 +1,5 @@
 import { CacheEntry, type Value } from "@drawcall/cache";
-import { resolveAO, type AOOptions } from "@drawcall/ao";
+import { resolveAO, type AOOptions } from "@drawcall/ao/options";
 import { deviceOf } from "@drawcall/bindless";
 import { BLOCK_FORMATS, MergedMesh, blockFormatOf, type BlockFormat } from "@drawcall/merge";
 import { adapter, session, storesEveryFormat } from "#platform";
@@ -13,8 +13,8 @@ export interface MeshRequest {
    */
   source: () => Object3D | Promise<Object3D>;
   /**
-   * Bake ambient occlusion per vertex into the merged mesh, which its materials apply to indirect light: `true`, or
-   * options. Refines the merged geometry where AO varies; materials kept as they are, and transparent ones, receive none.
+   * Bake ambient occlusion into an AO map over the merged mesh, which its materials apply to indirect light: `true`, or
+   * options. Materials kept as they are, and transparent ones, receive none.
    */
   ao?: boolean | AOOptions;
 }
@@ -25,7 +25,7 @@ export interface CachedMeshLoaderOptions {
 }
 
 /**
- * Merges a static scene into as few draws as its materials allow, optionally with ambient occlusion per vertex, stored
+ * Merges a static scene into as few draws as its materials allow, optionally with baked ambient occlusion, stored
  * in @drawcall/cache keyed by the source function and the AO options: its geometry once, and its textures once per GPU
  * block format. The cache plugin warms each literal `new CachedMeshLoader().loadAsync({ ... })` in Node, storing every
  * format, so browsers read the merged mesh in the format their GPU samples without running the source; a browser that
@@ -47,14 +47,16 @@ export class CachedMeshLoader {
     if (geometry && drawnTextures && textures.every((entry) => entry !== undefined))
       return new MergedMesh({ ...(await decodeGeometry(geometry)), ...(await decodeTextures(drawnTextures)) });
     const { build } = await import("@drawcall/merge/build");
-    const merged = await session(async (renderer) => {
-      const built = await build(await source(), renderer, formats);
-      if (!options) return built;
-      // AO reads geometry alone, which every format shares.
-      const { bakeAO } = await import("@drawcall/ao");
-      const batches = await bakeAO(built[0].batches, deviceOf(renderer), options);
-      return built.map((data) => ({ ...data, batches }));
-    });
+    const merged = await session((renderer) =>
+      scoped(deviceOf(renderer), async () => {
+        const built = await build(await source(), renderer, formats);
+        if (!options) return built;
+        // AO reads geometry alone, which every format shares.
+        const { bakeAO } = await import("@drawcall/ao");
+        const baked = await bakeAO(built[0].batches, deviceOf(renderer), options);
+        return built.map((data) => ({ ...data, ...baked }));
+      }),
+    );
     if (geometry === undefined) await geometryEntry.save(await encodeGeometry(merged[0]));
     for (const [i, entry] of textureEntries.entries()) if (textures[i] === undefined) await entry.save(await encodeTextures(merged[i]));
     return new MergedMesh(merged[at]);
@@ -68,6 +70,23 @@ export class CachedMeshLoader {
       dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, { value }])),
     });
   }
+}
+
+/**
+ * `work` on `device`, failing with the first GPU error it caused, which WebGPU otherwise only logs, so that nothing
+ * broken is stored. A GPU error wins over `work`'s own, which may follow from it.
+ */
+async function scoped<T>(device: GPUDevice, work: () => Promise<T>): Promise<T> {
+  device.pushErrorScope("out-of-memory");
+  device.pushErrorScope("validation");
+  const done = work();
+  await done.catch(() => {});
+  await device.queue.onSubmittedWorkDone();
+  const invalid = await device.popErrorScope();
+  const outOfMemory = await device.popErrorScope();
+  const failure = invalid ?? outOfMemory;
+  if (failure) throw new Error(`@drawcall/mesh: the GPU failed while merging: ${failure.message}`);
+  return done;
 }
 
 let drawn: Promise<BlockFormat> | undefined;

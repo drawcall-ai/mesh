@@ -1,4 +1,4 @@
-import { isCompressed, isBlittable } from "./formats.ts";
+import { isCompressed } from "./formats.ts";
 import {
   ClampToEdgeWrapping,
   LinearMipmapLinearFilter,
@@ -21,7 +21,7 @@ export function deviceOf(renderer: Renderer): GPUDevice {
   return device;
 }
 
-/** The GPU texture three holds `texture` in, uploaded first if it is not yet: a 2D texture of a format these sample. */
+/** The GPU texture three holds `texture` in, uploaded first if it is not yet: a 2D texture compressed in 4x4 blocks. */
 export function gpuTextureOf(renderer: Renderer, texture: Texture): GPUTexture {
   const name = `@drawcall/mesh: texture "${texture.name}"`;
   if (texture.version === 0) throw new Error(`${name} has no image of its own uploaded; register it once it has loaded`);
@@ -31,8 +31,7 @@ export function gpuTextureOf(renderer: Renderer, texture: Texture): GPUTexture {
   const uploaded: unknown = typeof data === "object" && data !== null ? Reflect.get(data, "texture") : undefined;
   if (!isTexture(uploaded)) throw new Error(`${name} was not uploaded by three`);
   if (uploaded.dimension !== "2d" || uploaded.depthOrArrayLayers !== 1) throw new Error(`${name} is not a single 2D image`);
-  if (!(isCompressed(uploaded.format) || isBlittable(uploaded.format)))
-    throw new Error(`${name} is ${uploaded.format}; registered textures are filterable 8-bit or 16-bit float colour, or compressed in 4x4 blocks`);
+  if (!isCompressed(uploaded.format)) throw new Error(`${name} is ${uploaded.format}; registered textures are compressed in 4x4 blocks`);
   return uploaded;
 }
 

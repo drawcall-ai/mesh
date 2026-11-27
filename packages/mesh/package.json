@@ -2,7 +2,7 @@
   "name": "@drawcall/mesh",
   "version": "0.1.0",
   "type": "module",
-  "description": "Merge a static three.js scene into as few draw calls as possible, with optional ambient occlusion baked per vertex: world transforms baked into one mesh per pipeline state, PBR materials in a table, textures sampled bindlessly as GPU blocks. Cached with @drawcall/cache. WebGPURenderer only.",
+  "description": "Merge a static three.js scene into as few draw calls as possible, with optional ambient occlusion baked into an AO map: world transforms baked into one mesh per pipeline state, PBR materials in a table, textures sampled bindlessly as GPU blocks. Cached with @drawcall/cache. WebGPURenderer only.",
   "keywords": [
     "three",
     "threejs",
@@ -13,7 +13,7 @@
     "mesh-merging",
     "bindless",
     "ambient-occlusion",
-    "vertex-ao"
+    "lightmap"
   ],
   "exports": {
     ".": {
@@ -45,7 +45,8 @@
   "dependencies": {
     "@drawcall/webgpu": "^0.2.1",
     "@webgpu/types": "^0.1.74",
-    "gputex": "^0.16.0"
+    "gputex": "^0.16.0",
+    "xatlas-wasm": "0.1.3"
   },
   "peerDependencies": {
     "@drawcall/cache": "^0.9.0",

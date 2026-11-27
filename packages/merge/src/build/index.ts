@@ -1,5 +1,4 @@
 import { Texture, type Material, type MaterialJSON, type Object3D, type WebGPURenderer } from "three/webgpu";
-import { deviceOf } from "@drawcall/bindless";
 import type { BlockFormat, MergedData, TextureData } from "../data.ts";
 import { bake } from "./bake.ts";
 import { BlockEncoder, mipChain } from "./blocks.ts";
@@ -13,22 +12,6 @@ import { partsOf } from "./parts.ts";
  * and encodes them, once per format of `formats`, whose merged meshes it returns in that order.
  */
 export async function build(object: Object3D, renderer: WebGPURenderer, formats: readonly BlockFormat[]): Promise<MergedData[]> {
-  // A GPU error is only logged otherwise, and the merge stored with what it broke.
-  const device = deviceOf(renderer);
-  device.pushErrorScope("out-of-memory");
-  device.pushErrorScope("validation");
-  const merged = merge(object, renderer, formats);
-  // The scopes close whether or not the merge failed; a GPU error, which a failed merge may follow from, wins.
-  await merged.catch(() => {});
-  await device.queue.onSubmittedWorkDone();
-  const invalid = await device.popErrorScope();
-  const outOfMemory = await device.popErrorScope();
-  const failure = invalid ?? outOfMemory;
-  if (failure) throw new Error(`@drawcall/mesh: the GPU failed while merging: ${failure.message}`);
-  return merged;
-}
-
-async function merge(object: Object3D, renderer: WebGPURenderer, formats: readonly BlockFormat[]): Promise<MergedData[]> {
   const parts = partsOf(object);
   if (!parts.length) throw new Error("@drawcall/mesh: the source has no visible meshes");
   const table = new TableBuilder();
@@ -48,7 +31,7 @@ async function merge(object: Object3D, renderer: WebGPURenderer, formats: readon
       const id = (facing: 1 | -1) => table.idOf(material, castShadow, receiveShadow, facing, tangents);
       batch(`table ${JSON.stringify(state)} ${tangents}`, () => new BatchBuilder({ state }, tangents)).add(part, id);
     } else {
-      const kept = () => ({ kept: keptJSON(material, part.name), castShadow, receiveShadow });
+      const kept = () => ({ kept: keptJSON(material, part.name, batches.size), castShadow, receiveShadow });
       batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept(), false)).add(part, () => 0);
     }
   }
@@ -67,11 +50,11 @@ async function merge(object: Object3D, renderer: WebGPURenderer, formats: readon
     encoder.destroy();
   }
   const merged = [...batches.values()].map((builder) => builder.build(table.recipes.length > 0));
-  return formats.map((format, i) => ({ format, materials: table.materials, textures: textures[i], batches: merged }));
+  return formats.map((format, i) => ({ format, materials: table.materials, textures: textures[i], batches: merged, aoMap: null }));
 }
 
 /** A material the table cannot hold, kept as its JSON: one without textures or nodes, which JSON holds whole. */
-function keptJSON(material: Material, mesh: string): MaterialJSON {
+function keptJSON(material: Material, mesh: string, batch: number): MaterialJSON {
   const name = material.name || material.type;
   if ("isNodeMaterial" in material || "isShaderMaterial" in material)
     throw new Error(`@drawcall/mesh: "${mesh}" draws with "${name}", a node or shader material that is not standard, which a merged mesh cannot keep`);
@@ -82,5 +65,6 @@ function keptJSON(material: Material, mesh: string): MaterialJSON {
     );
   // The table's rule for userData, so that a stored mesh reads it back as built.
   json(material.userData, (reason) => new Error(`@drawcall/mesh: material "${name}" ${reason}`));
-  return material.toJSON();
+  // A uuid of the batch rather than the material's, which is random, so that the same source stores the same bytes.
+  return { ...material.toJSON(), uuid: `@drawcall/mesh kept ${batch}` };
 }

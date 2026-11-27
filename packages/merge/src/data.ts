@@ -24,6 +24,17 @@ export interface MergedData {
   materials: MaterialData[];
   textures: TextureData[];
   batches: BatchData[];
+  /** The ambient occlusion that batches with `aoUv` sample, if any. */
+  aoMap: AOMapData | null;
+}
+
+/**
+ * Ambient occlusion over a merged mesh's surfaces: a `size`² map of a byte per texel, 0 (occluded) to 255 (open), in
+ * rows from v = 0, which table materials apply to indirect light.
+ */
+export interface AOMapData {
+  size: number;
+  texels: Uint8Array;
 }
 
 /** One table row: a source material with the shadow flags of the meshes that used it, on one side for a normal-mapped one. */
@@ -90,10 +101,7 @@ export interface BatchData {
   color: Uint16Array | null;
   /** Each vertex's material ID, for table batches. */
   materialId: Uint16Array | null;
-  /**
-   * Each vertex's ambient occlusion, normalized: 0 (occluded) to 255 (open), which a table batch's material applies to
-   * indirect light.
-   */
-  ao: Uint8Array | null;
+  /** Each vertex's place in the AO map, for table batches that sample it. */
+  aoUv: Float32Array | null;
   index: Uint32Array;
 }

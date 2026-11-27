@@ -2,7 +2,6 @@ import { bindless, bindlessDevice, deviceOf, type BindlessOptions } from "@drawc
 import { Fn, screenCoordinate, uint, uniform, uniformArray, vec2, vec4 } from "three/tsl";
 import {
   CompressedTexture,
-  DataTexture,
   Mesh,
   OrthographicCamera,
   PlaneGeometry,
@@ -11,14 +10,11 @@ import {
   LinearFilter,
   LinearMipmapLinearFilter,
   LinearMipmapNearestFilter,
-  NoColorSpace,
   QuadMesh,
-  RGBAFormat,
   RGBA_S3TC_DXT1_Format,
   RenderTarget,
   RepeatWrapping,
   SRGBColorSpace,
-  UnsignedByteType,
   Vector2,
   WebGPURenderer,
   NodeMaterial,
@@ -29,31 +25,45 @@ import { describe, expect, test } from "vitest";
 
 type RGBA = [number, number, number, number];
 
-/** A `width`×`height` texture of one colour, or of `texels` in row order. */
-function image(width: number, height: number, color: RGBA, texels?: RGBA[]): DataTexture {
-  const data = new Uint8Array(width * height * 4);
-  for (let i = 0; i < width * height; i++) data.set(texels?.[i] ?? color, 4 * i);
-  const texture = new DataTexture(data, width, height, RGBAFormat, UnsignedByteType);
-  texture.colorSpace = NoColorSpace;
+/** `color` as BC1 stores it, in 5:6:5 bits. */
+const packed = ([r, g, b]: RGBA) => (Math.round((r * 31) / 255) << 11) | (Math.round((g * 63) / 255) << 5) | Math.round((b * 31) / 255);
+/** `color` as BC1 gives it back. */
+const decoded = (color: RGBA): RGBA => {
+  const p = packed(color);
+  return [Math.round(((p >> 11) * 255) / 31), Math.round((((p >> 5) & 63) * 255) / 63), Math.round(((p & 31) * 255) / 31), 255];
+};
+
+/**
+ * A BC1 texture of `width`×`height`, whole 4x4 blocks, whose texel x, y of mip level `level` is `texel(x, y, level)`, at
+ * most two colours a block: with `mipmapped` every level down to 1², else the first alone.
+ */
+function bc1(width: number, height: number, texel: (x: number, y: number, level: number) => RGBA, mipmapped = false): CompressedTexture {
+  const mipmaps = [];
+  for (let level = 0, w = width, h = height; level === 0 || (mipmapped && Math.max(w, h) >= 1); level++, w >>= 1, h >>= 1) {
+    const [bw, bh] = [Math.ceil(Math.max(1, w) / 4), Math.ceil(Math.max(1, h) / 4)];
+    const data = new Uint8Array(bw * bh * 8);
+    for (let by = 0; by < bh; by++)
+      for (let bx = 0; bx < bw; bx++) {
+        const colors = Array.from({ length: 16 }, (_, i) =>
+          packed(texel(Math.min(Math.max(1, w) - 1, bx * 4 + (i % 4)), Math.min(Math.max(1, h) - 1, by * 4 + (i >> 2)), level)),
+        );
+        const [c0, c1] = [Math.max(...colors), Math.min(...colors)];
+        // Colour 0 above colour 1 gives opaque colours; equal ones use colour 0 alone. Index 0 is colour 0, 1 colour 1.
+        let indices = 0;
+        colors.forEach((color, i) => (indices |= (color === c0 ? 0 : 1) << (2 * i)));
+        data.set([c0 & 0xff, c0 >> 8, c1 & 0xff, c1 >> 8, indices & 0xff, (indices >> 8) & 0xff, (indices >> 16) & 0xff, indices >>> 24], (by * bw + bx) * 8);
+      }
+    mipmaps.push({ data, width: Math.max(1, w), height: Math.max(1, h) });
+    if (Math.max(w, h) === 1) break;
+  }
+  const texture = new CompressedTexture(mipmaps, width, height, RGBA_S3TC_DXT1_Format);
+  texture.minFilter = mipmapped ? LinearMipmapLinearFilter : LinearFilter;
   texture.needsUpdate = true;
   return texture;
 }
 
-/** A BC1 texture `size`² with every mip level, each of one opaque colour of 5:6:5 bits: `colors[level]`, or the last. */
-function bc1(size: number, ...colors: number[]): CompressedTexture {
-  const mipmaps = [];
-  for (let side = size, level = 0; side >= 1; side >>= 1, level++) {
-    const blocks = Math.ceil(side / 4) ** 2;
-    const data = new Uint8Array(blocks * 8);
-    const color565 = colors[Math.min(level, colors.length - 1)];
-    // colour 0 above colour 1 (black), every index 0: each texel is colour 0
-    for (let b = 0; b < blocks; b++) data.set([color565 & 0xff, color565 >> 8, 0, 0, 0, 0, 0, 0], b * 8);
-    mipmaps.push({ data, width: side, height: side });
-  }
-  const texture = new CompressedTexture(mipmaps, size, size, RGBA_S3TC_DXT1_Format);
-  texture.needsUpdate = true;
-  return texture;
-}
+/** A BC1 texture of one colour. */
+const solid = (size: number, color: RGBA) => bc1(size, size, () => color);
 
 const devices = new WeakMap<WebGPURenderer, { device: GPUDevice; errors: string[] }>();
 
@@ -131,66 +141,50 @@ for (const { name, tables, tableDevice } of setups) {
   describe.skipIf(tableDevice && noTables)(name, () => {
     const options = { tables };
 
-    test("samples textures of different sizes, shapes and formats by a handle that varies per pixel", async () => {
+    test("samples textures of different sizes and shapes by a handle that varies per pixel", async () => {
       const made = await renderer(tableDevice);
       const textures = bindless(made, options);
       expect(textures.tables).toBe(tables);
-      const sources: Texture[] = [
-        image(16, 16, [255, 0, 0, 255]),
-        image(16, 8, [0, 255, 0, 255]),
-        image(10, 6, [0, 0, 255, 255]),
-        image(32, 32, [255, 255, 0, 255]),
-        bc1(16, 0x07ff),
-      ];
-      const handles = sources.map((source) => textures.register(source));
-      // Registered textures are copies: the sources may go.
-      for (const source of sources) source.dispose();
-      near(await drawn(made, options, handles, new Vector2(0.5, 0.5)), [
+      const colors: RGBA[] = [
         [255, 0, 0, 255],
         [0, 255, 0, 255],
         [0, 0, 255, 255],
-        [255, 255, 0, 255],
         [0, 255, 255, 255],
-      ]);
+      ];
+      const sources: Texture[] = [bc1(16, 16, () => colors[0]), bc1(16, 8, () => colors[1]), bc1(8, 4, () => colors[2]), bc1(32, 32, () => colors[3])];
+      const handles = sources.map((source) => textures.register(source));
+      // Registered textures are copies: the sources may go.
+      for (const source of sources) source.dispose();
+      near(await drawn(made, options, handles, new Vector2(0.5, 0.5)), colors);
       await end(made);
     });
 
     test("wraps and filters as each texture's sampler asks", async () => {
       const made = await renderer(tableDevice);
       const textures = bindless(made, options);
-      const row = (texels: RGBA[], set: (texture: DataTexture) => void) => {
-        const texture = image(texels.length, 1, [0, 0, 0, 255], texels);
+      const [red, blue]: RGBA[] = [
+        [255, 0, 0, 255],
+        [0, 0, 255, 255],
+      ];
+      const row = (texel: (x: number) => RGBA, set: (texture: CompressedTexture) => void, width = 4) => {
+        const texture = bc1(width, 4, texel);
         set(texture);
         return textures.register(texture);
       };
-      const [red, green, blue]: RGBA[] = [
-        [255, 0, 0, 255],
-        [0, 255, 0, 255],
-        [0, 0, 255, 255],
-      ];
-      const nearest = (texture: DataTexture) => (texture.magFilter = texture.minFilter = NearestFilter);
-      // u = 1.25 repeats to the first texel, or clamps to the last.
-      const handles = [row([red, blue], (t) => (nearest(t), (t.wrapS = RepeatWrapping))), row([red, blue], nearest)];
+      const nearest = (texture: CompressedTexture) => (texture.magFilter = texture.minFilter = NearestFilter);
+      // Red, red, blue, blue: u = 1.25 repeats to the second texel, or clamps to the last.
+      const halves = (x: number) => (x < 2 ? red : blue);
+      const handles = [row(halves, (t) => (nearest(t), (t.wrapS = RepeatWrapping))), row(halves, nearest)];
       near(await drawn(made, options, handles, new Vector2(1.25, 0.5)), [red, blue]);
-      // Three texels stretched to four stay sharp under nearest filtering.
-      near(await drawn(made, options, [row([red, green, blue], nearest)], new Vector2(0.4, 0.5)), [green]);
-      // Without mipmaps a texture drawn 32 times smaller reads its texels, not their average.
+      // Without mip levels a texture drawn 32 times smaller reads its texels, not their average: each pixel at the
+      // centre of an even, blue texel.
       const stripes = row(
-        Array.from({ length: 64 }, (_, i): RGBA => (i % 2 ? red : blue)),
+        (x) => (x % 2 ? red : blue),
         (t) => (t.minFilter = t.magFilter = LinearFilter),
+        64,
       );
-      // Each pixel at the centre of an even, blue texel.
       const centres = vec2(screenCoordinate.x.div(2).add(1 / 128), 0.5);
       near(await draw(made, sampling(made, options, [stripes, stripes], centres), 2), [blue, blue]);
-      // With them, it reads their average, which texture arrays filter down from the first level themselves.
-      const averaged = row(
-        Array.from({ length: 64 }, (_, i): RGBA => (i % 2 ? red : blue)),
-        (t) => ((t.minFilter = LinearMipmapLinearFilter), (t.magFilter = LinearFilter), (t.generateMipmaps = true)),
-      );
-      near(await draw(made, sampling(made, options, [averaged, averaged], centres), 2), [
-        [128, 0, 128, 255],
-        [128, 0, 128, 255],
-      ]);
       await end(made);
     });
 
@@ -200,7 +194,7 @@ for (const { name, tables, tableDevice } of setups) {
       // Level 0 red, level 1 green, the rest blue: a texel of the 16² texture per pixel reads level 0 of it and level 1
       // of the 32² one.
       const levels = (size: number) => {
-        const texture = bc1(size, 0xf800, 0x07e0, 0x001f);
+        const texture = bc1(size, size, (_x, _y, level): RGBA => [level === 0 ? 255 : 0, level === 1 ? 255 : 0, level > 1 ? 255 : 0, 255], true);
         texture.minFilter = LinearMipmapNearestFilter;
         texture.magFilter = LinearFilter;
         return textures.register(texture);
@@ -218,21 +212,23 @@ for (const { name, tables, tableDevice } of setups) {
     test("reads sRGB textures as linear colour", async () => {
       const made = await renderer(tableDevice);
       const textures = bindless(made, options);
-      const texture = image(4, 4, [188, 188, 188, 255]);
+      const grey: RGBA = [188, 188, 188, 255];
+      const texture = solid(4, grey);
       texture.colorSpace = SRGBColorSpace;
-      // sRGB 188 is linear 0.5
-      near(await drawn(made, options, [textures.register(texture)], new Vector2(0.5, 0.5)), [[128, 128, 128, 255]]);
+      const linear = (v: number) => Math.round(((v / 255 + 0.055) / 1.055) ** 2.4 * 255);
+      const [r, g, b] = decoded(grey);
+      near(await drawn(made, options, [textures.register(texture)], new Vector2(0.5, 0.5)), [[linear(r), linear(g), linear(b), 255]]);
       await end(made);
     });
 
     test("keeps sampling a material's textures after more are registered and some released", async () => {
       const made = await renderer(tableDevice);
       const textures = bindless(made, options);
-      const colors: RGBA[] = Array.from({ length: 9 }, (_, i) => [i * 25, 255 - i * 25, 100, 255]);
-      const first = colors.slice(0, 2).map((color) => textures.register(image(8, 8, color)));
+      const colors: RGBA[] = Array.from({ length: 9 }, (_, i) => decoded([i * 25, 255 - i * 25, 100, 255]));
+      const first = colors.slice(0, 2).map((color) => textures.register(solid(8, color)));
       const material = sampling(made, options, first, new Vector2(0.5, 0.5));
       near(await draw(made, material, 2), colors.slice(0, 2));
-      const rest = colors.slice(2).map((color) => textures.register(image(8, 8, color)));
+      const rest = colors.slice(2).map((color) => textures.register(solid(8, color)));
       // The material compiled before the arrays grew samples them as they are now.
       near(await draw(made, material, 2), colors.slice(0, 2));
       near(await drawn(made, options, [...first, ...rest], new Vector2(0.5, 0.5)), colors);
@@ -242,7 +238,7 @@ for (const { name, tables, tableDevice } of setups) {
       expect(() => textures.release(rest[0])).toThrow(/not registered/);
       near(await drawn(made, options, first, new Vector2(0.5, 0.5)), colors.slice(0, 2));
       near(await draw(made, material, 2), colors.slice(0, 2));
-      const again = textures.register(image(8, 8, colors[8]));
+      const again = textures.register(solid(8, colors[8]));
       near(await drawn(made, options, [...first, again], new Vector2(0.5, 0.5)), [...colors.slice(0, 2), colors[8]]);
       await end(made);
     });
@@ -250,22 +246,22 @@ for (const { name, tables, tableDevice } of setups) {
     test("draws on after letting go of every texture", async () => {
       const made = await renderer(tableDevice);
       const textures = bindless(made, options);
-      near(await drawn(made, options, [textures.register(image(4, 4, [255, 0, 0, 255]))], new Vector2(0.5, 0.5)), [[255, 0, 0, 255]]);
-      // A 4² RGBA8 texture without mip levels.
-      expect(textures.byteLength).toBe(64);
+      near(await drawn(made, options, [textures.register(solid(4, [255, 0, 0, 255]))], new Vector2(0.5, 0.5)), [[255, 0, 0, 255]]);
+      // A block of BC1, without mip levels.
+      expect(textures.byteLength).toBe(8);
       textures.dispose();
       expect(textures.byteLength).toBe(0);
-      near(await drawn(made, options, [textures.register(image(4, 4, [0, 255, 0, 255]))], new Vector2(0.5, 0.5)), [[0, 255, 0, 255]]);
+      near(await drawn(made, options, [textures.register(solid(4, [0, 255, 0, 255]))], new Vector2(0.5, 0.5)), [[0, 255, 0, 255]]);
       await end(made);
     });
 
     test("draws a frame whose later material registers textures as it compiles, after an earlier one drew", async () => {
       const made = await renderer(tableDevice);
       const textures = bindless(made, options);
-      const first = textures.register(image(8, 8, [255, 0, 0, 255]));
+      const first = textures.register(solid(8, [255, 0, 0, 255]));
       // As a merged mesh's material does: it registers its textures when the frame first compiles it.
       const late = new NodeMaterial();
-      late.fragmentNode = Fn(() => vec4(textures.sample(uint(textures.register(image(8, 8, [0, 0, 255, 255]))), vec2(0.5))))();
+      late.fragmentNode = Fn(() => vec4(textures.sample(uint(textures.register(solid(8, [0, 0, 255, 255]))), vec2(0.5))))();
       const early = new NodeMaterial();
       early.fragmentNode = vec4(textures.sample(uint(first), vec2(0.5)));
       const half = (material: NodeMaterial, x: number) => new Mesh(new PlaneGeometry(1, 2), material).translateX(x);
@@ -292,9 +288,9 @@ test("texture arrays refuse a texture that needs more arrays than a shader may s
   if (!limits) throw new Error("the renderer has no device");
   // Room for two arrays.
   const textures = bindless(made, { tables: false, reserve: Math.min(limits.maxSampledTexturesPerShaderStage, limits.maxSamplersPerShaderStage) - 2 });
-  textures.register(image(4, 4, [0, 0, 0, 255]));
-  textures.register(image(8, 8, [0, 0, 0, 255]));
-  expect(() => textures.register(image(16, 16, [0, 0, 0, 255]))).toThrow(/beyond the 2 a shader may sample/);
+  textures.register(solid(4, [0, 0, 0, 255]));
+  textures.register(solid(8, [0, 0, 0, 255]));
+  expect(() => textures.register(solid(16, [0, 0, 0, 255]))).toThrow(/beyond the 2 a shader may sample/);
   await end(made);
 });
 

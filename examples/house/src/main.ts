@@ -1,8 +1,7 @@
-import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice, materialId, occlusion } from "@drawcall/mesh";
-import { abs, sRGBTransferOETF, screenUV, texture, uniformArray, vec3, vec4 } from "three/tsl";
+import { CachedMeshLoader, MergedMaterial, bindlessDevice, materialId, meshTextures } from "@drawcall/mesh";
+import { Fn, If, abs, sRGBTransferOETF, screenUV, texture, uniformArray, vec3, vec4 } from "three/tsl";
 import {
   ACESFilmicToneMapping,
-  BufferAttribute,
   Color,
   DataUtils,
   DirectionalLight,
@@ -62,7 +61,7 @@ try {
   const renderer = new WebGPURenderer({ canvas, antialias: true, device: await bindlessDevice() });
   await renderer.init();
   // Before a merged material first compiles, which would make them with the default options.
-  const textures = bindless(renderer, { tables });
+  const textures = meshTextures(renderer, { tables });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
@@ -84,34 +83,42 @@ try {
   const original = await house({ merge: false });
   const originalMs = performance.now() - started;
 
-  // The weathering the house shades with nodes, shaded again per material from the strength the table kept.
-  const strengths = merged.materials.map((material) => Number(material.userData.weather ?? 0));
-  const grime = vec4(weather(uniformArray<"float">(strengths, "float").element(materialId)), 1);
-  // The draws with AO: each its mesh, its material, its baked AO and AO of ones that switches it off.
-  const occluded: { mesh: Mesh; material: MergedMaterial; baked: BufferAttribute; off: BufferAttribute }[] = [];
+  // The weathering the house shades with nodes, shaded again per material from the strength the table kept, and only
+  // for materials that have it: its noise in every fragment of the one draw would cost more than merging saves. The
+  // branch is coherent, a material's fragments all taking it or not.
+  const strength = uniformArray<"float">(
+    merged.materials.map((material) => Number(material.userData.weather ?? 0)),
+    "float",
+  ).element(materialId);
+  const grime = Fn(() => {
+    const tint = vec3(1).toVar();
+    If(strength.greaterThan(0), () => {
+      tint.assign(weather(strength));
+    });
+    return vec4(tint, 1);
+  })();
+  const draws: [Mesh, MergedMaterial][] = [];
   merged.traverse((node) => {
     if (!(node instanceof Mesh && node.material instanceof MergedMaterial)) return;
     node.material.colorNode = node.material.colorNode.mul(grime);
-    const baked = node.geometry.getAttribute("ao");
-    if (baked instanceof BufferAttribute)
-      occluded.push({ mesh: node, material: node.material, baked, off: new BufferAttribute(new Float32Array(baked.count).fill(1), 1) });
+    draws.push([node, node.material]);
   });
   scene.add(original, merged);
+  const { occlusion } = merged;
+  if (!occlusion) throw new Error("the house loaded without AO");
   // AO alone, unlit, its values shown about as they are stored rather than as linear light, which the screen brightens.
   const aoOnly = new MeshBasicNodeMaterial({ toneMapped: false });
   aoOnly.colorNode = vec3(occlusion.pow(2.2));
-  const withAO = new Set<Object3D>(occluded.map(({ mesh }) => mesh));
 
   type View = "ao" | "merged" | "original" | "occlusion" | "difference";
   /** Show what `view` draws, the original or the merged house, with AO or without. */
   const show = (view: View) => {
     original.visible = view === "original";
     merged.visible = !original.visible;
-    for (const { mesh, material, baked, off } of occluded) {
-      mesh.geometry.setAttribute("ao", view === "ao" || view === "occlusion" ? baked : off);
-      mesh.material = view === "occlusion" ? aoOnly : material;
-    }
-    for (const child of merged.children) child.visible = view !== "occlusion" || withAO.has(child);
+    merged.aoIntensity.value = view === "ao" || view === "occlusion" ? 1 : 0;
+    // The AO view shows the draws that sample the AO map, alone.
+    for (const [mesh, material] of draws) mesh.material = view === "occlusion" ? aoOnly : material;
+    for (const child of merged.children) child.visible = view !== "occlusion" || (child instanceof Mesh && child.geometry.hasAttribute("aoUv"));
   };
   // three renders a shadow map once per frame and camera: drawn in the same frame, the merged house is drawn through a
   // copy of the camera, so that it casts shadows of its own.
@@ -197,6 +204,8 @@ try {
     if (node instanceof Mesh)
       for (const value of Object.values(node.material)) if (value instanceof Texture && value.image instanceof ImageBitmap) images.add(value.image);
   });
+  // The AO map, a byte per texel with every mip level.
+  const aoMapBytes = merged.aoMap ? (merged.aoMap.image.width * merged.aoMap.image.height * 4) / 3 : 0;
   const originalTextureBytes = [...images].reduce((sum, { width, height }) => sum + (width * height * 4 * 4) / 3, 0);
   const geometryBytes = (object: Object3D) => {
     let bytes = 0;
@@ -213,7 +222,7 @@ try {
     ["Draw calls per frame", fmt(before.drawCalls), fmt(after.drawCalls)],
     ["Triangles per frame", fmt(before.triangles), fmt(after.triangles)],
     ["Frame time", `${originalFrame.toFixed(2)} ms`, `${mergedFrame.toFixed(2)} ms`],
-    ["Texture memory", mb(originalTextureBytes), mb(textures.byteLength)],
+    ["Texture memory", mb(originalTextureBytes), mb(textures.byteLength + aoMapBytes)],
     ["Geometry memory", mb(geometryBytes(original)), mb(geometryBytes(merged))],
     ["Loaded in", `${fmt(Math.round(originalMs))} ms`, `${fmt(Math.round(mergedMs))} ms`],
   ];

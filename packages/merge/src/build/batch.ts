@@ -48,7 +48,7 @@ export class BatchBuilder {
       uv: tableTextured && this.table ? new Float32Array(this.uv) : null,
       color: this.colored ? Uint16Array.from(this.color, (v) => Math.round(v * 65535)) : null,
       materialId: this.table ? new Uint16Array(this.materialId) : null,
-      ao: null,
+      aoUv: null,
       index: new Uint32Array(this.index),
     };
   }

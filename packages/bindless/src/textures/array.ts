@@ -1,7 +1,6 @@
 import { Fn, If, dFdx, dFdy, texture as textureNode, vec2, vec4 } from "three/tsl";
 import { ExternalTexture, type Node, type Renderer, type Texture, type TextureNode } from "three/webgpu";
-import { Blitter } from "./blit.ts";
-import { bytesOf, extentOf, isCompressed, mipLevels } from "../formats.ts";
+import { bytesOf, extentOf } from "../formats.ts";
 import { destroyLater, deviceOf, gpuTextureOf, requireFragment, samplerOf } from "../three.ts";
 import type { BindlessTextures } from "../bindless.ts";
 
@@ -31,7 +30,6 @@ interface TextureArray {
 export class ArrayTextures implements BindlessTextures {
   readonly tables = false;
   private readonly device: GPUDevice;
-  private readonly blitter: Blitter;
   private readonly arrays: TextureArray[] = [];
 
   constructor(
@@ -40,7 +38,6 @@ export class ArrayTextures implements BindlessTextures {
     private readonly maxArrays: number,
   ) {
     this.device = deviceOf(renderer);
-    this.blitter = new Blitter(this.device);
   }
 
   get byteLength(): number {
@@ -49,16 +46,11 @@ export class ArrayTextures implements BindlessTextures {
 
   register(texture: Texture): number {
     const source = gpuTextureOf(this.renderer, texture);
-    const compressed = isCompressed(source.format);
-    // Uncompressed textures are stretched to the smallest power-of-two square that holds them, with every mip level;
-    // nothing renders to compressed ones, so they keep their size and levels and share arrays only of that size. A
-    // texture three gives no mip levels has only its first, so a layer holds only that.
-    const size = 2 ** Math.ceil(Math.log2(Math.max(source.width, source.height)));
+    // A texture keeps its size and levels, and shares an array only with textures of the same, which three gives only
+    // the levels it has.
     const sampler = samplerOf(texture);
-    const mipmapped = source.mipLevelCount > 1;
-    const width = compressed ? source.width : size,
-      height = compressed ? source.height : size,
-      levels = !mipmapped ? 1 : compressed ? source.mipLevelCount : mipLevels(size);
+    const { width, height } = source,
+      levels = source.mipLevelCount;
     if (Math.max(width, height) > this.device.limits.maxTextureDimension2D)
       throw new Error(
         `@drawcall/mesh: texture "${texture.name}" needs ${width}x${height} texels, above this device's ${this.device.limits.maxTextureDimension2D}`,
@@ -68,14 +60,12 @@ export class ArrayTextures implements BindlessTextures {
     const array = this.arrays[index];
     const layer = this.layerIn(array);
     const encoder = this.device.createCommandEncoder({ label: "@drawcall/mesh bindless register" });
-    if (source.width === width && source.height === height && source.mipLevelCount >= levels)
-      for (let level = 0; level < levels; level++)
-        encoder.copyTextureToTexture(
-          { texture: source, mipLevel: level },
-          { texture: array.texture, mipLevel: level, origin: { x: 0, y: 0, z: layer } },
-          extentOf(source, level),
-        );
-    else this.blitter.blit(encoder, source, sampler, array.texture, layer);
+    for (let level = 0; level < levels; level++)
+      encoder.copyTextureToTexture(
+        { texture: source, mipLevel: level },
+        { texture: array.texture, mipLevel: level, origin: { x: 0, y: 0, z: layer } },
+        extentOf(source, level),
+      );
     this.device.queue.submit([encoder.finish()]);
     return (index << 16) | layer;
   }
@@ -172,8 +162,7 @@ export class ArrayTextures implements BindlessTextures {
   }
 
   private arrayTexture(format: GPUTextureFormat, width: number, height: number, levels: number, layers: number): GPUTexture {
-    let usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST;
-    if (!isCompressed(format)) usage |= GPUTextureUsage.RENDER_ATTACHMENT;
+    const usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST;
     return this.device.createTexture({
       label: `@drawcall/mesh bindless ${format} ${width}x${height}`,
       format,
