@@ -24,7 +24,7 @@ export function cut(batches: BatchData[], cell: number): BatchData[] {
  * the scene's units, as the radius is.
  */
 export function mend(batches: BatchData[], radius: number): BatchData[] {
-  return batches.map((batch) => new Remesher(batch).mend(radius * MENDED, radius));
+  return batches.map((batch) => new Remesher(batch).mend(radius * MENDED));
 }
 
 /** A polygon's corner: a vertex, and the original edges of its triangle that it lies on. */
@@ -100,12 +100,13 @@ class Remesher {
    * `tolerance`, which draw next to nothing: the two sides of such a T-junction would otherwise not count as joined,
    * and unwrap into charts of their own.
    */
-  mend(tolerance: number, cell: number): BatchData {
+  mend(tolerance: number): BatchData {
     const { index } = this.batch;
     const p = this.values.position;
-    // Distinct positions, by their first vertex.
+    // Distinct positions, by their first vertex, in cells about as wide as the batch's typical edge, so that a cell
+    // holds a few of them however finely the batch is tessellated.
     const seen = new Set<string>();
-    const grid = new PointGrid(cell);
+    const grid = new PointGrid(Math.max(4 * tolerance, medianEdge(p, index)), tolerance);
     for (let v = 0; v < p.length / 3; v++) {
       const position = [0, 1, 2].map((k) => Math.round(p[3 * v + k] / tolerance)).join();
       if (seen.has(position)) continue;
@@ -118,10 +119,7 @@ class Remesher {
       const [dx, dy, dz] = [p[3 * b] - ax, p[3 * b + 1] - ay, p[3 * b + 2] - az];
       const length = Math.hypot(dx, dy, dz);
       if (length < 2 * tolerance) return null;
-      const box = [ax, ay, az, ax + dx, ay + dy, az + dz];
-      const lo = [0, 1, 2].map((k) => Math.min(box[k], box[k + 3]) - tolerance);
-      const hi = [0, 1, 2].map((k) => Math.max(box[k], box[k + 3]) + tolerance);
-      for (const v of grid.within(lo, hi)) {
+      for (const v of grid.along([ax, ay, az], [dx, dy, dz])) {
         const [wx, wy, wz] = [p[3 * v] - ax, p[3 * v + 1] - ay, p[3 * v + 2] - az];
         const t = (wx * dx + wy * dy + wz * dz) / (length * length);
         if (t * length < tolerance || (1 - t) * length < tolerance) continue;
@@ -250,26 +248,60 @@ class Remesher {
   }
 }
 
+/** The median length of the edges of the triangles `index` draws over positions `p`. */
+function medianEdge(p: ArrayLike<number>, index: Uint32Array): number {
+  const lengths = new Float64Array(index.length);
+  for (let i = 0; i < index.length; i++) {
+    const [a, b] = [index[i], index[i % 3 === 2 ? i - 2 : i + 1]];
+    lengths[i] = Math.hypot(p[3 * b] - p[3 * a], p[3 * b + 1] - p[3 * a + 1], p[3 * b + 2] - p[3 * a + 2]);
+  }
+  return lengths.sort()[lengths.length >> 1] ?? 0;
+}
+
 /**
- * Points in a grid of cells `cell` wide. A cell's key hashes its indices, so that cells of any index fit; cells sharing
- * a key only add candidates, which callers test anyway.
+ * Points in a grid of cells `cell` wide, each in every cell its box `reach` wide meets, so that the cells a segment
+ * passes through hold every point within `reach` of it. A cell's key hashes its indices, so that cells of any index
+ * fit; cells sharing a key only add candidates, which callers test anyway.
  */
 class PointGrid {
   private readonly cells = new Map<number, number[]>();
 
-  constructor(private readonly cell: number) {}
+  constructor(
+    private readonly cell: number,
+    private readonly reach: number,
+  ) {}
 
   add(point: number, x: number, y: number, z: number): void {
-    const key = this.key(Math.floor(x / this.cell), Math.floor(y / this.cell), Math.floor(z / this.cell));
-    const list = this.cells.get(key);
-    if (list) list.push(point);
-    else this.cells.set(key, [point]);
+    const [lo, hi] = [-1, 1].map((side) => [x, y, z].map((v) => Math.floor((v + side * this.reach) / this.cell)));
+    for (let i = lo[0]; i <= hi[0]; i++)
+      for (let j = lo[1]; j <= hi[1]; j++)
+        for (let k = lo[2]; k <= hi[2]; k++) {
+          const key = this.key(i, j, k);
+          const list = this.cells.get(key);
+          if (list) list.push(point);
+          else this.cells.set(key, [point]);
+        }
   }
 
-  /** The points of the cells the box from `lo` to `hi` meets, and maybe others. */
-  *within(lo: number[], hi: number[]): Generator<number> {
-    const [l, h] = [lo, hi].map((corner) => corner.map((c) => Math.floor(c / this.cell)));
-    for (let x = l[0]; x <= h[0]; x++) for (let y = l[1]; y <= h[1]; y++) for (let z = l[2]; z <= h[2]; z++) yield* this.cells.get(this.key(x, y, z)) ?? [];
+  /**
+   * The points of the cells the segment from `from` along `d` passes through, walked cell by cell (Amanatides and Woo),
+   * and maybe others, some more than once.
+   */
+  *along(from: number[], d: number[]): Generator<number> {
+    const { cell } = this;
+    const at = from.map((v) => Math.floor(v / cell));
+    const end = from.map((v, k) => Math.floor((v + d[k]) / cell));
+    const step = d.map(Math.sign);
+    // How far along the segment, from 0 to 1, it next crosses a cell's side on each axis, and how far it goes per cell.
+    const next = d.map((dk, k) => (dk ? ((at[k] + (dk > 0 ? 1 : 0)) * cell - from[k]) / dk : Infinity));
+    const per = d.map((dk) => (dk ? cell / Math.abs(dk) : Infinity));
+    for (;;) {
+      yield* this.cells.get(this.key(at[0], at[1], at[2])) ?? [];
+      const k = next[0] < next[1] ? (next[0] < next[2] ? 0 : 2) : next[1] < next[2] ? 1 : 2;
+      if ((at[0] === end[0] && at[1] === end[1] && at[2] === end[2]) || next[k] > 1) return;
+      at[k] += step[k];
+      next[k] += per[k];
+    }
   }
 
   private key(x: number, y: number, z: number): number {
