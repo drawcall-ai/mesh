@@ -150,8 +150,11 @@ export class Reflections {
     const across = size.value.length();
     const camera = new CubeCamera(across / 200, across * 200, target);
     camera.position.copy(at.value);
+    // The room as lit, without the reflections of the last capture, which would otherwise outlast a change of light.
+    const intensity = this.intensity.value;
+    this.intensity.value = 0;
     camera.update(renderer, scene);
-    target.texture.needsPMREMUpdate = true;
+    this.intensity.value = intensity;
   }
 
   dispose(): void {
