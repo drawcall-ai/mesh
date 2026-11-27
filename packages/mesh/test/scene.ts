@@ -58,10 +58,11 @@ function compressedStripes(size: number, a565: number, b565: number): Compressed
 
 /**
  * A small static scene of what merges: textured boxes of different texture sizes, one map tiled and turned, one
- * normal-mapped in two channels, one of two materials by groups within a draw range; a mirrored sphere with every map and tangents of its own; a double-sided leaf cut out
- * by alpha testing and normal-mapped, with tangents and without; vertex colours; instances; a plain material; a
- * transparent standard material; a ground that receives the shadows the others cast, and a slab that does not; a
- * transparent physical material, which stays as it is; and a hidden mesh, which goes.
+ * normal-mapped in two channels, one of two materials by groups within a draw range; a mirrored sphere with every map
+ * and tangents of its own; a double-sided leaf cut out by alpha testing and normal-mapped, with tangents and without;
+ * vertex colours; instances; a plain material; a transparent standard material; a ground that receives the shadows the
+ * others cast, and a slab that does not; a transparent physical material, which stays as it is; and a hidden mesh,
+ * which goes.
  */
 export function scene(): Group {
   const group = new Group();

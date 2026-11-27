@@ -25,8 +25,9 @@ export interface BindlessTextures {
   /**
    * Copy `texture` into GPU memory of these textures and return its handle. The texture must have loaded, as a 2D image
    * of filterable 8-bit or 16-bit float colour, or compressed in 4x4 blocks; it may be disposed afterwards. Texture
-   * arrays stretch an uncompressed texture to the smallest power-of-two square that holds it, with every mip level,
-   * averaged from its first, if three gave it some, and keep a compressed one's size and levels.
+   * arrays stretch an uncompressed texture to the smallest power-of-two square that holds it, with every mip level: its
+   * own where it is already that square with a full chain, otherwise averaged from its first. They keep a compressed
+   * one's size and levels.
    */
   register(texture: Texture): number;
   /**
