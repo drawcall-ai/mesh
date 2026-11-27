@@ -71,7 +71,8 @@ export async function encodeGeometry({ materials, batches, aoMap }: Geometry, im
   const header: GeometryHeader = {
     materials,
     textures,
-    batches: batches.map((batch) => {
+    batches: batches.map((unordered) => {
+      const batch = reordered(unordered);
       const vertices = batch.position.length / 3;
       const arrays: GeometryHeader["batches"][number]["arrays"] = {};
       for (const name of VERTEX_ARRAYS) {
@@ -235,6 +236,36 @@ function unpack<Header>(raw: Uint8Array): { header: Header; files: Uint8Array[] 
   });
   if (offset !== raw.length) throw new Error("@drawcall/mesh: a stored entry is truncated or has trailing bytes");
   return { header, files };
+}
+
+/**
+ * `batch` with its triangles in the order a GPU's vertex cache reuses most and its vertices in the order they are
+ * first drawn, those it draws only: meshoptimizer's codecs store such a batch in fewer bytes.
+ */
+function reordered(batch: BatchData): BatchData {
+  const index = batch.index.slice();
+  const [remap, vertices] = MeshoptEncoder.reorderMesh(index, true, true);
+  const pick = <T extends Float32Array | Uint16Array | Uint8Array>(array: T | null, size: number, make: (length: number) => T): T | null => {
+    if (!array) return null;
+    const out = make(vertices * size);
+    remap.forEach((to, from) => {
+      // Vertices no triangle draws map to ~0.
+      if (to < vertices) out.set(array.subarray(from * size, from * size + size), to * size);
+    });
+    return out;
+  };
+  const floats = (length: number) => new Float32Array(length);
+  return {
+    ...batch,
+    position: pick(batch.position, 3, floats) ?? new Float32Array(0),
+    normal: pick(batch.normal, 3, floats) ?? new Float32Array(0),
+    tangent: pick(batch.tangent, 4, floats),
+    uv: pick(batch.uv, 2, floats),
+    color: pick(batch.color, 4, (length) => new Uint8Array(length)),
+    materialId: pick(batch.materialId, 1, (length) => new Uint16Array(length)),
+    aoUv: pick(batch.aoUv, 2, (length) => new Uint16Array(length)),
+    index,
+  };
 }
 
 /** `array`'s bytes. */

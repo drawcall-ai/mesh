@@ -133,7 +133,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** The entry of what `dependencies` derive, by name. Bump the version when the build, the AO bake or a stored layout changes. */
   private entry(dependencies: Record<string, Value>): CacheEntry {
     return new CacheEntry({
-      version: "@drawcall/mesh@6",
+      version: "@drawcall/mesh@7",
       basePath: this.options.basePath,
       dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, { value }])),
     });
