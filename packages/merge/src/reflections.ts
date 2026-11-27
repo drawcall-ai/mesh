@@ -1,6 +1,8 @@
 import {
   Fn,
   If,
+  float,
+  int,
   cameraWorldMatrix,
   getParallaxCorrectNormal,
   normalView,
@@ -44,7 +46,7 @@ interface Capture {
  * The rooms a merged inside reflects: a cubemap captured at the centre of each box, one a frame from the first frame the
  * inside draws in, as the scene stands then, which `update` captures again, such as when the light changes. Each
  * fragment reflects the capture whose box holds it, projected onto that box, so that reflections line up with its
- * walls; a fragment in no box reflects nothing.
+ * walls; a fragment in no box, such as in a doorway between two, reflects the nearest.
  */
 export class Reflections {
   /** How bright reflections are, 1 as captured. */
@@ -79,10 +81,19 @@ export class Reflections {
     this.radiance = Fn((builder) => {
       this.renderer = builder.renderer;
       const radiance = vec3(0).toVar();
-      for (const { target, centre, size } of this.captures)
-        If(positionWorld.sub(centre).abs().lessThanEqual(size.mul(0.5)).all(), () => {
-          radiance.assign(pmremTexture(target.texture, getParallaxCorrectNormal(reflected, size, centre), roughness));
+      const [nearest, distance] = [int(0).toVar(), float(1e30).toVar()];
+      this.captures.forEach(({ centre, size }, i) => {
+        const outside = positionWorld.sub(centre).abs().sub(size.mul(0.5)).max(0).length();
+        If(outside.lessThan(distance), () => {
+          distance.assign(outside);
+          nearest.assign(i);
         });
+      });
+      this.captures.forEach(({ target, centre, size }, i) =>
+        If(nearest.equal(i), () => {
+          radiance.assign(pmremTexture(target.texture, getParallaxCorrectNormal(reflected, size, centre), roughness));
+        }),
+      );
       return radiance.mul(this.intensity);
     })();
   }
