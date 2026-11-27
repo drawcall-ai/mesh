@@ -26,8 +26,8 @@ export type Bake = (input: BakeInput) => Promise<{ batches: BatchData[]; map: Ba
  * their factors and textures in the table, and one per material kept as it is; with `bake`, also a baked map.
  * `renderer` bakes the table's textures, which a `BlockEncoder` then compresses for the GPU that draws them.
  */
-export async function build(object: Object3D, renderer: WebGPURenderer, bake?: Bake, lit = false): Promise<BakedData> {
-  const { parts, lights } = partsOf(object, lit);
+export async function build(object: Object3D, renderer: WebGPURenderer, bake?: Bake, lamps = false): Promise<BakedData> {
+  const { parts, lights } = partsOf(object, lamps);
   if (!parts.length) throw new Error("@drawcall/mesh: the source has no visible meshes");
   const table = new TableBuilder();
   const batches = new Map<string, BatchBuilder>();
@@ -87,7 +87,14 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
     // Light is sRGB-encoded, which the GPU decodes; its AO, in alpha, stays as stored.
     images.push({ name: "baked", srgb: channels === 4, width, height, channels, sampler, levels: levels.length, opaque: true, pixels: levels.map(rgba) });
   }
-  return { materials: table.materials, batches: baked.batches, bakedMap: map ? table.recipes.length : null, lightScale: map?.lightScale ?? null, images };
+  return {
+    materials: table.materials,
+    batches: baked.batches,
+    bakedMap: map ? table.recipes.length : null,
+    lamplightScale: map?.lamplightScale ?? null,
+    inside: map?.inside ?? false,
+    images,
+  };
 }
 
 /** How many mip levels halving `width`×`height` down to 1×1 gives. */

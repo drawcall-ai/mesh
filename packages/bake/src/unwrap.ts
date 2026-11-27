@@ -3,7 +3,7 @@ import { byteOf, sqrtEncoded } from "./encoding.ts";
 import { XATLAS_WASM } from "./xatlas.ts";
 
 /**
- * The largest AO map, in texels a side, which every WebGPU device samples: a lower density takes over beyond it, with
+ * The largest baked map, in texels a side, which every WebGPU device samples: a lower density takes over beyond it, with
  * a warning.
  */
 const LARGEST = 8192;
@@ -12,7 +12,7 @@ const LARGEST = 8192;
  * levels keep charts apart.
  */
 const PADDING = 4;
-/** The AO map's finest mip levels, which its padding keeps charts apart in. */
+/** The baked map's finest mip levels, which its padding keeps charts apart in. */
 export const LEVELS = Math.log2(PADDING) + 1;
 /**
  * The side of the white block that triangles taking their AO at their corners point at, and of the map's dimensions a
@@ -65,7 +65,7 @@ export interface UnwrappedBatch {
 export type Corners = number[][];
 
 /**
- * `batches` unwrapped into one AO map of `density` texels per unit, or less where the map would outgrow LARGEST a
+ * `batches` unwrapped into one baked map of `density` texels per unit, or less where the map would outgrow LARGEST a
  * side: xatlas cuts their surfaces into charts and packs them into a map as small as they fit, splitting vertices on
  * chart seams; the charted triangles of the batches `twoSided` gives are unwrapped a second time, for their backs. The
  * triangles that `cornered` gives the AO of at their corners take no charts: their corners point at a white block below
@@ -179,7 +179,7 @@ function pack(
       const side = Math.max(size.width, size.height);
       if (side > 0.98 * previous)
         throw new Error(
-          `@drawcall/mesh: the AO map's ${call("xatlasAtlas_getChartCount", atlas)} charts and their padding outgrow its largest size at any density`,
+          `@drawcall/mesh: the baked map's ${call("xatlasAtlas_getChartCount", atlas)} charts and their padding outgrow its largest size at any density`,
         );
       previous = side;
       texelsPerUnit *= scale;
@@ -260,7 +260,8 @@ function remap(
   const normalized = (values: number[]) => Uint16Array.from(values, (v) => Math.round(v * 65535));
   const remapped = {
     ...rebatch(batch, Uint32Array.from(index), from),
-    bakedUv: normalized(uvs),
+    // A batch of dense meshes alone takes its values at its vertices, with no places in the map.
+    bakedUv: front ? normalized(uvs) : null,
     bakedBackUv: back ? normalized(backUvs) : null,
     baked: Uint8Array.from(baked),
   };

@@ -14,7 +14,7 @@ import { HOUSE_VARIANTS, houseParams, type HouseParams } from "./params.ts";
 export interface Building {
   params: HouseParams;
   low(params: HouseParams): THREE.Mesh;
-  exterior(materials: Materials, params: HouseParams): THREE.Group;
+  exterior(materials: Materials, params: HouseParams, inside?: boolean): THREE.Group;
 }
 
 /** House variant `variant`, 0-based and below `HOUSE_VARIANTS`. */

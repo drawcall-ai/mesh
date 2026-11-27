@@ -25,8 +25,10 @@ export interface MergedData {
   batches: DrawnBatch[];
   /** Index into `textures` of the baked map, which batches with `bakedUv` and `baked` sample, if any. */
   bakedMap: number | null;
-  /** For an interior with lamps, the irradiance the full value of the baked map's light and of `lit` stands for. */
-  lightScale: number | null;
+  /** Whether the baked map holds an inside's sky light rather than AO. */
+  inside: boolean;
+  /** For an inside with lamps, the irradiance the full value of the baked map's lamplight and of `lamplight` stands for. */
+  lamplightScale: number | null;
 }
 
 /**
@@ -40,7 +42,7 @@ export interface BakeInput {
   lights: LightData[];
 }
 
-/** A point or spot light in world space, as a lightmap traces it: three's colour times intensity, distance and decay. */
+/** A point or spot light in world space, as a bake traces it: three's colour times intensity, distance and decay. */
 export interface LightData {
   position: number[];
   color: number[];
@@ -55,7 +57,7 @@ export interface LightData {
  * Signals baked over a merged mesh's surfaces, in the texels of a `width`×`height` map for large triangles and at the
  * vertices of small ones, which the vertex's multiply: ambient occlusion, from 0 (occluded) to 1 (open), as `baked`
  * per side, on a square-root curve, which table materials apply to light from outside; and for an interior with lamps
- * their irradiance, from 0 to `lightScale`, sRGB-encoded, as `lit`. Its sides are multiples of 4, as block compression
+ * their irradiance, from 0 to `lamplightScale`, sRGB-encoded, as `lamplight`. Its sides are multiples of 4, as block compression
  * needs.
  */
 export interface BakedMap {
@@ -65,7 +67,9 @@ export interface BakedMap {
   channels: 1 | 4;
   /** Its mip levels' texels, a byte per channel, from the finest down to 1×1, the finest few averaging every chart apart from the others. */
   levels: Uint8Array<ArrayBuffer>[];
-  lightScale: number | null;
+  lamplightScale: number | null;
+  /** Whether it holds an inside's sky light, the share of a unit sky's light reaching a point, rather than AO. */
+  inside: boolean;
 }
 
 /** One table row: a source material with the shadow flags of the meshes that used it. */
@@ -127,13 +131,13 @@ export interface TextureData {
  * each mip level it is given.
  */
 export interface TextureImage extends Omit<TextureData, "levels"> {
-  /** The mip levels it draws with: its first alone, every level down to 1×1, or the AO map's. */
+  /** The mip levels it draws with: its first alone, every level down to 1×1, or the baked map's. */
   levels: number;
   /** Whether every texel's alpha is 1, which encodes faster. */
   opaque: boolean;
   /**
    * The RGBA8 texels of its first levels, or the bitmaps a page decoded them to: its first alone, which the GPU
-   * averages the rest from, or every level of the AO map.
+   * averages the rest from, or every level of the baked map.
    */
   pixels: (Uint8Array<ArrayBuffer> | ImageBitmap)[];
 }
@@ -158,7 +162,7 @@ export const VERTEX_ARRAYS = [
   ["bakedUv", 2],
   ["bakedBackUv", 2],
   ["baked", 4],
-  ["lit", 4],
+  ["lamplight", 4],
 ] as const;
 export type VertexArray = (typeof VERTEX_ARRAYS)[number][0];
 
@@ -188,8 +192,8 @@ export interface BatchData {
    * triangle's signal is either at its corners, its place in the map 1, or in the map, its corners at 1.
    */
   baked: Uint8Array | null;
-  /** Each vertex's irradiance from the lamps, sRGB-encoded RGBA, which multiplies the lightmap's, for interiors with lights. */
-  lit: Uint8Array | null;
+  /** Each vertex's irradiance from the lamps, sRGB-encoded RGBA, which multiplies the baked map's, for insides with lamps. */
+  lamplight: Uint8Array | null;
   index: Uint32Array;
   /** The point positions are relative to: the origin as built, the centre of the batch's bounds as stored. */
   origin: number[];
@@ -221,7 +225,7 @@ export function rebatch(batch: BatchData, index: Uint32Array, from: ArrayLike<nu
     bakedUv: batch.bakedUv && gather("bakedUv", batch.bakedUv, shorts),
     bakedBackUv: batch.bakedBackUv && gather("bakedBackUv", batch.bakedBackUv, shorts),
     baked: batch.baked && gather("baked", batch.baked, bytes),
-    lit: batch.lit && gather("lit", batch.lit, bytes),
+    lamplight: batch.lamplight && gather("lamplight", batch.lamplight, bytes),
     index,
   };
 }

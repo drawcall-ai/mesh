@@ -1,5 +1,5 @@
 import { bake as bakeWith } from "@drawcall/bake";
-import { resolveBaking, type AOOptions } from "@drawcall/bake/options";
+import type { Baking } from "@drawcall/bake/options";
 import type { BakedMap, BatchData } from "@drawcall/merge";
 import { BoxGeometry, BufferGeometry, DoubleSide, Float32BufferAttribute, FrontSide, PlaneGeometry, SphereGeometry } from "three";
 import { expect, test } from "vitest";
@@ -19,7 +19,7 @@ function batchOf(geometry: BufferGeometry, id: number, transparent = false, side
     bakedUv: null,
     bakedBackUv: null,
     baked: null,
-    lit: null,
+    lamplight: null,
     origin: [0, 0, 0],
     index: Uint32Array.from(geometry.index?.array ?? []),
   };
@@ -30,12 +30,10 @@ if (!adapter) throw new Error("no WebGPU adapter");
 const device = await adapter.requestDevice();
 device.addEventListener("uncapturederror", (e) => console.log("GPUERR", (e as GPUUncapturedErrorEvent).error.message));
 /** `batches` baked with `options`, every triangle whole. */
-const bake = (batches: BatchData[], options: AOOptions = {}) =>
-  bakeWith(
-    { batches, coverage: batches.map(() => null), albedo: batches.map((): [number, number, number] => [1, 1, 1]), lights: [] },
-    device,
-    resolveBaking(options, false, false),
-  );
+/** Outside, AO within a metre at 50 texels a metre, in a scene in metres. */
+const OUTSIDE: Baking = { unit: 1, density: 50, outside: { radius: 1 } };
+const bake = (batches: BatchData[], baking = OUTSIDE) =>
+  bakeWith({ batches, coverage: batches.map(() => null), albedo: batches.map((): [number, number, number] => [1, 1, 1]), lights: [] }, device, baking);
 
 /** AO byte `byte` of the map or a vertex, on its square-root curve. */
 const stored = (byte: number) => byte / 255;
@@ -47,7 +45,9 @@ const stored = (byte: number) => byte / 255;
 const aoAt = ({ width, height, channels, levels: [texels] }: BakedMap, batch: BatchData, v: number, side = 0) => {
   const { baked } = batch;
   const bakedUv = (side ? batch.bakedBackUv : null) ?? batch.bakedUv;
-  if (!bakedUv || !baked) throw new Error("the batch has no AO");
+  if (!baked) throw new Error("the batch has no AO");
+  // A batch of dense meshes alone takes its AO at its vertices.
+  if (!bakedUv) return stored(baked[4 * v + side]) ** 2;
   const [x, y] = [width, height].map((size, k) => (bakedUv[2 * v + k] / 65535) * size - 0.5);
   const [x0, y0] = [Math.floor(x), Math.floor(y)];
   const texel = (tx: number, ty: number) =>
@@ -140,7 +140,7 @@ test("bakes a scene in centimetres as it does in metres, joining the sides of a 
     return [batchOf(floor.scale(scale, scale, scale), 0), batchOf(wall.scale(scale, scale, scale), 1)];
   };
   const metres = await bake(scene(1));
-  const centimetres = await bake(scene(100), { radius: 100, density: 0.5 });
+  const centimetres = await bake(scene(100), { ...OUTSIDE, unit: 0.01 });
   for (const { batches } of [metres, centimetres]) expect(batches[1].index.length / 3).toBe(4);
   // The floor in front of the wall, as dark at either scale.
   const [near, far] = [aoAtPoint(metres.map, metres.batches[0], 1, 0.15), aoAtPoint(centimetres.map, centimetres.batches[0], 100, 15)];
@@ -154,10 +154,8 @@ test("gives a finely tessellated model its AO at its corners, with no charts of 
   const ball = batchOf(new SphereGeometry(0.25, 160, 80).translate(0, 0.25, 0), 1);
   const { batches, map } = await bake([floor, ball]);
   const baked = batches[1];
-  // The ball's corners point at the white block, in the map's bottom row, which leaves the floor's chart the rest,
-  // but for its triangles that span the crevice where it meets the floor, whose corners differ, which take texels.
-  const rows = vertices(baked).map(({ v }) => ((baked.bakedUv?.[2 * v + 1] ?? 0) / 65535) * map.height);
-  expect(rows.filter((row) => row > map.height - 16).length / rows.length).toBeGreaterThan(0.95);
+  // The ball, a mesh of small triangles, takes its AO at its vertices alone, with no places in the map.
+  expect(baked.bakedUv).toBeNull();
   expect(map.width * map.height).toBeLessThan(50_000);
   const ao = vertices(baked).map(({ y, v }) => ({ y, ao: aoAt(map, baked, v) }));
   const mean = (list: { ao: number }[]) => list.reduce((sum, { ao }) => sum + ao, 0) / list.length;
@@ -173,8 +171,7 @@ test("gives a finely tessellated model its AO at its corners, with no charts of 
     if (other === undefined) seen.set(key, v);
     else if (Math.round(x * 1e3) !== 0 || Math.round(z * 1e3) !== 0) {
       split++;
-      // Alike, to the byte a charted copy's map value is stitched to.
-      expect(Math.abs(aoAt(map, baked, v) - aoAt(map, baked, other))).toBeLessThan(0.02);
+      expect(aoAt(map, baked, v)).toBe(aoAt(map, baked, other));
     }
   }
   expect(split).toBeGreaterThan(50);
@@ -199,7 +196,7 @@ test("lets rays through an alpha-tested occluder as often as alpha testing cuts 
       lights: [],
     },
     device,
-    resolveBaking({}, false, false),
+    OUTSIDE,
   );
   const [under, through] = [aoAtPoint(map, batches[0], -1.5, 0), aoAtPoint(map, batches[0], 1.5, 0)];
   expect(under).toBeLessThan(0.6);
@@ -239,34 +236,29 @@ const room = (...inside: BatchData[]) => [
   ...inside,
 ];
 
-test("gives an interior the AO of its view out through its openings, however far they are", async () => {
-  const baking = (batches: BatchData[], interior: boolean) =>
+test("gives an inside the sky light reaching it through its openings, directly and off its surfaces, however far they are", async () => {
+  const baking = (batches: BatchData[], inside: boolean, grey = 0.5) =>
     bakeWith(
-      {
-        batches,
-        coverage: batches.map(() => null),
-        albedo: [
-          [1, 1, 1],
-          [1, 1, 1],
-          [1, 1, 1],
-        ],
-        lights: [],
-      },
+      { batches, coverage: batches.map(() => null), albedo: [0, 1, 2].map((): [number, number, number] => [grey, grey, grey]), lights: [] },
       device,
-      resolveBaking({}, interior, false),
+      inside ? { unit: 1, density: 50, inside: { lamps: false } } : OUTSIDE,
     );
+  const sky = (baked: Awaited<ReturnType<typeof baking>>, x: number, z: number) => aoAtPoint(baked.map, baked.batches[0], x, z);
   const inside = await baking(room(), true);
-  // Under the skylight about the cosine-weighted share of the sky a 2 m square shows 3 m up; far less in a corner.
-  const centre = aoAtPoint(inside.map, inside.batches[0], 0, 0);
-  expect(centre).toBeGreaterThan(0.07);
-  expect(centre).toBeLessThan(0.2);
-  expect(aoAtPoint(inside.map, inside.batches[0], 2.7, 2.7)).toBeLessThan(centre / 2);
-  // Glass over the skylight lets the view out.
+  // Under the skylight more than the cosine-weighted share of the sky a 2 m square shows 3 m up, about 0.12, as light
+  // bounces in off the room; far less in a corner.
+  const centre = sky(inside, 0, 0);
+  expect(centre).toBeGreaterThan(0.13);
+  expect(centre).toBeLessThan(0.4);
+  expect(sky(inside, 2.7, 2.7)).toBeLessThan(centre / 2);
+  // A white room is lighter than a grey one, a black one lit by the sky straight in alone.
+  expect(sky(await baking(room(), true, 0.9), 2.7, 2.7)).toBeGreaterThan(sky(inside, 2.7, 2.7) * 1.5);
+  expect(sky(await baking(room(), true, 0), 0, 0)).toBeLessThan(0.14);
+  // Glass over the skylight lets the light in.
   const glazed = await baking(room(batchOf(new PlaneGeometry(2, 2).rotateX(Math.PI / 2).translate(0, 2.9, 0), 2, true)), true);
-  expect(Math.abs(aoAtPoint(glazed.map, glazed.batches[0], 0, 0) - centre)).toBeLessThan(0.03);
+  expect(Math.abs(sky(glazed, 0, 0) - centre)).toBeLessThan(0.03);
   // Outside, AO reaches a radius alone: nothing within it, the floor's centre is open.
-  const outside = await baking(room(), false);
-  expect(aoAtPoint(outside.map, outside.batches[0], 0, 0)).toBeGreaterThan(0.95);
+  expect(sky(await baking(room(), false), 0, 0)).toBeGreaterThan(0.95);
 });
 
 test("bakes an interior's lamps into a lightmap, direct light falling off and shadowed, and bounced", async () => {
@@ -285,13 +277,13 @@ test("bakes an interior's lamps into a lightmap, direct light falling off and sh
       lights: [light],
     },
     device,
-    resolveBaking({}, true, true),
+    { unit: 1, density: 50, inside: { lamps: true } },
   );
-  const { lightScale } = map;
-  if (lightScale === null) throw new Error("no light");
+  const { lamplightScale } = map;
+  if (lamplightScale === null) throw new Error("no light");
   const linear = (byte: number) => (byte / 255 <= 0.04045 ? byte / 255 / 12.92 : ((byte / 255 + 0.055) / 1.055) ** 2.4);
   const lit = ({ width, height }: BakedMap, batch: BatchData, x: number, z: number) => {
-    const { position: p, index, bakedUv, lit } = batch;
+    const { position: p, index, bakedUv, lamplight: lit } = batch;
     if (!bakedUv) throw new Error("the batch is not in the map");
     for (let t = 0; t < index.length; t += 3) {
       const [a, b, c] = [index[t], index[t + 1], index[t + 2]];
@@ -301,7 +293,7 @@ test("bakes an interior's lamps into a lightmap, direct light falling off and sh
       if (wb < 0 || wc < 0 || wb + wc > 1) continue;
       const [u, v] = [0, 1].map((k) => ((1 - wb - wc) * bakedUv[2 * a + k] + wb * bakedUv[2 * b + k] + wc * bakedUv[2 * c + k]) / 65535);
       const corner = lit ? linear((1 - wb - wc) * lit[4 * a] + wb * lit[4 * b] + wc * lit[4 * c]) : 1;
-      return linear(map.levels[0][4 * (Math.floor(v * height) * width + Math.floor(u * width))]) * corner * lightScale;
+      return linear(map.levels[0][4 * (Math.floor(v * height) * width + Math.floor(u * width))]) * corner * lamplightScale;
     }
     throw new Error(`no triangle of the batch covers ${x}, ${z}`);
   };

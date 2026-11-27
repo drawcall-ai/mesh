@@ -1,7 +1,7 @@
 import { byteOf } from "./encoding.ts";
 import { BLOCK, LEVELS, type Block, type UnwrappedBatch } from "./unwrap.ts";
 
-/** The texels of a `width`×`height` AO map that bilinear filtering reads on charts, and where on their surfaces each lies. */
+/** The texels of a `width`×`height` baked map that bilinear filtering reads on charts, and where on their surfaces each lies. */
 export interface Texels {
   width: number;
   height: number;

@@ -11,11 +11,13 @@ const CALL = 1 << 20;
 /** The share of a point's rays meeting a back face first past which it lies inside a solid, hidden. */
 const HIDDEN = 0.5;
 const WORKGROUP = 64;
+/** Shadow rays per light and point, over the lamp's ball. */
+const SHADOWS = 4;
 
 const SHADER = /* wgsl */ `
 // Mode 0 traces AO, adding, with bounce set, the sky light each ray brings back off what it meets; modes 1 to 3 the
 // irradiance of the lights, 1 direct, 2 bounced off what each ray meets, 3 both.
-struct Params { first: u32, count: u32, radius: f32, offset: f32, lights: u32, mode: u32, near: f32, bounce: u32 }
+struct Params { first: u32, count: u32, radius: f32, offset: f32, lights: u32, mode: u32, near: f32, bounce: u32, lamp: f32 }
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> bounds: array<f32>;
@@ -125,8 +127,18 @@ fn direct(p: vec3f, n: vec3f, ray: vec2u, near: f32) -> vec3f {
     var falloff = 1.0 / max(pow(max(d, near), color.w), 0.01);
     if (at.w > 0.0) { falloff *= pow(saturate(1.0 - pow(d / at.w, 4.0)), 2.0); }
     if (spot.w > -1.5) { falloff *= smoothstep(spot.w, lights[4u * l + 3u].x, dot(-to / d, spot.xyz)); }
-    if (lit <= 0.0 || falloff <= 0.0 || nearest(p, to / d, d * 0.999, ray).x <= d * 0.999) { continue; }
-    irradiance += color.rgb * falloff * lit;
+    // A light too faint to show casts no shadow rays.
+    let reaching = color.rgb * falloff * lit;
+    if (lit <= 0.0 || max(reaching.r, max(reaching.g, reaching.b)) < 1e-4) { continue; }
+    // A lamp is a ball params.lamp across, not a point: its shadows soften, sampled at SHADOWS points over it.
+    var seen = 0.0;
+    for (var s = 0u; s < ${SHADOWS}u; s++) {
+      let bits = vec3f(vec3u(hash(vec3u(ray, s)), hash(vec3u(ray.yx, s + 7u)), hash(vec3u(ray + 3u, s))) >> vec3u(8u)) / 16777216.0;
+      let toward = at.xyz + (bits - 0.5) * params.lamp - p;
+      let far = length(toward);
+      seen += select(1.0, 0.0, nearest(p, toward / far, far * 0.999, vec2u(ray.x, ray.y * ${SHADOWS}u + s)).x <= far * 0.999);
+    }
+    irradiance += reaching * seen / ${SHADOWS}.0;
   }
   return irradiance;
 }
@@ -211,6 +223,8 @@ export class Tracer {
   private readonly scene: GPUBuffer[];
   /** Whether AO adds the sky light gathered. */
   private bounce = false;
+  /** Per triangle in leaf order its mean diffuse colour. */
+  private readonly reflectance: Float32Array;
 
   constructor(
     private readonly device: GPUDevice,
@@ -220,10 +234,13 @@ export class Tracer {
     /** How far off its surface a point traces, so as not to meet its own surface. */
     private readonly offset: number,
     private readonly lights: LightData[] = [],
+    /** How far across a lamp is, which softens its shadows. */
+    private readonly lamp = 0,
   ) {
     const bvh = (this.bvh = bvhOf(triangles));
     const shades = new Float32Array(bvh.order.length * 4);
     bvh.order.forEach((t, i) => shades.set([...albedo.subarray(3 * t, 3 * t + 3), coverage[t]], 4 * i));
+    this.reflectance = Float32Array.from(bvh.order, (t) => (albedo[3 * t] + albedo[3 * t + 1] + albedo[3 * t + 2]) / 3);
     const lit = lights.flatMap(({ position, color, distance, decay, direction, cone }) => [
       ...[...position, distance, ...color, decay],
       ...[...direction, cone[0], cone[1], 0, 0, 0],
@@ -265,15 +282,23 @@ export class Tracer {
           points[12 * t + 6 * side + 3 + k] = normal;
         }
     }
-    const store = (values: Float32Array, channels: number[], hidden: boolean) => {
-      for (let i = 0; i < 2 * count; i++)
-        for (const k of channels)
-          gathered[4 * i + k] = hidden && values[4 * i + 1] >= HIDDEN ? 0 : Math.min(k === 3 ? 1 : Infinity, values[4 * i + (k === 3 ? 0 : k)]);
+    // Each round's light at each side, from the values a trace gives; the last also adds the bounces beyond it, as a
+    // geometric series of its own bounce at the surface's reflectance, which white rooms are otherwise short of.
+    const store = (values: Float32Array, channels: number[], hidden: boolean, last: boolean) => {
+      for (let i = 0; i < 2 * count; i++) {
+        const reflectance = Math.min(0.9, this.reflectance[i >> 1]);
+        for (const k of channels) {
+          const value = hidden && values[4 * i + 1] >= HIDDEN ? 0 : values[4 * i + (k === 3 ? 0 : k)];
+          const rest = last ? ((value - gathered[4 * i + k]) * reflectance) / (1 - reflectance) : 0;
+          gathered[4 * i + k] = Math.min(k === 3 ? 1 : Infinity, value + rest);
+        }
+      }
       this.device.queue.writeBuffer(this.scene[5], 0, gathered);
     };
     for (let round = 0; round < bounces; round++) {
-      if (sky) store(await this.traceAll(points, { mode: 0, bounce: round > 0, near: 0 }), [3], true);
-      if (this.lights.length) store(await this.traceAll(points, { mode: round > 0 ? 3 : 1, bounce: false, near }), [0, 1, 2], false);
+      const last = round === bounces - 1 && round > 0;
+      if (sky) store(await this.traceAll(points, { mode: 0, bounce: round > 0, near: 0 }), [3], true, last);
+      if (this.lights.length) store(await this.traceAll(points, { mode: round > 0 ? 3 : 1, bounce: false, near }), [0, 1, 2], false, last);
     }
     this.bounce = sky;
   }
@@ -282,9 +307,9 @@ export class Tracer {
    * Per point of `points`, a point of a surface and its unit normal (x, y, z, nx, ny, nz each), the AO of its front
    * and of its back, from 0 (occluded) to 1, or NaN for a side inside a solid, as most of its rays meet back faces
    * first. Points `twoSided` gives are traced from both sides, which a double-sided surface shows; others' backs
-   * take their fronts' AO. Once `gather` has gathered the sky's light, it adds what rays bring back.
+   * take their fronts' AO. Once `gather` has gathered the sky's light, it adds what rays bring back, unless `bounce` is false.
    */
-  async trace(points: ArrayLike<number>, twoSided: (point: number) => boolean = () => false): Promise<Float32Array> {
+  async trace(points: ArrayLike<number>, twoSided: (point: number) => boolean = () => false, bounce = this.bounce): Promise<Float32Array> {
     const count = points.length / 6;
     const { offset } = this;
     // Each side traced as a ray origin off the surface and the side's normal, and where its AO goes.
@@ -301,7 +326,7 @@ export class Tracer {
         slots.push(facing > 0 ? 2 * i : 2 * i + 1);
       }
     const traced = slots.length;
-    const rays = await this.traceAll(origins.subarray(0, traced * 6), { mode: 0, bounce: this.bounce, near: 0 });
+    const rays = await this.traceAll(origins.subarray(0, traced * 6), { mode: 0, bounce, near: 0 });
     const ao = new Float32Array(count * 2);
     slots.forEach((slot, side) => (ao[slot] = rays[4 * side + 1] >= HIDDEN ? NaN : rays[4 * side]));
     for (let i = 0; i < count; i++) if (!twoSided(i)) ao[2 * i + 1] = ao[2 * i];
@@ -337,7 +362,7 @@ export class Tracer {
     const input = device.createBuffer({ size: points.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const output = device.createBuffer({ size: count * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     const read = device.createBuffer({ size: count * 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-    const params = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const params = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     try {
       device.queue.writeBuffer(input, 0, points);
       const [bounds, links, triangles, shades, lights, gathered] = this.scene;
@@ -351,12 +376,13 @@ export class Tracer {
       // A submission per chunk, each after its parameters, which the queue writes in order.
       for (let first = 0; first < count; first += CHUNK) {
         const chunk = Math.min(CHUNK, count - first);
-        const values = new ArrayBuffer(32);
+        const values = new ArrayBuffer(48);
         new Uint32Array(values, 0, 2).set([first, chunk]);
         new Float32Array(values, 8, 2).set([radius, this.offset]);
         new Uint32Array(values, 16, 2).set([this.lights.length, mode]);
         new Float32Array(values, 24, 1).set([near]);
         new Uint32Array(values, 28, 1).set([bounce ? 1 : 0]);
+        new Float32Array(values, 32, 1).set([this.lamp]);
         device.queue.writeBuffer(params, 0, values);
         const encoder = device.createCommandEncoder();
         const pass = encoder.beginComputePass();

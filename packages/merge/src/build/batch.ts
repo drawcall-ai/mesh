@@ -38,7 +38,7 @@ export class BatchBuilder {
       bakedUv: null,
       bakedBackUv: null,
       baked: null,
-      lit: null,
+      lamplight: null,
       index: new Uint32Array(this.index),
       origin: [0, 0, 0],
     };

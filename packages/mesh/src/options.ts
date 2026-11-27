@@ -1,66 +1,54 @@
-import { resolveBaking, type AOOptions, type Baking } from "@drawcall/bake/options";
-import type { ReflectionData } from "@drawcall/merge";
+import type { Baking } from "@drawcall/bake/options";
 
-export interface InteriorOptions {
+/** What to bake over a merged mesh: AO outside, or a building's inside, in a scene of `unit` metres per unit. */
+export type BakeOptions = { unit?: number } & ({ outside: true | OutsideOptions } | { inside: true | InsideOptions });
+
+export interface OutsideOptions {
+  /** How far occluders darken a surface, in metres: wider reaches farther, for softer, wider contact shadows. Defaults to 1. */
+  radius?: number;
+  /** Texels per metre of large surfaces in the baked map: sharper contact shadows for a larger map. Defaults to 25. */
+  density?: number;
+}
+
+export interface InsideOptions {
   /**
-   * Bake the source's point and spot lights into the baked map, direct light and two bounces with their shadows, and
-   * leave them out of the scene, which then draws no lights for them. Defaults to true; false bakes none, and the
-   * source may then have none.
+   * Texels per metre of large surfaces in the baked map, which holds sky light and lamplight: sharper lamp shadows and
+   * corners for a larger map. Defaults to 50.
+   */
+  density?: number;
+  /**
+   * Bake the source's point and spot lights, direct light and two bounces with their shadows, and leave them out of the
+   * scene. Defaults to true; false bakes none, and the source may then have none.
    */
   lamps?: boolean;
-  /**
-   * Reflect the rooms, rather than the scene's environment, which is the outside: cubemaps captured at the first frame
-   * the interior draws in, one at the centre of each capture's box, each fragment reflecting the box that holds it, or
-   * the nearest, projected onto it so that reflections line up with its walls. `true` captures one box, the interior's
-   * bounds, which suits a single room; `false` reflects nothing. Defaults to true.
-   */
-  reflections?: boolean | ReflectionCapture[];
 }
 
-/** A reflection capture: a room's box, which it is captured at the centre of and projected onto. */
-export interface ReflectionCapture {
-  /** The room's [min x, y, z, max x, y, z] in the source's space. */
-  box: [number, number, number, number, number, number];
-  /** The cubemap's faces' size in texels, a power of two from 16 to 1024: sharper reflections at more memory. Defaults to 128. */
-  resolution?: number;
+/** A load's `bake` option, checked, every default filled in: what it bakes, which keys its cache entries. */
+export function resolveOptions(bake: BakeOptions | undefined): Baking | null {
+  if (bake === undefined) return null;
+  known("bake", bake, ["unit", "outside", "inside"]);
+  const { unit = 1 } = bake;
+  positive("bake.unit", unit, "metres per scene unit");
+  if ("outside" in bake === "inside" in bake)
+    throw new Error("@drawcall/mesh: bake takes outside or inside, one of them: outside for AO, inside for a building's rooms");
+  if ("outside" in bake) {
+    const options = bake.outside === true ? {} : bake.outside;
+    known("bake.outside", options, ["radius", "density"]);
+    const { radius = 1, density = 25 } = options;
+    positive("bake.outside.radius", radius, "metres");
+    positive("bake.outside.density", density, "texels per metre");
+    return { unit, density, outside: { radius } };
+  }
+  const options = bake.inside === true ? {} : bake.inside;
+  known("bake.inside", options, ["density", "lamps"]);
+  const { density = 50, lamps = true } = options;
+  positive("bake.inside.density", density, "texels per metre");
+  return { unit, density, inside: { lamps } };
 }
 
-/** Captures a load may have, each a texture its interior's materials bind. */
-const CAPTURES = 8;
-
-/** What a load bakes, which keys its cache entries, and how its interior reflects, which it does at runtime. */
-export interface Resolved {
-  baking: Baking | null;
-  reflections: ReflectionData | null;
-}
-
-/** A load's `ao` and `interior` options, checked, every default filled in. */
-export function resolveOptions(ao: boolean | AOOptions | undefined, interior: boolean | InteriorOptions | undefined): Resolved {
-  known("ao", ao, ["radius", "density"]);
-  known("interior", interior, ["lamps", "reflections"]);
-  if (!interior) return { baking: ao ? resolveBaking(ao === true ? {} : ao, false, false) : null, reflections: null };
-  if (ao === false)
-    throw new Error(
-      "@drawcall/mesh: an interior bakes AO out through its openings, which shades the light from outside on it: leave ao out, or load the source without interior",
-    );
-  const { lamps = true, reflections = true } = interior === true ? {} : interior;
-  if (Array.isArray(reflections) && !(reflections.length >= 1 && reflections.length <= CAPTURES))
-    throw new Error(`@drawcall/mesh: interior.reflections takes 1 to ${CAPTURES} captures, got ${reflections.length}; give the rooms shown most their own`);
-  const captures = (reflections === true ? [null] : reflections === false ? [] : reflections).map((capture, i) => {
-    if (!capture) return { box: null, resolution: 128 };
-    const name = `interior.reflections[${i}]`;
-    known(name, capture, ["box", "resolution"]);
-    const { box, resolution = 128 } = capture;
-    if (!(Array.isArray(box) && box.length === 6 && box.every(Number.isFinite) && [0, 1, 2].every((k) => box[k] < box[k + 3])))
-      throw new Error(`@drawcall/mesh: ${name}.box must be [min x, y, z, max x, y, z], each min below its max, got ${JSON.stringify(box)}`);
-    if (!(Number.isInteger(Math.log2(resolution)) && resolution >= 16 && resolution <= 1024))
-      throw new Error(`@drawcall/mesh: ${name}.resolution must be a power of two from 16 to 1024, got ${resolution}`);
-    return { box: [...box], resolution };
-  });
-  return {
-    baking: resolveBaking(ao === true || ao === undefined ? {} : ao, true, lamps),
-    reflections: captures.length ? { captures } : null,
-  };
+/** Fails on a `value` of `name` that is not a positive, finite number of `what`. */
+function positive(name: string, value: number, what: string): void {
+  if (!(value > 0 && Number.isFinite(value))) throw new Error(`@drawcall/mesh: ${name} must be a positive number of ${what}, got ${value}`);
 }
 
 /** Fails on an option of `name` other than `names`, such as a misspelt one. */

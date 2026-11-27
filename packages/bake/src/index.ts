@@ -3,75 +3,89 @@ import { BackSide, DoubleSide } from "three/webgpu";
 import type { Baking } from "./options.ts";
 import { halve, mend } from "./remesh.ts";
 import { evenTriangles, type Sides } from "./even.ts";
-import { byteOf, sqrtEncoded, srgbDecoded, srgbEncoded } from "./encoding.ts";
+import { byteOf, sqrtEncoded, srgbEncoded } from "./encoding.ts";
 import { blurred, levelsOf, texelsOf, type Channel } from "./texels.ts";
 import { occluders } from "./trace/occluders.ts";
 import { Tracer } from "./trace/tracer.ts";
 import { unwrap, type Corners, type UnwrappedBatch } from "./unwrap.ts";
-import { vertexValues, weldKey } from "./vertices.ts";
+import { vertexValues } from "./vertices.ts";
+
+// Distances in metres, which a bake turns into scene units by its unit.
+/** How far off its surface a point traces, so as not to meet its own surface. */
+const OFFSET = 0.0005;
+/** How near a lamp a surface gathering its light counts it: few rays meet a surface right by one, such as its shade. */
+const NEAR = 0.25;
+/** How far across a lamp is, which softens its shadows. */
+const LAMP = 0.05;
+/** How long an inside's occluders are at most, each gathering light once, at its centre. */
+const GATHERED = 0.5;
+/** How far bounced light in the baked map is blurred across, which varies slowly and its rays leave noisy. */
+const BOUNCE_BLUR = 0.12;
+/** The length an inside's triangles are halved and mended by, as the radius is outside. */
+const INSIDE = 1;
 
 /**
- * Texels of the map's density that a triangle's longest side spans at most to take its AO at its corners rather than
- * from texels of its own, as the triangles of a finely tessellated model do: texels inside so small a triangle would
- * add little its corners miss, while its chart, padded at every level, would cost several times its texels.
+ * Texels of the map's density that the median triangle of a mesh, a connected part of a batch, spans at most to take
+ * its values at its vertices rather than from texels of its own, as finely tessellated scans do: texels inside so small
+ * triangles would add little their corners miss, while their charts, padded at every level, would cost several times
+ * their texels.
  */
 const SMALL = 4;
-/** How far off its surface, as a share of the radius, a point traces, so as not to meet its own surface. */
-const OFFSET = 0.0005;
-/** How near a lamp, as a share of the radius, a surface gathering its light counts it: 25 cm in metres. */
-const NEAR = 0.25;
+/** Bounces of light inside: of the sky's light, through the openings, and of the lamps', beyond which a series adds the rest. */
+const BOUNCES = 2;
 
 /**
- * Bake ambient occlusion over the opaque table batches of a merged mesh on `device`, with options `resolveAO` gave,
- * into an AO map whose texels hold the AO of large triangles, and into each vertex's AO, which holds that of small ones
- * at their corners:
+ * Bake over the opaque table batches of a merged mesh on `device`, as `baking` says, into a baked map, whose texels hold
+ * the values of the triangles of meshes with large triangles, and into each vertex of meshes of small ones:
  *
- * 1. Samples over triangles longer than `SMALL` texels are traced: those open throughout, no ray meeting anything,
- *    such as most of a large ground, and those inside a solid throughout take AO 1 at their corners, and those dark
- *    throughout, such as the undersides of tiles, 0. The others are halved, round by round, while longer than
- *    `CHARTED` radii; then T-junctions within a batch are split and sliver triangles left out, so that surfaces unwrap
- *    joined.
- * 2. Triangles no longer than `SMALL` texels are traced at their vertices and take that AO at their corners.
- * 3. The rest are unwrapped into charts, their vertices split on chart seams, and every texel bilinear filtering reads
- *    is traced, then filled and averaged into mip levels. Corner AO next to a chart takes the map's AO there.
+ * - Outside, AO: the share of the cosine-weighted hemisphere no occluder blocks within the radius. Triangles open,
+ *   inside a solid or dark throughout, such as most of a large ground, take one value at their corners, and the
+ *   others are halved, round by round, while longer than `CHARTED` radii.
+ * - Inside, sky light: the share of a unit sky's light reaching a point through the openings, directly or off the
+ *   surfaces, gathered at every occluder twice over. With lamps, lamplight likewise: their irradiance, direct with soft
+ *   shadows and bounced. Bounced light is blurred within each chart.
  *
- * Double-sided batches bake the AO of each side, which the side drawn takes. Every opaque batch
- * occludes, an alpha-tested one by the share of each triangle `coverage` gives; transparent batches, and batches of
- * materials kept as they are, pass unchanged.
+ * T-junctions within a batch are split and sliver triangles left out, so that surfaces unwrap joined; meshes of large
+ * triangles are unwrapped into charts and every texel bilinear filtering reads is traced, then filled and averaged
+ * into mip levels. Double-sided batches bake each side, which the side drawn takes. Every opaque batch occludes, an
+ * alpha-tested one by the share of each triangle `coverage` gives; transparent batches, and batches of materials kept
+ * as they are, pass unchanged.
  */
 export async function bake(
   { batches, coverage, albedo, lights }: BakeInput,
   device: GPUDevice,
-  { radius, density, interior, lamps }: Baking,
+  baking: Baking,
 ): Promise<{ batches: BatchData[]; map: BakedMap }> {
+  const metres = (length: number) => length / baking.unit;
+  const density = baking.density * baking.unit;
+  const inside = "inside" in baking;
+  const lamps = "inside" in baking && baking.inside.lamps && lights.length > 0;
+  const radius = "outside" in baking ? metres(baking.outside.radius) : metres(INSIDE);
   const opaque = batches.filter((batch) => !transparent(batch));
   const opaqueCoverage = batches.flatMap((batch, b) => (transparent(batch) ? [] : [coverage[b]]));
   const receivers = opaque.filter((batch) => batch.materialId);
-  const lit = interior && lamps && lights.length > 0;
   // Back-sided batches turned to face the way they show, and turned back once baked.
   const turned = receivers.map(turnedBack);
-  // An interior's rays reach as far as it spans, and count as open once they leave it. Its occluders are cut finer, as
-  // each gathers light once, at its centre.
-  const reach = interior ? extentOf(opaque) : radius;
-  const tracer = new Tracer(device, occluders(opaque, opaqueCoverage, albedo, interior ? radius / 2 : 2 * radius), reach, radius * OFFSET, lit ? lights : []);
+  // Inside, rays reach as far as it spans, and count as open once they leave it.
+  const reach = inside ? extentOf(opaque) : radius;
+  const split = inside ? metres(GATHERED) : 2 * radius;
+  const tracer = new Tracer(device, occluders(opaque, opaqueCoverage, albedo, split), reach, metres(OFFSET), lamps ? lights : [], metres(LAMP));
   const twoSided = (b: number) => sideOf(turned[b]) === DoubleSide;
   try {
-    if (interior) await tracer.gather(true, BOUNCES, radius * NEAR);
-    // Inside, AO and light vary over every surface: only triangles inside solids take one value.
-    const even = (sides: Sides) => !interior || sides.every(Number.isNaN);
-    const divided = await divide(turned, (longest) => longest > SMALL / density, even, twoSided, tracer, radius);
+    if (inside) await tracer.gather(true, BOUNCES, metres(NEAR));
+    const divided = inside
+      ? turned.map((batch) => ({ batch, even: new Map<number, Sides>() }))
+      : await divide(turned, SMALL / density, twoSided, tracer, radius);
     const mended = divided.map(({ batch }) => mend(batch, radius));
     const pieces = mended.map(({ batch }) => batch);
-    const small = pieces.map((batch) => longestSides(batch).map((longest) => (longest <= SMALL / density ? 1 : 0)));
-    const atCorners = (b: number, t: number) => small[b][t] === 1;
-    const ao = await vertexValues(pieces, atCorners, twoSided, async (points, sides) => ({ values: await tracer.trace(points, (p) => sides[p]), channels: 2 }));
-    // A small triangle whose corners differ, as one spanning a crevice, takes texels: blended across it, its corners'
-    // AO would shade it as a sawtooth.
-    small.forEach((flags, b) => flags.forEach((flag, t) => flag && !agree(ao[b], pieces[b].index, t) && (flags[t] = 0)));
-    const light = lit
+    const dense = pieces.map((batch) => denseTriangles(batch, SMALL / density));
+    const atVertices = (b: number, t: number) => dense[b][t] === 1;
+    const traceAt = async (points: number[], sides: boolean[]) => ({ values: await tracer.trace(points, (p) => sides[p]), channels: 2 });
+    const values = await vertexValues(pieces, atVertices, twoSided, traceAt);
+    const lamplight = lamps
       ? await vertexValues(
           pieces,
-          atCorners,
+          atVertices,
           () => false,
           async (points) => ({ values: await tracer.light(points), channels: 3 }),
         )
@@ -80,74 +94,97 @@ export async function bake(
       pieces,
       (b, t): Corners | null => {
         const sides = divided[b].even.get(mended[b].origins[t]);
-        if (!sides && !small[b][t]) return null;
+        if (!sides && !dense[b][t]) return null;
         const at = (q: number) => pieces[b].index[3 * t + q];
         const corner = (q: number) => [
-          ...(sides?.map((v) => (Number.isNaN(v) ? 1 : v)) ?? ao[b].map((values) => values[at(q)])),
-          ...(light[b]?.map((values) => values[at(q)]) ?? []),
+          ...(sides?.map((v) => (Number.isNaN(v) ? 1 : v)) ?? values[b].map((side) => side[at(q)])),
+          ...(lamplight[b]?.map((channel) => channel[at(q)]) ?? []),
         ];
         return [corner(0), corner(1), corner(2)];
       },
       twoSided,
       density,
-      lit,
+      lamps,
     );
     const { width, height, block } = unwrapped;
     if (unwrapped.density < density)
       console.warn(
-        `@drawcall/mesh: the baked map holds ${unwrapped.density.toPrecision(3)} texels per unit rather than the ${density} asked, to fit its largest size; contact shadows on large surfaces are softer`,
+        `@drawcall/mesh: the baked map holds ${(unwrapped.density / baking.unit).toPrecision(3)} texels per metre rather than the ${baking.density} asked, to fit its largest size; shadows on large surfaces are softer`,
       );
     const texels = texelsOf(unwrapped.batches, width, height);
-    // Each texel's surface traced on its own side, its front's AO.
-    const fronts = (values: Float32Array) => values.filter((_, i) => i % 2 === 0);
-    const blur = Math.max(1, Math.round(BOUNCE_BLUR * radius * unwrapped.density));
+    const blur = Math.max(1, Math.round(metres(BOUNCE_BLUR) * unwrapped.density));
+    // Each texel traced on its own side, its front's value; inside, the light through the openings sharp, and what
+    // bounces in blurred.
+    const fronts = (traced: Float32Array) => traced.filter((_, i) => i % 2 === 0);
     const traced = fronts(await tracer.trace(texels.points));
-    // Inside, where few of a texel's rays leave through the openings, AO is blurred like the lamps' bounced light: it
-    // varies slowly through a room, and those few rays alone leave it mottled.
-    if (interior) traced.set(blurred(texels, traced, blur));
-    const occlusion: Channel = { traced, encode: sqrtEncoded, white: 1 };
-    let channels = [occlusion];
-    let lightScale: number | null = null;
-    if (lit) {
-      // Bounced light, which varies slowly, blurred over a few centimetres to even out its rays' noise.
+    if (inside) {
+      const open = fronts(await tracer.trace(texels.points, () => false, false));
+      const bounced = blurred(
+        texels,
+        traced.map((value, i) => value - open[i]),
+        blur,
+      );
+      traced.set(open.map((value, i) => value + bounced[i]));
+    }
+    let channels: Channel[] = [{ traced, encode: sqrtEncoded, white: 1 }];
+    let lamplightScale: number | null = null;
+    if (lamps) {
       const [direct, bounced] = [await tracer.light(texels.points, "direct"), await tracer.light(texels.points, "bounced")];
       const rgb = [0, 1, 2].map((k) => {
         const spread = blurred(
           texels,
-          occlusion.traced.map((_, i) => bounced[3 * i + k]),
+          traced.map((_, i) => bounced[3 * i + k]),
           blur,
         );
         return spread.map((value, i) => value + direct[3 * i + k]);
       });
       const scale = brightest([...rgb, ...unwrapped.batches.flatMap(({ light }) => (light ? [light] : []))]);
-      lightScale = scale;
       const encode = (value: number) => srgbEncoded(value / scale);
-      channels = [...rgb.map((traced) => ({ traced, encode, white: scale })), occlusion];
+      channels = [...rgb.map((light) => ({ traced: light, encode, white: scale })), ...channels];
+      lamplightScale = scale;
+      for (const batch of unwrapped.batches) encodeLamplight(batch, scale);
     }
     const levels = levelsOf(texels, channels, block);
-    stitch(unwrapped.batches, levels[0], channels.length, width, height, lightScale);
     const byBatch = new Map(receivers.map((batch, i) => [batch, turnedBack(unwrapped.batches[i].batch)]));
-    return { batches: batches.map((batch) => byBatch.get(batch) ?? batch), map: { width, height, channels: lit ? 4 : 1, levels, lightScale } };
+    return { batches: batches.map((batch) => byBatch.get(batch) ?? batch), map: { width, height, channels: lamps ? 4 : 1, levels, lamplightScale, inside } };
   } finally {
     tracer.destroy();
   }
 }
 
-/** Bounces of light inside an interior: of the sky's light, through its openings, and of its lamps'. */
-const BOUNCES = 2;
-
-/** How far bounced light in the map is blurred across, as a share of the radius: 12 cm in metres. */
-const BOUNCE_BLUR = 0.12;
-
-/** How much a small triangle's corners may differ in AO and still take theirs, blended across it. */
-const AGREE = 0.1;
-
-/** Whether the corners of triangle `t` of `index` agree in AO on each side, per side `ao` of each vertex. */
-function agree(ao: Float32Array[], index: Uint32Array, t: number): boolean {
-  return ao.every((values) => {
-    const corners = [0, 1, 2].map((q) => values[index[3 * t + q]]);
-    return Math.max(...corners) - Math.min(...corners) <= AGREE;
+/**
+ * Per triangle of `batch`, 1 for those of a mesh, a part of it whose triangles share vertices, whose median triangle's
+ * longest side is at most `small`, which take their values at their vertices, else 0.
+ */
+function denseTriangles(batch: BatchData, small: number): Uint8Array {
+  const { index } = batch;
+  const root = Uint32Array.from({ length: batch.position.length / 3 }, (_, v) => v);
+  const find = (v: number): number => {
+    while (root[v] !== v) v = root[v] = root[root[v]];
+    return v;
+  };
+  for (let i = 0; i < index.length; i += 3) for (const q of [1, 2]) root[find(index[i + q])] = find(index[i]);
+  const longest = longestSides(batch);
+  const meshes = new Map<number, number[]>();
+  longest.forEach((length, t) => {
+    const mesh = find(index[3 * t]);
+    meshes.get(mesh)?.push(length) ?? meshes.set(mesh, [length]);
   });
+  const isDense = new Map([...meshes].map(([mesh, lengths]) => [mesh, lengths.sort((a, b) => a - b)[lengths.length >> 1] <= small]));
+  return Uint8Array.from(longest, (_, t) => (isDense.get(find(index[3 * t])) ? 1 : 0));
+}
+
+/** `unwrapped`'s lamplight at its vertices written as `lamplight`, sRGB-encoded over 0 to `scale`, a charted vertex's 1. */
+function encodeLamplight(unwrapped: UnwrappedBatch, scale: number): void {
+  const { light } = unwrapped;
+  if (!light) return;
+  unwrapped.batch = {
+    ...unwrapped.batch,
+    lamplight: Uint8Array.from({ length: (light.length / 3) * 4 }, (_, i) => {
+      const value = light[(i >> 2) * 3 + (i % 4)];
+      return i % 4 === 3 || Number.isNaN(value) ? 255 : byteOf(value / scale, srgbEncoded);
+    }),
+  };
 }
 
 /**
@@ -179,14 +216,13 @@ const SAMPLED = 16;
 const CHARTED = 4;
 
 /**
- * `batches` with their large triangles, those `large` gives, halved round by round until each takes one AO throughout,
+ * `batches` with their triangles longer than `small`, halved round by round until each takes one AO throughout,
  * as `evenTriangles` finds, or is no longer than `CHARTED` radii: a large surface is cut finely only near what darkens
  * it. Each batch comes back with the AO of each triangle even throughout.
  */
 async function divide(
   batches: BatchData[],
-  large: (longest: number) => boolean,
-  keep: (sides: Sides) => boolean,
+  small: number,
   twoSided: (batch: number) => boolean,
   tracer: Tracer,
   radius: number,
@@ -194,7 +230,7 @@ async function divide(
   let divided = batches.map((batch) => ({ batch, even: new Map<number, Sides>(), sampled: new Uint8Array(batch.index.length / 3) }));
   for (;;) {
     const lengths = divided.map(({ batch }) => longestSides(batch));
-    const sampling = (b: number, t: number) => !divided[b].sampled[t] && large(lengths[b][t]) && lengths[b][t] <= SAMPLED * radius;
+    const sampling = (b: number, t: number) => !divided[b].sampled[t] && lengths[b][t] > small && lengths[b][t] <= SAMPLED * radius;
     const found = await evenTriangles(
       divided.map(({ batch }) => batch),
       sampling,
@@ -203,10 +239,10 @@ async function divide(
       radius,
     );
     divided.forEach(({ even, sampled }, b) => {
-      for (const [t, value] of found[b]) if (keep(value)) even.set(t, value);
+      for (const [t, value] of found[b]) even.set(t, value);
       for (let t = 0; t < sampled.length; t++) if (sampling(b, t)) sampled[t] = 1;
     });
-    const split = (b: number, t: number) => large(lengths[b][t]) && lengths[b][t] > CHARTED * radius && !divided[b].even.has(t);
+    const split = (b: number, t: number) => lengths[b][t] > small && lengths[b][t] > CHARTED * radius && !divided[b].even.has(t);
     const splitting = divided.map(({ sampled }, b) => sampled.some((_, t) => split(b, t)));
     if (!splitting.includes(true)) return divided;
     divided = divided.map((piece, b) => {
@@ -234,59 +270,6 @@ function longestSides({ position: p, index }: BatchData): Float32Array {
     longest[t] = Math.max(length(a, b), length(b, c), length(c, a));
   }
   return longest;
-}
-
-/**
- * Each vertex of `batches` that takes its values at its corner but is the same vertex as a charted one given the map's
- * values there on each side, as the GPU filters its finest level `texels` of `channels` interleaved, so that they are
- * continuous across the seam; across a crease, where normals differ, they may step. Then with lamps, each vertex's
- * light written as `lit`, sRGB-encoded over 0 to `lightScale`, a charted vertex's 1.
- */
-function stitch(batches: UnwrappedBatch[], texels: Uint8Array, channels: number, width: number, height: number, lightScale: number | null): void {
-  const texel = (x: number, y: number, c: number) =>
-    texels[channels * (Math.min(height - 1, Math.max(0, y)) * width + Math.min(width - 1, Math.max(0, x))) + c];
-  /** Channel `c` at `place`, bilinear between the four texel centres around it, as a byte. */
-  const sample = ([u, v]: number[], c: number) => {
-    const [x, y] = [u * width - 0.5, v * height - 0.5];
-    const [x0, y0] = [Math.floor(x), Math.floor(y)];
-    const [fx, fy] = [x - x0, y - y0];
-    const top = texel(x0, y0, c) * (1 - fx) + texel(x0 + 1, y0, c) * fx;
-    const bottom = texel(x0, y0 + 1, c) * (1 - fx) + texel(x0 + 1, y0 + 1, c) * fx;
-    return top * (1 - fy) + bottom * fy;
-  };
-  for (const side of [0, 1]) {
-    const places = new Map<string, number[]>();
-    const sided = batches.map(({ batch, charts, backCharts }) => {
-      const uvs = side ? batch.bakedBackUv : batch.bakedUv;
-      const charted = new Uint8Array(batch.position.length / 3);
-      (side ? backCharts : charts)?.forEach((chart, t) => {
-        if (chart >= 0) for (let q = 0; q < 3; q++) charted[batch.index[3 * t + q]] = 1;
-      });
-      if (uvs) charted.forEach((flag, v) => flag && places.set(weldKey(batch, v), [uvs[2 * v] / 65535, uvs[2 * v + 1] / 65535]));
-      return charted;
-    });
-    batches.forEach(({ batch, light }, b) => {
-      if (!batch.baked) return;
-      const { baked } = batch;
-      sided[b].forEach((flag, v) => {
-        const place = flag ? undefined : places.get(weldKey(batch, v));
-        if (!place) return;
-        baked[4 * v + side] = Math.round(sample(place, channels - 1));
-        if (light && lightScale && !side) for (let k = 0; k < 3; k++) light[3 * v + k] = srgbDecoded(sample(place, k) / 255) * lightScale;
-      });
-    });
-  }
-  if (lightScale)
-    for (const unwrapped of batches)
-      if (unwrapped.light) {
-        const { light } = unwrapped;
-        unwrapped.batch = {
-          ...unwrapped.batch,
-          lit: Uint8Array.from({ length: (light.length / 3) * 4 }, (_, i) =>
-            i % 4 === 3 || Number.isNaN(light[(i >> 2) * 3]) ? 255 : byteOf(light[(i >> 2) * 3 + (i % 4)] / lightScale, srgbEncoded),
-          ),
-        };
-      }
 }
 
 /** The side a table batch draws, or none for a batch of a material kept as it is. */

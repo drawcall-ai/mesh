@@ -38,9 +38,9 @@ const INSTANCED = 1_000_000;
 
 /**
  * The visible meshes of `object` as parts in world space, instanced meshes giving a part per instance and range, and
- * its point and spot lights, which `lit` lets a source have, for a lightmap.
+ * its point and spot lights, which `lamps` lets a source have, to bake.
  */
-export function partsOf(object: Object3D, lit: boolean): { parts: Part[]; lights: LightData[] } {
+export function partsOf(object: Object3D, lamps: boolean): { parts: Part[]; lights: LightData[] } {
   object.updateMatrixWorld(true);
   const parts: Part[] = [];
   const lights: LightData[] = [];
@@ -50,10 +50,10 @@ export function partsOf(object: Object3D, lit: boolean): { parts: Part[]; lights
     if (node instanceof Line || node instanceof Points || node instanceof Sprite)
       throw new Error(`@drawcall/mesh: "${name}" is a ${node.type}; only meshes merge`);
     if (node instanceof LOD) throw new Error(`@drawcall/mesh: "${name}" is a LOD, whose levels would all merge; add the level to draw`);
-    if (lit && (node instanceof PointLight || node instanceof SpotLight)) return void lights.push(lightOf(node));
+    if (lamps && (node instanceof PointLight || node instanceof SpotLight)) return void lights.push(lightOf(node));
     if ("isLight" in node || "isCamera" in node)
       throw new Error(
-        `@drawcall/mesh: "${name}" is a ${node.type}; ${lit ? "an interior bakes only point and spot lights" : "lights bake into the lightmap of an interior with its lamps, interior: true or { lamps: true }"}: add other lights and cameras beside the merged mesh`,
+        `@drawcall/mesh: "${name}" is a ${node.type}; ${lamps ? "an inside bakes only point and spot lights" : "lights bake as the lamps of an inside, with bake: { inside: true }"}: add other lights and cameras beside the merged mesh`,
       );
     if (!(node instanceof Mesh)) return;
     if (node instanceof SkinnedMesh || node.morphTargetInfluences?.length)
@@ -99,7 +99,7 @@ export function partsOf(object: Object3D, lit: boolean): { parts: Part[]; lights
   return { parts, lights };
 }
 
-/** `light` in world space, as the lightmap traces it. */
+/** `light` in world space, as a bake traces it. */
 function lightOf(light: PointLight | SpotLight): LightData {
   const position = new Vector3().setFromMatrixPosition(light.matrixWorld);
   const spot = light instanceof SpotLight;

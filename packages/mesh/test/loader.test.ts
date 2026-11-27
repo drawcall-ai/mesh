@@ -61,7 +61,7 @@ test("stores a merged mesh's geometry, and each texture as image files, and read
 test("bakes AO into a map over the merged mesh, stored apart from the mesh without it, and reads it back", async () => {
   const plain = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "ao") });
   const before = (await saved()).length;
-  const baked = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "ao"), ao: true });
+  const baked = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "ao"), bake: { outside: true } });
   const entries = await saved();
   // The geometry, the list of textures, the brick's map and the AO map.
   expect(entries).toHaveLength(before + 4);
@@ -69,7 +69,7 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   const unrun = () => {
     throw new Error("the stored mesh was built again");
   };
-  const read = await new CachedMeshLoader().loadAsync({ source: inline(unrun, "ao"), ao: { radius: 1, density: 50 } });
+  const read = await new CachedMeshLoader().loadAsync({ source: inline(unrun, "ao"), bake: { unit: 1, outside: { radius: 1, density: 25 } } });
   expect(await saved()).toEqual(entries);
   expect(shape(read)).toEqual(shape(baked));
   const total = (merged: MergedMesh) => merged.children.reduce((sum, child) => sum + (child instanceof Mesh ? triangles(child.geometry) : 0), 0);
@@ -83,14 +83,13 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   // are longer than four radii: each is halved once, into four.
   expect(total(baked)).toBe(total(plain) + 6);
   expect(baked.materials).toEqual(plain.materials);
-  await expect(new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "radius"), ao: { radius: 0 } })).rejects.toThrow(/ao\.radius/);
 });
 
 test("stores byte-identical entries for the same source", async () => {
   const cache = join(directory, "public/_cache");
   const entries = async () => {
     await rm(cache, { recursive: true, force: true });
-    await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "same"), ao: true });
+    await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "same"), bake: { outside: true } });
     return Promise.all((await readdir(cache)).sort().map((name) => readFile(join(cache, name))));
   };
   const first = await entries();

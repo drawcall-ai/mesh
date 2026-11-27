@@ -183,7 +183,7 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
         .mul(irradiance ?? vec3(0))
         .div(Math.PI);
     });
-    this.emissiveNode = irradiance ? emissive.add(diffuse()) : emissive;
+    this.emissiveNode = interior ? emissive.mul(interior.emission).add(irradiance ? diffuse() : vec3(0)) : emissive;
     this.roughnessNode = light.w.mul(orm.y);
     this.iorNode = flags.w;
     this.specularColorNode = specular.xyz;
@@ -220,6 +220,8 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
 export interface Interior {
   irradiance: Node<"vec3"> | null;
   radiance: Node<"vec3"> | null;
+  /** How bright its emissive materials, its lamps' shades, glow, which dim with the lamps. */
+  emission: Node<"float">;
 }
 
 /** Whether `value` is a node of `type` as `builder` builds it. */
@@ -249,13 +251,12 @@ class RoomLight extends EnvironmentNode {
 }
 
 /**
- * Lighting inside, where AO is the share of view out through the openings: it darkens the light from outside, which
- * reaches indirect diffuse light alone, and not the reflected room, which it does not come from.
+ * Lighting inside, where the light from outside arrives baked, as the sky light the emissive node adds: the scene's
+ * ambient lights, such as a HemisphereLight, light only the outside, and the reflected room keeps its own light.
  */
 class InteriorLighting extends PhysicalLightingModel {
   override ambientOcclusion(builder: NodeBuilder): void {
-    const diffuse = contextNode(builder, "vec3", "reflectedLight", "indirectDiffuse");
-    diffuse.assign(diffuse.mul(contextNode(builder, "float", "ambientOcclusion")));
+    contextNode(builder, "vec3", "reflectedLight", "indirectDiffuse").assign(vec3(0));
   }
 }
 

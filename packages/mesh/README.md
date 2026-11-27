@@ -14,7 +14,7 @@ const mesh = await new CachedMeshLoader().loadAsync({
     const { room } = await import("./room.ts");
     return room();
   },
-  ao: true,
+  bake: { outside: true },
 });
 scene.add(mesh);
 ```

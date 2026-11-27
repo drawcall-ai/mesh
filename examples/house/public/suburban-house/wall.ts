@@ -24,7 +24,8 @@ export function wallSlab(outline: THREE.Vector2[], openings: Opening[], thicknes
       ]),
     );
   }
-  const g = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false });
+  // Two steps deep, so that each reveal face lies in the outer or the inner half of the wall, seen from outside or inside.
+  const g = new THREE.ExtrudeGeometry(shape, { depth: thickness, steps: 2, bevelEnabled: false });
   g.translate(0, 0, -thickness);
   return keepTriangles(g, (n) => n.z > -0.5);
 }

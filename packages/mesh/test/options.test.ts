@@ -1,28 +1,20 @@
 import { expect, test } from "vitest";
-import { resolveOptions } from "../src/options.ts";
+import { resolveOptions, type BakeOptions } from "../src/options.ts";
 
-test("resolves load options to what keys the cache, failing on options that do not apply by name", () => {
-  expect(resolveOptions(undefined, undefined)).toEqual({ baking: null, reflections: null });
+test("resolves the bake option to what keys the cache, failing on options that do not apply by name", () => {
+  expect(resolveOptions(undefined)).toBeNull();
   // Options that bake the same key the same entries.
-  expect(resolveOptions(true, undefined)).toEqual(resolveOptions({ radius: 1, density: 50 }, undefined));
-  expect(resolveOptions(undefined, true)).toEqual({
-    baking: { radius: 1, density: 50, interior: true, lamps: true },
-    reflections: { captures: [{ box: null, resolution: 128 }] },
-  });
-  expect(resolveOptions(undefined, { lamps: false, reflections: [{ box: [0, 0, 0, 4, 3, 5], resolution: 256 }] })).toEqual({
-    baking: { radius: 1, density: 50, interior: true, lamps: false },
-    reflections: { captures: [{ box: [0, 0, 0, 4, 3, 5], resolution: 256 }] },
-  });
-  expect(resolveOptions(undefined, { reflections: false }).reflections).toBeNull();
-  for (const [ao, interior, error] of [
-    [{ radius: 0 }, undefined, /ao\.radius must be a positive distance/],
-    [{ radius: 2 }, true, /ao\.radius .* leave radius out/],
-    [false, true, /leave ao out/],
-    [{ density: 50, radios: 1 }, undefined, /ao has no option "radios"/],
-    [undefined, { lamp: false }, /interior has no option "lamp"/],
-    [undefined, { reflections: [] }, /takes 1 to 8 captures/],
-    [undefined, { reflections: [{ box: [0, 0, 0, 4, 3] }] }, /reflections\[0\]\.box must be/],
-    [undefined, { reflections: [{ box: [0, 0, 0, 4, 3, 5], resolution: 300 }] }, /reflections\[0\]\.resolution must be a power of two/],
-  ] as const)
-    expect(() => resolveOptions(ao as never, interior as never)).toThrow(error);
+  expect(resolveOptions({ outside: true })).toEqual(resolveOptions({ unit: 1, outside: { radius: 1, density: 25 } }));
+  expect(resolveOptions({ unit: 0.01, inside: true })).toEqual({ unit: 0.01, density: 50, inside: { lamps: true } });
+  expect(resolveOptions({ inside: { lamps: false, density: 40 } })).toEqual({ unit: 1, density: 40, inside: { lamps: false } });
+  // Options as an untyped caller may misspell or misplace them.
+  const mistaken: [object, RegExp][] = [
+    [{}, /outside or inside, one of them/],
+    [{ outside: true, inside: true }, /outside or inside, one of them/],
+    [{ unit: 0, outside: true }, /bake\.unit must be a positive number of metres per scene unit/],
+    [{ outside: { radius: -1 } }, /bake\.outside\.radius must be a positive number of metres/],
+    [{ outside: { radios: 1 } }, /bake\.outside has no option "radios"/],
+    [{ inside: { radius: 1 } }, /bake\.inside has no option "radius"/],
+  ];
+  for (const [bake, error] of mistaken) expect(() => resolveOptions(bake as BakeOptions)).toThrow(error);
 });

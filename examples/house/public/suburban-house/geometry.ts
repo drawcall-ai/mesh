@@ -59,22 +59,35 @@ export class Parts {
   constructor(
     private readonly byMaterial = new Map<THREE.Material, THREE.BufferGeometry[]>(),
     private readonly matrix?: THREE.Matrix4,
+    /** Faces seen from inside, by material, apart from the rest, for parts placed in a wall. */
+    private readonly insideByMaterial = new Map<THREE.Material, THREE.BufferGeometry[]>(),
+    /** The thickness of the wall these parts are placed in, its outer face at z = 0 facing +z, if they are. */
+    private readonly wall?: number,
   ) {}
 
-  at(matrix: THREE.Matrix4): Parts {
-    return new Parts(this.byMaterial, this.matrix ? this.matrix.clone().multiply(matrix) : matrix);
+  /** These parts placed by `matrix`, in a wall `wall` thick if given, whose faces seen from inside go apart. */
+  at(matrix: THREE.Matrix4, wall = this.wall): Parts {
+    return new Parts(this.byMaterial, this.matrix ? this.matrix.clone().multiply(matrix) : matrix, this.insideByMaterial, wall);
   }
 
   add(material: THREE.Material, ...geometries: THREE.BufferGeometry[]): void {
-    const list = this.byMaterial.get(material) ?? [];
-    for (const g of geometries) list.push(this.matrix ? g.applyMatrix4(this.matrix) : g);
-    this.byMaterial.set(material, list);
+    for (const g of geometries) {
+      // In a wall, faces in its inner half that do not face out are seen from inside: the room sides of frames, sills
+      // and reveals.
+      const sides = this.wall === undefined ? [g, null] : seenFrom(g, (centre, normal) => centre.z < -this.wall! / 2 && normal.z < 0.5);
+      sides.forEach((side, inside) => {
+        if (!side) return;
+        const byMaterial = inside ? this.insideByMaterial : this.byMaterial;
+        byMaterial.set(material, [...(byMaterial.get(material) ?? []), this.matrix ? side.applyMatrix4(this.matrix) : side]);
+      });
+    }
   }
 
-  build(name: string): THREE.Group {
+  /** A mesh per material of the faces seen from outside, or of those seen from `inside`. */
+  build(name: string, inside = false): THREE.Group {
     const group = new THREE.Group();
     group.name = name;
-    for (const [material, list] of this.byMaterial) {
+    for (const [material, list] of inside ? this.insideByMaterial : this.byMaterial) {
       const mesh = new THREE.Mesh(merge(list), material);
       mesh.name = `${name}:${material.name}`;
       mesh.castShadow = mesh.receiveShadow = true;
@@ -82,6 +95,32 @@ export class Parts {
     }
     return group;
   }
+}
+
+/**
+ * `g`'s triangles seen from outside, then those seen from inside, as `inside` tells by each one's centre and normal,
+ * each as a geometry of the vertices it uses, or null for none.
+ */
+function seenFrom(g: THREE.BufferGeometry, inside: (centre: THREE.Vector3, normal: THREE.Vector3) => boolean): (THREE.BufferGeometry | null)[] {
+  const position = g.getAttribute("position");
+  const index = g.index?.array ?? Array.from({ length: position.count }, (_, v) => v);
+  const kept: number[][] = [[], []];
+  const [a, b, c, centre, normal] = [0, 0, 0, 0, 0].map(() => new THREE.Vector3());
+  for (let t = 0; t < index.length; t += 3) {
+    a.fromBufferAttribute(position, index[t]);
+    b.fromBufferAttribute(position, index[t + 1]);
+    c.fromBufferAttribute(position, index[t + 2]);
+    centre.copy(a).add(b).add(c).divideScalar(3);
+    normal.subVectors(b, a).cross(c.clone().sub(a)).normalize();
+    kept[inside(centre, normal) ? 1 : 0].push(index[t], index[t + 1], index[t + 2]);
+  }
+  return kept.map((triangles) => {
+    if (!triangles.length) return null;
+    if (triangles.length === index.length) return g;
+    const part = g.clone();
+    part.setIndex(triangles);
+    return part;
+  });
 }
 
 /** Appends vertices and triangles by hand for surfaces no three.js geometry produces. */

@@ -1,11 +1,13 @@
-import { Fn, attribute, float, frontFacing, mix, sRGBTransferEOTF, select, uniform, vec2, vec3 } from "three/tsl";
+import { Fn, attribute, float, frontFacing, mix, sRGBTransferEOTF, select, uniform, vec2, vec3, vec4 } from "three/tsl";
 import {
   BufferAttribute,
+  Color,
   BufferGeometry,
   InterleavedBuffer,
   InterleavedBufferAttribute,
   CompressedTexture,
   Group,
+  type Object3D,
   LessEqualDepth,
   MaterialLoader,
   Mesh,
@@ -18,7 +20,7 @@ import {
   type UniformNode,
 } from "three/webgpu";
 import { DepthMaterial, MaterialTable, MergedMaterial, type Interior } from "./material.ts";
-import { Reflections, type ReflectionData } from "./reflections.ts";
+import { Reflections, type ReflectionCapture } from "./reflections.ts";
 import { type BlockFormat, type DrawnBatch, type MergedData, type TextureData } from "./data.ts";
 
 /** The name and `userData` a source material had, by material ID. */
@@ -37,47 +39,63 @@ export class MergedMesh extends Group {
    * used it, so a material can appear more than once.
    */
   readonly materials: MaterialInfo[];
-  /** The ambient occlusion of the table's surfaces, from 0 (occluded) to 1, where the mesh was loaded with AO. */
+  /**
+   * What the bake left at each fragment of the table's surfaces, from 0 to 1, where the mesh was baked: outside, the
+   * ambient occlusion; inside, the share of the sky's light reaching it.
+   */
   readonly occlusion: Node<"float"> | null;
-  /** How much of `occlusion` the materials apply, from 0 (none) to 1 (all, the default). */
+  /** How much of outside `occlusion` the materials apply, from 0 (none) to 1 (all, the default). */
   readonly aoIntensity: UniformNode<"float"> = uniform(1);
-  /** How bright the baked lamps of an interior shine, 1 as baked: 0 turns them off. */
+  /**
+   * Inside, the irradiance of the open sky, which the baked share of it reaching each point scales, as three's
+   * HemisphereLight gives irradiance by its colour times its intensity. Set it from the light outside.
+   */
+  readonly skyLight: UniformNode<"color", Color> = uniform(new Color(1, 1, 1));
+  /** How bright the baked lamps of an inside shine, 1 as baked: 0 turns them off. */
   readonly lampIntensity: UniformNode<"float"> = uniform(1);
-  /** The room an interior reflects, where it was loaded with reflections: where it is captured, and `update` to capture it again. */
-  readonly reflections: Reflections | null;
+  /** The rooms an inside reflects, once `reflect` gave them: `update` captures them again. */
+  reflections: Reflections | null = null;
   private readonly table: MaterialTable;
+  /** Whether it is a baked inside, and its first mesh, whose frames reflections capture after. */
+  private readonly interior: boolean;
+  private first: Object3D | null = null;
 
   /** Made by `CachedMeshLoader`. */
-  constructor(merged: MergedData, reflections: ReflectionData | null = null) {
+  constructor(merged: MergedData) {
     super();
     this.table = new MaterialTable(
       merged.materials,
       merged.textures.map((texture) => textureOf(merged.format, texture)),
     );
     this.materials = merged.materials.map(({ name, userData }) => ({ name, userData }));
-    // Where in the map: a double-sided batch's backs have places of their own.
-    const at = Fn((builder) =>
-      builder.geometry.hasAttribute("bakedBackUv")
-        ? select(frontFacing, attribute<"vec2">("bakedUv", "vec2"), attribute<"vec2">("bakedBackUv", "vec2"))
-        : attribute<"vec2">("bakedUv", "vec2"),
-    )();
-    const { bakedMap, lightScale } = merged;
-    const baked = bakedMap === null ? null : this.table.sample(bakedMap, at);
-    // The map's AO at each fragment, its alpha beside light, times the corner AO each vertex carries above its material
-    // ID, of the side drawn: the front's low byte or the back's high one, unpacked for each vertex, as integers pass to
+    const { bakedMap, lamplightScale, inside } = merged;
+    // The baked map at each fragment, where its batch has places in it; a batch of dense meshes takes its values at its
+    // vertices alone. A double-sided batch's backs have places of their own.
+    const baked = Fn((builder) => {
+      if (bakedMap === null || !builder.geometry.hasAttribute("bakedUv")) return vec4(1);
+      const bakedUv = attribute<"vec2">("bakedUv", "vec2");
+      const at = builder.geometry.hasAttribute("bakedBackUv") ? select(frontFacing, bakedUv, attribute<"vec2">("bakedBackUv", "vec2")) : bakedUv;
+      return this.table.sample(bakedMap, at);
+    })();
+    // The map's AO or sky light, its alpha beside lamplight, times the value each vertex carries above its material ID,
+    // of the side drawn: the front's low byte or the back's high one, unpacked for each vertex, as integers pass to
     // fragments unblended. Both are stored on a square-root curve.
     const packed = attribute<"uint">("materialAO", "uint");
     const corners = vec2(packed.shiftRight(16).bitAnd(255).toFloat(), packed.shiftRight(24).toFloat()).div(255).toVarying("cornerAO");
-    const stored = baked && (lightScale === null ? baked.x : baked.w).mul(select(frontFacing, corners.x, corners.y));
-    this.occlusion = stored && stored.mul(stored);
-    const applied = this.occlusion && mix(float(1), this.occlusion, this.aoIntensity);
-    // The lamps' irradiance: the map's light times the light each vertex carries where it has any, both sRGB-encoded.
+    const stored = (lamplightScale === null ? baked.x : baked.w).mul(select(frontFacing, corners.x, corners.y));
+    this.occlusion = bakedMap === null ? null : stored.mul(stored);
+    // Inside, the light from outside arrives as the sky's, which the map holds the share of, and the lamps' light: the
+    // map's lamplight times the lamplight each vertex carries where it has any, both sRGB-encoded.
     const carried = Fn((builder) =>
-      builder.geometry.hasAttribute("lit") ? (sRGBTransferEOTF(attribute<"vec4">("lit", "vec4").xyz) as Node<"vec3">) : vec3(1),
+      builder.geometry.hasAttribute("lamplight") ? (sRGBTransferEOTF(attribute<"vec4">("lamplight", "vec4").xyz) as Node<"vec3">) : vec3(1),
     )();
-    const irradiance = baked && lightScale !== null ? baked.xyz.mul(carried).mul(this.lampIntensity.mul(lightScale)) : null;
-    this.reflections = reflections && new Reflections(this, reflections);
-    const interior: Interior | null = irradiance || this.reflections ? { irradiance, radiance: this.reflections?.radiance ?? null } : null;
+    const lamplight = lamplightScale === null ? vec3(0) : baked.xyz.mul(carried).mul(this.lampIntensity.mul(lamplightScale));
+    const irradiance = inside && this.occlusion ? this.skyLight.mul(this.occlusion).add(lamplight) : null;
+    const applied = !inside && this.occlusion ? mix(float(1), this.occlusion, this.aoIntensity) : null;
+    // The rooms' reflections, as `reflect` gives them when the materials compile.
+    const radiance = Fn(() => this.reflections?.radiance ?? vec3(0))();
+    const interior: Interior | null = irradiance ? { irradiance, radiance, emission: this.lampIntensity } : null;
+    this.interior = interior !== null;
     const loader = new MaterialLoader();
     for (const batch of merged.batches) {
       const { material } = batch;
@@ -88,8 +106,8 @@ export class MergedMesh extends Group {
             this.table,
             material.state,
             batch.color !== null,
-            batch.bakedUv && applied,
-            batch.bakedUv ? interior : interior && { irradiance: null, radiance: interior.radiance },
+            batch.baked && applied,
+            batch.baked ? interior : interior && { ...interior, irradiance: null },
           ),
         );
         mesh.position.fromArray(batch.origin);
@@ -114,7 +132,23 @@ export class MergedMesh extends Group {
       }
     }
     const [first] = this.children;
-    if (this.reflections && first) this.reflections.watch(first);
+    this.first = first ?? null;
+  }
+
+  /**
+   * Reflect the rooms of a baked inside, rather than the scene's environment, which is the outside: a cubemap captured
+   * at the centre of each room's box, one a frame from the next frame it draws in, each fragment reflecting the box that
+   * holds it, projected onto that box so that reflections line up with its walls. Fragments in no box reflect nothing.
+   */
+  reflect(captures: ReflectionCapture[]): Reflections {
+    if (!this.interior) throw new Error("@drawcall/mesh: only a mesh baked with bake: { inside } reflects its rooms");
+    this.reflections?.dispose();
+    const reflections = (this.reflections = new Reflections(this, captures));
+    if (this.first) reflections.watch(this.first);
+    this.traverse((node) => {
+      if (node instanceof Mesh && node.material instanceof MergedMaterial) node.material.needsUpdate = true;
+    });
+    return reflections;
   }
 
   /** A merged mesh cannot be copied: load it again for another. */
@@ -156,8 +190,10 @@ function depthFirst(state: Record<string, number | boolean>, triangles: number):
  * of 32 bits.
  */
 function geometryOf(batch: DrawnBatch): BufferGeometry {
-  const geometry = new BufferGeometry().setIndex(new BufferAttribute(batch.index, 1));
-  const { position, normal, tangent, uv, color, materialId, bakedUv, baked, lit } = batch;
+  // Indices in two bytes where they fit.
+  const index = batch.position.length / 3 <= 65536 ? Uint16Array.from(batch.index) : batch.index;
+  const geometry = new BufferGeometry().setIndex(new BufferAttribute(index, 1));
+  const { position, normal, tangent, uv, color, materialId, bakedUv, baked, lamplight } = batch;
   geometry.setAttribute("position", new BufferAttribute(position, 3));
   // Four signed bytes a vertex, which normals as built are packed into.
   const bytes = (array: Float32Array | Int8Array, size: number) => {
@@ -177,7 +213,7 @@ function geometryOf(batch: DrawnBatch): BufferGeometry {
   }
   if (bakedUv) geometry.setAttribute("bakedUv", new BufferAttribute(bakedUv, 2, true));
   if (batch.bakedBackUv) geometry.setAttribute("bakedBackUv", new BufferAttribute(batch.bakedBackUv, 2, true));
-  if (lit) geometry.setAttribute("lit", new BufferAttribute(lit, 4, true));
+  if (lamplight) geometry.setAttribute("lamplight", new BufferAttribute(lamplight, 4, true));
   geometry.computeBoundingSphere();
   return geometry;
 }

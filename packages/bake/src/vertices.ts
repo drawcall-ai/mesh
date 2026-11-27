@@ -57,10 +57,10 @@ interface Weld {
 }
 
 /**
- * What vertex `v` of `batch` is the same vertex as others by, in any batch: its position to a hundred-thousandth of a
+ * What vertex `v` of `batch` is the same vertex as others by: its position to a hundred-thousandth of a
  * unit and its normal to a thousandth, which the copies a model splits on its uv seams agree to.
  */
-export function weldKey({ position: p, normal: n }: BatchData, v: number): string {
+function weldKey({ position: p, normal: n }: BatchData, v: number): string {
   return [0, 1, 2].map((k) => `${Math.round(p[3 * v + k] * 1e5)} ${Math.round(n[3 * v + k] * 1e3)}`).join(" ");
 }
 

@@ -8,18 +8,21 @@ import { heights, type HouseParams, wallThickness as t } from "./params.ts";
 import { roof } from "./roof.ts";
 import { wallSlab } from "./wall.ts";
 
-/** The full-detail house: walls with openings, joinery, glass, roof, gutters, chimney. */
-export function exterior(materials: M.Materials, p: HouseParams): THREE.Group {
+/**
+ * The full-detail house: walls with openings, joinery, glass, roof, gutters, chimney; its faces seen from outside, or
+ * with `inside` those seen from inside, the room sides of the frames, sills and reveals.
+ */
+export function exterior(materials: M.Materials, p: HouseParams, inside = false): THREE.Group {
   const r = seedrandom(String(p.seed));
   const parts = new Parts();
-  for (const f of facades(p)) facade(materials, parts.at(f.frame), f, p, r);
+  for (const f of facades(p)) facade(materials, parts.at(f.frame, t), f, p, r);
   roof(materials, parts, p);
   // gravel drip strip along the base, where rain from the eaves lands
   const gravel = M.gravel(materials);
   const strip = 0.4;
   for (const z of [-1, 1]) parts.add(gravel, box(p.width + 2 * strip, 0.03, strip).translate(0, 0.015, z * (p.depth / 2 + strip / 2)));
   for (const x of [-1, 1]) parts.add(gravel, box(strip, 0.03, p.depth).translate(x * (p.width / 2 + strip / 2), 0.015, 0));
-  const house = parts.build("house");
+  const house = parts.build("house", inside);
   // sunlight falls through the windows into the rooms
   for (const mesh of house.children) if (mesh instanceof THREE.Mesh && mesh.material === M.glass(materials)) mesh.castShadow = false;
   return house;
