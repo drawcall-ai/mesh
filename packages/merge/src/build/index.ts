@@ -39,11 +39,10 @@ export async function build(object: Object3D, renderer: WebGPURenderer, occlude?
       // three lights a normal map by a geometry's tangents where it has them: such parts draw in a batch that keeps
       // them.
       const tangents = material.normalMap !== null && part.geometry.getAttribute("tangent") !== undefined;
-      const id = (facing: 1 | -1) => table.idOf(material, castShadow, receiveShadow, facing, tangents);
-      batch(`table ${JSON.stringify(state)} ${tangents}`, () => new BatchBuilder({ state }, tangents)).add(part, id);
+      batch(`table ${JSON.stringify(state)} ${tangents}`, () => new BatchBuilder({ state }, tangents)).add(part, table.idOf(material, castShadow, receiveShadow));
     } else {
       const kept = () => ({ kept: keptJSON(material, part.name, batches.size), castShadow, receiveShadow });
-      batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept(), false)).add(part, () => 0);
+      batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept(), false)).add(part, 0);
     }
   }
   table.fillDefaults();
@@ -87,7 +86,7 @@ function keptJSON(material: Material, mesh: string, batch: number): MaterialJSON
   const textures = Object.entries(material).flatMap(([key, value]) => (value instanceof Texture ? [key] : []));
   if (textures.length)
     throw new Error(
-      `@drawcall/mesh: material "${name}" of "${mesh}" is not a plain standard material, which the table holds, but has ${textures.join(", ")}; only table materials keep textures`,
+      `@drawcall/mesh: material "${name}" of "${mesh}" is not one the table holds, such as a physical material with a clear coat, but has ${textures.join(", ")}; only table materials keep textures`,
     );
   // The table's rule for userData, so that a stored mesh reads it back as built.
   json(material.userData, (reason) => new Error(`@drawcall/mesh: material "${name}" ${reason}`));

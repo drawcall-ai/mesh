@@ -58,11 +58,11 @@ function compressedStripes(size: number, a565: number, b565: number): Compressed
 
 /**
  * A small static scene of what merges: textured boxes of different texture sizes, one map tiled and turned, one
- * normal-mapped in two channels, one of two materials by groups within a draw range; a mirrored sphere with tangents
+ * normal-mapped in two channels and physical with only a specular reflection of its own, one of two materials by groups within a draw range; a mirrored sphere with tangents
  * of its own and every map but a base colour map; a double-sided leaf cut out by alpha testing and normal-mapped, with
  * tangents and without; vertex colours; instances; a transparent standard material; a ground that receives the shadows
- * the others cast, and a slab that does not; a transparent physical material, which stays as it is; and a hidden mesh,
- * which goes.
+ * the others cast, and a slab that does not; a transparent physical material with a clear coat, which stays as it is;
+ * and a hidden mesh, which goes.
  */
 export function scene(): Group {
   const group = new Group();
@@ -80,10 +80,15 @@ export function scene(): Group {
     brick.map.minFilter = LinearMipmapLinearFilter;
     brick.map.generateMipmaps = true;
   }
-  const tiles = new MeshStandardMaterial({
+  // Physical with only the specular reflection of glTF's KHR_materials_ior and KHR_materials_specular, as models
+  // exported from Blender are.
+  const tiles = new MeshPhysicalMaterial({
     name: "tiles",
     map: checker(16, 2, [40, 90, 200, 255], [230, 230, 230, 255], true),
     normalMap: rgNormals(16, 4),
+    ior: 1.45,
+    specularColor: "#b4b4b4",
+    specularIntensity: 0.6,
     userData: { weather: 0.5 },
   });
   const box = new Mesh(new BoxGeometry(1, 1, 1), brick);
@@ -128,7 +133,7 @@ export function scene(): Group {
   for (let i = 0; i < 3; i++) balls.setMatrixAt(i, new Matrix4().makeTranslation(-0.6 + i * 0.6, 0.15, 1));
   const glass = new Mesh(
     new BoxGeometry(0.5, 0.5, 0.5),
-    new MeshPhysicalMaterial({ name: "glass", color: "#88aacc", transparent: true, opacity: 0.4, roughness: 0.05 }),
+    new MeshPhysicalMaterial({ name: "glass", color: "#88aacc", transparent: true, opacity: 0.4, roughness: 0.05, clearcoat: 1 }),
   );
   glass.position.set(1, 0.25, 0.9);
   // Every map a table holds but a base colour map, each of high contrast: normals tilted both ways, rough and smooth,

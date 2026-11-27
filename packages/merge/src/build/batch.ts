@@ -1,4 +1,4 @@
-import { BackSide, FrontSide, Matrix3, Vector3 } from "three/webgpu";
+import { Matrix3, Vector3 } from "three/webgpu";
 import type { BatchData, BatchMaterial } from "../data.ts";
 import type { Part } from "./parts.ts";
 
@@ -24,19 +24,6 @@ export class BatchBuilder {
     this.table = "state" in material;
   }
 
-  /**
-   * Add `part` in world space. In the table, which draws front faces only, a back-sided part is added turned around and
-   * a double-sided one both ways, back faces first as three draws them, each side lit from its own normal.
-   */
-  add(part: Part, id: (facing: 1 | -1) => number): void {
-    for (const facing of this.facingsOf(part.material.side)) this.append(part, id(facing), facing);
-  }
-
-  /** Which way round to add a part of material `side`, front as it is or back turned around; a kept material draws its sides itself. */
-  private facingsOf(side: number): (1 | -1)[] {
-    if (!this.table || side === FrontSide) return [1];
-    return side === BackSide ? [-1] : [-1, 1];
-  }
 
   /** The batch's arrays; where the table has textures, every vertex of a table batch has a uv, which only they read. */
   build(tableTextured: boolean): BatchData {
@@ -53,7 +40,8 @@ export class BatchBuilder {
     };
   }
 
-  private append(part: Part, id: number, facing: 1 | -1): void {
+  /** Add `part` in world space, its vertices of material `id`. */
+  add(part: Part, id: number): void {
     const { geometry, matrix } = part;
     const position = geometry.getAttribute("position");
     // Unlit materials read no normals; lit ones without them three lights as facing up, which merging would not keep.
@@ -64,8 +52,8 @@ export class BatchBuilder {
     const tangent = this.tangents ? geometry.getAttribute("tangent") : undefined;
     const normalMatrix = new Matrix3().getNormalMatrix(matrix);
     const linear = new Matrix3().setFromMatrix4(matrix);
-    // A mirroring placement turns the triangles inside out; so does adding a back side.
-    const flip = matrix.determinant() < 0 !== facing < 0;
+    // A mirroring placement turns the triangles inside out.
+    const flip = matrix.determinant() < 0;
     const base = this.position.length / 3;
     const v = new Vector3();
     // Only the vertices the range uses, each once, in the order the range first uses them.
@@ -76,15 +64,10 @@ export class BatchBuilder {
       target = base + remap.size;
       remap.set(source, target);
       this.position.push(...v.fromBufferAttribute(position, source).applyMatrix4(matrix).toArray());
-      this.normal.push(...(normal ? v.fromBufferAttribute(normal, source).applyMatrix3(normalMatrix).normalize().multiplyScalar(facing).toArray() : [0, 0, 1]));
+      this.normal.push(...(normal ? v.fromBufferAttribute(normal, source).applyMatrix3(normalMatrix).normalize().toArray() : [0, 0, 1]));
       // three takes the bitangent as normal × tangent times the tangent's w, which turns with a mirroring placement as
-      // the source's does. On a back face it turns tangent and bitangent around with the normal, as a back side added
-      // turned around has them.
-      if (tangent)
-        this.tangent.push(
-          ...v.fromBufferAttribute(tangent, source).applyMatrix3(linear).normalize().multiplyScalar(facing).toArray(),
-          tangent.getW(source) * facing,
-        );
+      // the source's does.
+      if (tangent) this.tangent.push(...v.fromBufferAttribute(tangent, source).applyMatrix3(linear).normalize().toArray(), tangent.getW(source));
       // Only the table samples textures and reads material IDs.
       if (this.table) {
         this.uv.push(uv ? uv.getX(source) : 0, uv ? uv.getY(source) : 0);

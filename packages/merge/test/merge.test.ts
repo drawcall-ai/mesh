@@ -5,11 +5,13 @@ import { color, float } from "three/tsl";
 import {
   BatchedMesh,
   BoxGeometry,
+  DoubleSide,
   Group,
   LOD,
   Line,
   Mesh,
   MeshBasicMaterial,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   MeshStandardNodeMaterial,
   SkinnedMesh,
@@ -42,7 +44,7 @@ const merge = async (object: Object3D) => {
 };
 const triangles = (geometry: BufferGeometry) => (geometry.index?.count ?? 0) / 3;
 
-test("merges the table's materials into a draw per pipeline state and tangents, and keeps a transparent physical material", async () => {
+test("merges the table's materials into a draw per pipeline state, side and tangents, and keeps a transparent coated physical material", async () => {
   const merged = await merge(scene());
   const meshes = merged.children.filter((child) => child instanceof Mesh);
   expect(meshes).toHaveLength(6);
@@ -54,14 +56,14 @@ test("merges the table's materials into a draw per pipeline state and tangents, 
   expect(glass.material.type).toBe("MeshPhysicalMaterial");
   expect(glass.material.transparent).toBe(true);
   // Two boxes of 12 triangles, a box of vertex colours, three instanced spheres of 168 triangles, the slab, the ground,
-  // four faces of the two-material box; the hidden box goes. The double-sided leaves are added both ways; the panel's
-  // sphere has 960.
+  // four faces of the two-material box; the hidden box goes. The double-sided leaves draw apart, both sides of each of
+  // their triangles; the panel's sphere has 960.
   expect(triangles(table.geometry)).toBe(12 + 12 + 12 + 3 * 168 + 12 + 2 + 8);
-  expect([leaf, tangentLeaf].map(({ geometry }) => triangles(geometry))).toEqual([4, 4]);
+  expect([leaf, tangentLeaf].map(({ geometry }) => triangles(geometry))).toEqual([2, 2]);
+  for (const alphaTested of [leaf, tangentLeaf]) expect(alphaTested.material.side).toBe(DoubleSide);
   expect(triangles(panel.geometry)).toBe(960);
   expect([frost, glass].map(({ geometry }) => triangles(geometry))).toEqual([12, 12]);
-  // The back faces of the normal-mapped leaf without tangents read their normal map with a row of their own.
-  expect(merged.materials.map(({ name }) => name).sort()).toEqual(["brick", "frost", "ground", "leaf", "leaf", "metal", "panel", "slab", "tiles", "tinted"]);
+  expect(merged.materials.map(({ name }) => name).sort()).toEqual(["brick", "frost", "ground", "leaf", "metal", "panel", "slab", "tiles", "tinted"]);
   expect(merged.materials.find(({ name }) => name === "tiles")?.userData).toEqual({ weather: 0.5 });
   expect([table.castShadow, table.receiveShadow]).toEqual([true, true]);
   expect([glass.castShadow, glass.receiveShadow]).toEqual([false, false]);
@@ -90,6 +92,8 @@ test("refuses what it cannot merge, naming it", async () => {
   await expect(merge(new Group().add(new Mesh(new BoxGeometry(), nodes)))).rejects.toThrow(/material "grime" sets colorNode/);
   const basic = new MeshBasicMaterial({ name: "decal", map: checker(4, 1, [0, 0, 0, 255], [255, 255, 255, 255], true) });
   await expect(merge(new Group().add(new Mesh(new BoxGeometry(), basic)))).rejects.toThrow(/"decal" .* has map; only table materials keep textures/);
+  const lacquer = new MeshPhysicalMaterial({ name: "lacquer", clearcoat: 1, map: checker(4, 1, [0, 0, 0, 255], [255, 255, 255, 255], true) });
+  await expect(merge(new Group().add(new Mesh(new BoxGeometry(), lacquer)))).rejects.toThrow(/"lacquer" .* has map; only table materials keep textures/);
   await expect(merge(new Group().add(new SkinnedMesh(new BoxGeometry(), basic)))).rejects.toThrow(/skinned or morphed/);
   await expect(merge(new Group().add(new BatchedMesh(1, 24, 36, basic)))).rejects.toThrow(/BatchedMesh/);
   await expect(merge(new Group().add(new Line(new BoxGeometry(), basic)))).rejects.toThrow(/is a Line; only meshes merge/);

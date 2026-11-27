@@ -2,7 +2,7 @@ import { bindless, type BindlessTextures } from "@drawcall/bindless";
 import { Fn, attribute, float, mix, normalMap, positionLocal, storage, uint, uv, vec2, vec3, vec4 } from "three/tsl";
 import {
   MeshBasicNodeMaterial,
-  MeshStandardNodeMaterial,
+  MeshPhysicalNodeMaterial,
   StorageBufferAttribute,
   type Renderer,
   type CompressedTexture,
@@ -16,9 +16,10 @@ export const materialId: Node<"uint"> = attribute("materialId", "uint");
 
 /**
  * vec4s per material: colour and opacity; emission and roughness; metalness, occlusion intensity and normal scale;
- * alpha test, casts and receives shadows; then two uv transform rows per slot.
+ * alpha test, casts and receives shadows, index of refraction; specular colour and intensity; then two uv transform
+ * rows per slot.
  */
-const STRIDE = 4 + 2 * SLOTS.length;
+const STRIDE = 5 + 2 * SLOTS.length;
 
 /**
  * The material table of a merged mesh: per material its factors and the handles of its textures, which register with
@@ -46,12 +47,16 @@ export class MaterialTable {
     materials.forEach((m, i) => {
       const at = i * STRIDE * 4;
       factors.set(
-        [...m.color, m.opacity, ...m.emissive, m.roughness, m.metalness, m.aoMapIntensity, ...m.normalScale, m.alphaTest, +m.castShadow, +m.receiveShadow, 0],
+        [
+          ...[...m.color, m.opacity, ...m.emissive, m.roughness],
+          ...[m.metalness, m.aoMapIntensity, ...m.normalScale, m.alphaTest, +m.castShadow, +m.receiveShadow, m.ior],
+          ...[...m.specularColor, m.specularIntensity],
+        ],
         at,
       );
       SLOTS.forEach((slot, s) => {
         const t = m.maps[slot]?.transform ?? [1, 0, 0, 0, 1, 0];
-        factors.set([t[0], t[1], t[2], 0, t[3], t[4], t[5], 0], at + (4 + 2 * s) * 4);
+        factors.set([t[0], t[1], t[2], 0, t[3], t[4], t[5], 0], at + (5 + 2 * s) * 4);
       });
     });
     this.handleBuffer = new StorageBufferAttribute(this.handles, 1);
@@ -71,7 +76,7 @@ export class MaterialTable {
     return Fn((builder) => {
       const textures = this.register(builder.renderer);
       const point = vec3(uv(), 1);
-      const at = vec2(this.factor(4 + 2 * s).xyz.dot(point), this.factor(5 + 2 * s).xyz.dot(point));
+      const at = vec2(this.factor(5 + 2 * s).xyz.dot(point), this.factor(6 + 2 * s).xyz.dot(point));
       return textures.sample(this.handleNode.element(materialId.mul(SLOTS.length).add(s)), at);
     })();
   }
@@ -131,11 +136,12 @@ export class MaterialTable {
 }
 
 /**
- * The table's materials drawn under one pipeline state: a standard node material whose every input the table gives.
- * A `MergedMesh` makes it; add nodes of your own to it, such as to its `colorNode`. Shadow passes place vertices by
- * its `castShadowPositionNode`, which a `positionNode` of your own does not change.
+ * The table's materials drawn under one pipeline state: a physical node material whose every input the table gives,
+ * with only the specular reflection of its physical features, which standard materials' rows set as a standard
+ * material reflects. A `MergedMesh` makes it; add nodes of your own to it, such as to its `colorNode`. Shadow passes
+ * place vertices by its `castShadowPositionNode`, which a `positionNode` of your own does not change.
  */
-export class MergedMaterial extends MeshStandardNodeMaterial {
+export class MergedMaterial extends MeshPhysicalNodeMaterial {
   /** The table's colour times its map, with the map's alpha; vertex colours multiply after, and opacity is `opacityNode`. */
   declare colorNode: Node<"vec4">;
 
@@ -146,7 +152,7 @@ export class MergedMaterial extends MeshStandardNodeMaterial {
     this.setValues(values);
     this.vertexColors = vertexColors;
     const has = (slot: Slot) => table.slots.includes(slot);
-    const [base, light, surface, flags] = [0, 1, 2, 3].map((k) => table.factor(k));
+    const [base, light, surface, flags, specular] = [0, 1, 2, 3, 4].map((k) => table.factor(k));
     const map = has("map") ? table.texel("map") : vec4(1);
     const orm = has("ormMap") ? table.texel("ormMap") : vec4(1);
     // three multiplies in vertex colours after the colour node.
@@ -160,6 +166,9 @@ export class MergedMaterial extends MeshStandardNodeMaterial {
     this.emissiveNode = light.xyz.mul(has("emissiveMap") ? table.texel("emissiveMap").xyz : vec3(1));
     this.roughnessNode = light.w.mul(orm.y);
     this.metalnessNode = surface.x.mul(orm.z);
+    this.iorNode = flags.w;
+    this.specularColorNode = specular.xyz;
+    this.specularIntensityNode = specular.w;
     // three applies the occlusion node to indirect light only.
     const mapped = mix(float(1), orm.x, surface.y);
     this.aoNode = occlusion ? mapped.mul(occlusion) : mapped;
@@ -181,7 +190,7 @@ export class MergedMaterial extends MeshStandardNodeMaterial {
 
 /**
  * The depth a merged material draws, alone, which its draw draws first: one draw has no order three can sort front to
- * back, and with its depth drawn first it shades each pixel once. It reads the merged material's position, polygon
+ * back, and with its depth drawn first it shades each pixel once. It reads the merged material's position, side, polygon
  * offset and what it discards by, `maskNode` and `alphaTestNode`, as they are at each compile, so that nodes added to
  * the merged material later move and cut out its depth alike. A discard elsewhere, such as in a colour node, it does
  * not see.
@@ -195,6 +204,7 @@ export class DepthMaterial extends MeshBasicNodeMaterial {
       Object.defineProperty(this, name, { enumerable: true, get: value, set: () => {} });
     for (const name of [
       "positionNode",
+      "side",
       "maskNode",
       "alphaTestNode",
       "vertexColors",

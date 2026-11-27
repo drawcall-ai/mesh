@@ -135,7 +135,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** The entry of what `dependencies` derive, by name. Bump the version when the build, the AO bake or a stored layout changes. */
   private entry(dependencies: Record<string, Value>): CacheEntry {
     return new CacheEntry({
-      version: "@drawcall/mesh@7",
+      version: "@drawcall/mesh@8",
       basePath: this.options.basePath,
       dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, { value }])),
     });
@@ -170,7 +170,10 @@ async function withImageURLs<T>(load: () => Promise<T>): Promise<{ result: T; ur
     const result = await load();
     const added = Object.keys(Cache.files).filter((key) => !before.has(key));
     for (const key of added) Cache.remove(key);
-    return { result, urls: added.flatMap((key) => /^image(-bitmap)?:(.*)$/s.exec(key)?.[2] ?? []) };
+    // Images embedded in a model load from object URLs, which are revoked once read: they are encoded as other
+    // textures are.
+    const urls = added.flatMap((key) => /^image(-bitmap)?:(.*)$/s.exec(key)?.[2] ?? []);
+    return { result, urls: urls.filter((url) => !url.startsWith("blob:")) };
   } finally {
     Cache.enabled = enabled;
   }

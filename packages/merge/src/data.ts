@@ -52,6 +52,10 @@ export interface MaterialData {
   emissive: [number, number, number];
   normalScale: [number, number];
   aoMapIntensity: number;
+  /** The physical material's specular reflection: index of refraction, intensity and colour, which give F0 and F90. */
+  ior: number;
+  specularIntensity: number;
+  specularColor: [number, number, number];
   alphaTest: number;
   castShadow: boolean;
   receiveShadow: boolean;

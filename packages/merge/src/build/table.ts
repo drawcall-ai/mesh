@@ -1,4 +1,13 @@
-import { RED_GREEN_RGTC2_Format, RG11_EAC_Format, RGFormat, TangentSpaceNormalMap, Texture, type Material, type MeshStandardMaterial } from "three/webgpu";
+import {
+  MeshPhysicalMaterial,
+  RED_GREEN_RGTC2_Format,
+  RG11_EAC_Format,
+  RGFormat,
+  TangentSpaceNormalMap,
+  Texture,
+  type Material,
+  type MeshStandardMaterial,
+} from "three/webgpu";
 import { SLOTS, SRGB, type MapData, type MaterialData, type SamplerData, type Slot } from "../data.ts";
 
 /**
@@ -19,6 +28,7 @@ type Channel = { texture: Texture; component: 0 | 1 | 2 | 3 | "z" } | number;
 
 /** Pipeline state a table batch takes from its materials: materials that differ in it draw in batches of their own. */
 const STATE = [
+  "side",
   "transparent",
   "blending",
   "blendSrc",
@@ -46,14 +56,20 @@ const STATE = [
 const RG_FORMATS: number[] = [RGFormat, RED_GREEN_RGTC2_Format, RG11_EAC_Format];
 
 /** Maps a table material cannot hold. */
-const UNSUPPORTED = ["envMap", "lightMap", "bumpMap", "displacementMap", "alphaMap"] as const;
+const UNSUPPORTED = ["envMap", "lightMap", "bumpMap", "displacementMap", "alphaMap", "specularIntensityMap", "specularColorMap"] as const;
+
+/** The features of a physical material beyond a standard one's specular reflection, each off at 0. */
+const PHYSICAL = ["clearcoat", "sheen", "iridescence", "anisotropy", "transmission", "dispersion", "diffuseRoughness", "retroreflectivity"] as const;
 
 /**
- * Whether `material` goes into the table: a standard material, plain or as nodes, which carry the plain one's flags.
- * Physical ones, which are standard ones too, do not.
+ * Whether `material` goes into the table: a standard material, plain or as nodes, which carry the plain one's flags,
+ * or a physical one whose only physical features are its index of refraction and specular intensity and colour, as
+ * glTF's KHR_materials_ior and KHR_materials_specular give imported models.
  */
 export function inTable(material: Material): material is MeshStandardMaterial {
-  return "isMeshStandardMaterial" in material && !("isMeshPhysicalMaterial" in material);
+  if (!("isMeshStandardMaterial" in material)) return false;
+  if (!(material instanceof MeshPhysicalMaterial)) return true;
+  return PHYSICAL.every((feature) => !material[feature]);
 }
 
 /** The pipeline state of a table material, which keys its batch. */
@@ -73,22 +89,15 @@ export class TableBuilder {
   private readonly rows = new Map<string, number>();
   private readonly recipeKeys = new Map<string, number>();
 
-  /**
-   * The material ID of `material` drawn with these shadow flags, on a face added `facing` front or back, added at its
-   * first use. Without tangent attributes, a normal map is lit with tangents from screen-space derivatives; a back
-   * face, added turned around, turns that whole frame where three turns only the normal, so it reads the normal map's
-   * tilt the other way round, which a row of its own with the tilt turned back undoes.
-   */
-  idOf(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean, facing: 1 | -1, tangents: boolean): number {
-    const turned = material.normalMap !== null && facing < 0 && !tangents;
-    const tilt = turned ? -1 : 1;
-    const key = `${material.uuid} ${castShadow} ${receiveShadow} ${tilt}`;
+  /** The material ID of `material` drawn with these shadow flags, added at its first use. */
+  idOf(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean): number {
+    const key = `${material.uuid} ${castShadow} ${receiveShadow}`;
     let id = this.rows.get(key);
     if (id === undefined) {
       id = this.materials.length;
       if (id > 0xffff)
         throw new Error("@drawcall/mesh: a scene has more than 65536 materials and shadow flags, which material IDs of 16 bits cannot tell apart");
-      this.materials.push(this.row(material, castShadow, receiveShadow, tilt));
+      this.materials.push(this.row(material, castShadow, receiveShadow));
       this.rows.set(key, id);
     }
     return id;
@@ -108,12 +117,12 @@ export class TableBuilder {
     }
   }
 
-  private row(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean, tilt: 1 | -1): MaterialData {
+  private row(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean): MaterialData {
     const name = material.name || material.type;
     const fail = (reason: string) => new Error(`@drawcall/mesh: material "${name}" ${reason}`);
     const nodes = Object.entries(material).flatMap(([key, value]) => (key.endsWith("Node") && value != null ? [key] : []));
     if (nodes.length) throw fail(`sets ${nodes.join(", ")}, which a table cannot hold; give it as userData and add the nodes to the merged material`);
-    const unsupported = UNSUPPORTED.filter((key) => material[key]);
+    const unsupported = UNSUPPORTED.filter((key) => key in material && Reflect.get(material, key));
     if (unsupported.length) throw fail(`has ${unsupported.join(", ")}, which a table cannot hold`);
     if (material.flatShading || material.wireframe || ("isNodeMaterial" in material && material.lights === false))
       throw fail("uses flat shading, wireframe or no lights, which a table cannot hold");
@@ -164,8 +173,12 @@ export class TableBuilder {
       metalness: material.metalness,
       emissive: [material.emissive.r * intensity, material.emissive.g * intensity, material.emissive.b * intensity],
       // Without a normal map of its own, the flat default tilts nothing, as three has no normal map to read.
-      normalScale: material.normalMap ? [material.normalScale.x * tilt, material.normalScale.y * tilt] : [0, 0],
+      normalScale: material.normalMap ? [material.normalScale.x, material.normalScale.y] : [0, 0],
       aoMapIntensity: material.aoMapIntensity,
+      // A standard material reflects as a physical one of these.
+      ...(material instanceof MeshPhysicalMaterial
+        ? { ior: material.ior, specularIntensity: material.specularIntensity, specularColor: [material.specularColor.r, material.specularColor.g, material.specularColor.b] }
+        : { ior: 1.5, specularIntensity: 1, specularColor: [1, 1, 1] }),
       alphaTest: material.alphaTest,
       castShadow,
       receiveShadow,
