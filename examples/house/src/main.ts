@@ -189,8 +189,10 @@ try {
     show();
     for (let i = 0; i < 12; i++) frame();
     await renderer.resolveTimestampsAsync("render");
+    // Draws counted on a steady frame of the camera itself, whose shadow map three keeps from frame to frame.
+    renderer.render(scene, camera);
     renderer.info.reset();
-    frame();
+    renderer.render(scene, camera);
     const { drawCalls, triangles } = renderer.info.render;
     const [gpu, cpu]: number[][] = [[], []];
     for (let run = 0; run < 9; run++) {

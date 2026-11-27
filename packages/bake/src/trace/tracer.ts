@@ -2,7 +2,7 @@ import { bvhOf, type BVH } from "./bvh.ts";
 import type { LightData } from "@drawcall/merge";
 import type { Occluders } from "./occluders.ts";
 
-/** Rays per point, cosine-weighted over the hemisphere around its normal. */
+/** Rays per point, cosine-weighted over the hemisphere around its normal, by default. */
 const RAYS = 128;
 /** Points per dispatch, so that no single dispatch runs long enough for a GPU watchdog to reset the device. */
 const CHUNK = 1 << 16;
@@ -17,7 +17,7 @@ const SHADOWS = 4;
 const SHADER = /* wgsl */ `
 // Mode 0 traces AO, adding, with bounce set, the sky light each ray brings back off what it meets; modes 1 to 3 the
 // irradiance of the lights, 1 direct, 2 bounced off what each ray meets, 3 both.
-struct Params { first: u32, count: u32, radius: f32, offset: f32, lights: u32, mode: u32, near: f32, bounce: u32, lamp: f32 }
+struct Params { first: u32, count: u32, radius: f32, offset: f32, lights: u32, mode: u32, near: f32, bounce: u32, lamp: f32, rays: u32 }
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> bounds: array<f32>;
@@ -143,9 +143,9 @@ fn direct(p: vec3f, n: vec3f, ray: vec2u, near: f32) -> vec3f {
   return irradiance;
 }
 
-// Ray r of RAYS over the hemisphere around +z, cosine-weighted: stratified in radius, by a radical inverse in angle.
+// Ray r of params.rays over the hemisphere around +z, cosine-weighted: stratified in radius, by a radical inverse in angle.
 fn ray(r: u32) -> vec3f {
-  let u = (f32(r) + 0.5) / ${RAYS}.0;
+  let u = (f32(r) + 0.5) / f32(params.rays);
   let angle = f32(reverseBits(r)) * (6.283185307 / 4294967296.0);
   return vec3f(sqrt(u) * cos(angle), sqrt(u) * sin(angle), sqrt(1.0 - u));
 }
@@ -183,22 +183,22 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (params.mode > 0u) {
     var bounced = vec3f(0.0);
     if (params.mode >= 2u) {
-      for (var r = 0u; r < ${RAYS}u; r++) { bounced += met(origin, normalize(frame * ray(r)), vec2u(i, r)).light.rgb; }
+      for (var r = 0u; r < params.rays; r++) { bounced += met(origin, normalize(frame * ray(r)), vec2u(i, r)).light.rgb; }
     }
     let lit = select(vec3f(0.0), direct(origin, normal, vec2u(i, 0u), params.near), params.mode != 2u);
-    traced[i] = vec4f(lit + bounced / ${RAYS}.0, 0.0);
+    traced[i] = vec4f(lit + bounced / f32(params.rays), 0.0);
     return;
   }
   var open = 0.0;
   var back = 0.0;
-  for (var r = 0u; r < ${RAYS}u; r++) {
+  for (var r = 0u; r < params.rays; r++) {
     let direction = normalize(frame * ray(r));
     // Open to the sky, or, with bounce, the diffuse share of the sky light a surface met gathered; inside a solid, none.
     let m = met(origin, direction, vec2u(i, r));
     open += select(select(0.0, m.light.a, params.bounce == 1u && m.kind == 1u), 1.0, m.kind == 0u);
     back += select(0.0, 1.0, m.kind == 2u);
   }
-  traced[i] = vec4f(open / ${RAYS}.0, back / ${RAYS}.0, 0.0, 0.0);
+  traced[i] = vec4f(open / f32(params.rays), back / f32(params.rays), 0.0, 0.0);
 }
 `;
 
@@ -236,6 +236,8 @@ export class Tracer {
     private readonly lights: LightData[] = [],
     /** How far across a lamp is, which softens its shadows. */
     private readonly lamp = 0,
+    /** Rays per point. */
+    private readonly rays = RAYS,
   ) {
     const bvh = (this.bvh = bvhOf(triangles));
     const shades = new Float32Array(bvh.order.length * 4);
@@ -383,6 +385,7 @@ export class Tracer {
         new Float32Array(values, 24, 1).set([near]);
         new Uint32Array(values, 28, 1).set([bounce ? 1 : 0]);
         new Float32Array(values, 32, 1).set([this.lamp]);
+        new Uint32Array(values, 36, 1).set([this.rays]);
         device.queue.writeBuffer(params, 0, values);
         const encoder = device.createCommandEncoder();
         const pass = encoder.beginComputePass();

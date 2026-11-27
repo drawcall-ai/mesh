@@ -21,6 +21,8 @@ const LAMP = 0.05;
 const GATHERED = 0.5;
 /** How far bounced light in the baked map is blurred across, which varies slowly and its rays leave noisy. */
 const BOUNCE_BLUR = 0.12;
+/** How far the sky's light straight through the openings is blurred across inside, where a texel's few rays that leave leave it noisy. */
+const OPEN_BLUR = 0.04;
 /** The length an inside's triangles are halved and mended by, as the radius is outside. */
 const INSIDE = 1;
 
@@ -31,6 +33,8 @@ const INSIDE = 1;
  * their texels.
  */
 const SMALL = 4;
+/** Rays per point inside, where few leave through the openings. */
+const INSIDE_RAYS = 256;
 /** Bounces of light inside: of the sky's light, through the openings, and of the lamps', beyond which a series adds the rest. */
 const BOUNCES = 2;
 
@@ -69,7 +73,15 @@ export async function bake(
   // Inside, rays reach as far as it spans, and count as open once they leave it.
   const reach = inside ? extentOf(opaque) : radius;
   const split = inside ? metres(GATHERED) : 2 * radius;
-  const tracer = new Tracer(device, occluders(opaque, opaqueCoverage, albedo, split), reach, metres(OFFSET), lamps ? lights : [], metres(LAMP));
+  const tracer = new Tracer(
+    device,
+    occluders(opaque, opaqueCoverage, albedo, split),
+    reach,
+    metres(OFFSET),
+    lamps ? lights : [],
+    metres(LAMP),
+    inside ? INSIDE_RAYS : undefined,
+  );
   const twoSided = (b: number) => sideOf(turned[b]) === DoubleSide;
   try {
     if (inside) await tracer.gather(true, BOUNCES, metres(NEAR));
@@ -118,7 +130,11 @@ export async function bake(
     const fronts = (traced: Float32Array) => traced.filter((_, i) => i % 2 === 0);
     const traced = fronts(await tracer.trace(texels.points));
     if (inside) {
-      const open = fronts(await tracer.trace(texels.points, () => false, false));
+      const open = blurred(
+        texels,
+        fronts(await tracer.trace(texels.points, () => false, false)),
+        Math.max(1, Math.round(metres(OPEN_BLUR) * unwrapped.density)),
+      );
       const bounced = blurred(
         texels,
         traced.map((value, i) => value - open[i]),
