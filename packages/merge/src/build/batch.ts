@@ -35,6 +35,7 @@ export class BatchBuilder {
       color: this.colored ? Uint8Array.from(this.color, (v) => Math.round(v * 255)) : null,
       materialId: this.table ? new Uint16Array(this.materialId) : null,
       aoUv: null,
+      ao: null,
       index: new Uint32Array(this.index),
     };
   }

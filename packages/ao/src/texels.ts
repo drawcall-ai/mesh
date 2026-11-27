@@ -1,4 +1,4 @@
-import { rampTexels, type Ramp, type UnwrappedBatch } from "./unwrap.ts";
+import { BLOCK, type Block, type UnwrappedBatch } from "./unwrap.ts";
 
 /** The texels of a `width`×`height` AO map that bilinear filtering reads on charts, and where on their surfaces each lies. */
 export interface Texels {
@@ -142,27 +142,27 @@ const FILL = 8;
 
 /**
  * The AO map's mip levels, `levels` of them, from the traced texels, per texel its AO or NaN inside a solid, as
- * `Tracer.trace` gives them, and the ramp at `ramp`. The visible texels are first smoothed within their chart. Texels
+ * `Tracer.trace` gives them, and the white block at `block`. The visible texels are first smoothed within their chart. Texels
  * inside solids and the padding around charts then take the mean of their known neighbours of the same chart, spreading a
  * few texels: the visible surface next to a buried one carries its AO rather than black. Each coarser level averages
  * each texel's chart alone, its chart the one most of the texels it covers belong to, and fills its padding again.
  * Texels no visible one reaches, such as charts wholly inside solids, are 1, which costs the stored map nothing.
  */
-export function aoMapOf({ width, height, indices, charts }: Texels, traced: Float32Array, ramp: Ramp, levels: number): Uint8Array[] {
+export function aoMapOf({ width, height, indices, charts }: Texels, traced: Float32Array, block: Block, levels: number): Uint8Array[] {
   let level: Level = { width, height, ao: new Float32Array(width * height).fill(1), known: new Uint8Array(width * height), charts: charts.slice() };
   indices.forEach((texel, i) => {
     if (Number.isNaN(traced[i])) return;
     level.ao[texel] = traced[i];
     level.known[texel] = 1;
   });
-  // The ramp as a chart of its own.
+  // The white block as a chart of its own.
   let chart = 0;
   for (const c of charts) chart = Math.max(chart, c + 1);
-  for (const { texel, ao } of rampTexels(ramp, width)) {
-    level.ao[texel] = ao;
-    level.known[texel] = 1;
-    level.charts[texel] = chart;
-  }
+  for (let y = block.y; y < block.y + BLOCK; y++)
+    for (let x = block.x; x < block.x + BLOCK; x++) {
+      level.known[y * width + x] = 1;
+      level.charts[y * width + x] = chart;
+    }
   smooth(level);
   fill(level, FILL);
   const out = [bytesOf(level)];

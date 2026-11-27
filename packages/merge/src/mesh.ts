@@ -49,7 +49,7 @@ export class MergedMesh extends Group {
       merged.textures.map((texture) => textureOf(merged.format, texture)),
     );
     this.materials = merged.materials.map(({ name, userData }) => ({ name, userData }));
-    this.occlusion = merged.aoMap === null ? null : this.table.sample(merged.aoMap, attribute<"vec2">("aoUv", "vec2")).x;
+    this.occlusion = merged.aoMap === null ? null : this.table.sample(merged.aoMap, attribute<"vec2">("aoUv", "vec2")).x.mul(attribute<"float">("ao", "float"));
     const applied = this.occlusion && mix(float(1), this.occlusion, this.aoIntensity);
     const loader = new MaterialLoader();
     for (const batch of merged.batches) {
@@ -100,10 +100,10 @@ function depthFirst(state: Record<string, number | boolean>): boolean {
 
 function geometryOf(batch: BatchData): BufferGeometry {
   const geometry = new BufferGeometry().setIndex(new BufferAttribute(batch.index, 1));
-  // Colours and places in the AO map are stored normalized.
+  // Colours, places in the AO map and AO are stored normalized.
   for (const [name, size] of VERTEX_ARRAYS) {
     const array = batch[name];
-    if (array) geometry.setAttribute(name, new BufferAttribute(array, size, name === "color" || name === "aoUv"));
+    if (array) geometry.setAttribute(name, new BufferAttribute(array, size, name === "color" || name === "aoUv" || name === "ao"));
   }
   geometry.computeBoundingSphere();
   return geometry;

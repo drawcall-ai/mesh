@@ -14,31 +14,16 @@ const PADDING = 4;
 /** The AO map's mip levels: those its padding keeps apart, so that no texel of the coarsest mixes charts. */
 export const LEVELS = Math.log2(PADDING) + 1;
 /**
- * What the map's dimensions are a multiple of, and the ramp's height: a whole block of 4×4 texels, as block compression
- * needs, at every level.
+ * The side of the white block that triangles taking their AO at their corners point at, and of the map's dimensions a
+ * multiple: a whole block of 4×4 texels, as block compression needs, at every level, and on the coarsest a block
+ * around its centre.
  */
-const BLOCK = 4 << (LEVELS - 1);
-/**
- * The ramp, a row of texels from AO 0 to 1 below the charts, by 1/255 a texel, after `RAMP_END` texels of 0 and before
- * as many of 1: a triangle whose AO is given at its corners points each corner at the texel of its AO, and the GPU
- * interpolates between them, along the ramp, as it would a vertex attribute. A level coarser averages the ramp into
- * a ramp, its ends kept by their texels of 0 and 1.
- */
-const RAMP_END = BLOCK / 2;
-const RAMP = { width: 256 + 2 * RAMP_END, height: BLOCK };
+export const BLOCK = 4 << (LEVELS - 1);
 
-/** Where the ramp of a map lies: its first texel's column and row. */
-export interface Ramp {
+/** Where the white block of a map lies: its first texel's column and row. */
+export interface Block {
   x: number;
   y: number;
-}
-
-/** The ramp's texels in a `width` wide map of the ramp at `ramp`, each with its AO. */
-export function rampTexels(ramp: Ramp, width: number): { texel: number; ao: number }[] {
-  const out: { texel: number; ao: number }[] = [];
-  for (let y = ramp.y; y < ramp.y + RAMP.height; y++)
-    for (let x = ramp.x; x < ramp.x + RAMP.width; x++) out.push({ texel: y * width + x, ao: Math.min(1, Math.max(0, (x - ramp.x - RAMP_END) / 255)) });
-  return out;
 }
 
 type Call = (...args: number[]) => number;
@@ -63,48 +48,49 @@ interface Unwrapped {
   index: Uint32Array;
 }
 
-/** A batch unwrapped: with `aoUv`, and per triangle its chart, or -1 for the triangles on the ramp. */
+/** A batch unwrapped: with `aoUv` and `ao`, and per triangle its chart, or -1 for the triangles that take their AO at their corners. */
 export interface UnwrappedBatch {
   batch: BatchData;
   charts: Int32Array;
 }
 
-/** The AO a triangle takes at each of its corners, on the ramp. */
+/** The AO a triangle takes at each of its corners. */
 export type Corners = [number, number, number];
 
 /**
  * `batches` unwrapped into one AO map of `density` texels per unit, or less where the map would outgrow LARGEST a
  * side: xatlas cuts their surfaces into charts and packs them into a map as small as they fit, splitting vertices on
- * chart seams. The triangles that `ramped` gives the AO of at their corners take no charts: their corners point at
- * the ramp, below the charts, vertices of the same AO shared. Each batch comes back with its arrays following its new
- * vertices and their place in the map as `aoUv`, and the map with the density it holds.
+ * chart seams. The triangles that `cornered` gives the AO of at their corners take no charts: their corners point at
+ * a white block below the charts and carry their AO as `ao`, vertices of the same AO shared; charted ones' carry 1.
+ * Each batch comes back with its arrays following its new vertices, their place in the map as `aoUv` and their AO,
+ * and the map with the density it holds.
  */
 export async function unwrap(
   batches: BatchData[],
-  ramped: (batch: number, triangle: number) => Corners | null,
+  cornered: (batch: number, triangle: number) => Corners | null,
   density: number,
-): Promise<{ batches: UnwrappedBatch[]; width: number; height: number; density: number; ramp: Ramp }> {
+): Promise<{ batches: UnwrappedBatch[]; width: number; height: number; density: number; block: Block }> {
   const xatlas = await (module ??= instantiate());
   const triangles = batches.map((batch, b) => {
     const charted: number[] = [];
-    const onRamp: [number, Corners][] = [];
+    const atCorners: [number, Corners][] = [];
     for (let t = 0; t < batch.index.length / 3; t++) {
-      const corners = ramped(b, t);
-      if (corners) onRamp.push([t, corners]);
+      const corners = cornered(b, t);
+      if (corners) atCorners.push([t, corners]);
       else charted.push(t);
     }
-    return { charted, onRamp };
+    return { charted, atCorners };
   });
   const meshes = batches.flatMap((batch, b) => {
     const index = Uint32Array.from(triangles[b].charted.flatMap((t) => [batch.index[3 * t], batch.index[3 * t + 1], batch.index[3 * t + 2]]));
     return index.length ? [{ batch: b, index, positions: batch.position, normals: batch.normal }] : [];
   });
-  // A row below for the ramp.
+  // A row below for the white block.
   const sides = (atlas: { width: number; height: number }) => ({
-    width: Math.ceil(Math.max(RAMP.width, atlas.width) / BLOCK) * BLOCK,
-    height: Math.ceil(atlas.height / BLOCK) * BLOCK + RAMP.height,
+    width: Math.max(1, Math.ceil(atlas.width / BLOCK)) * BLOCK,
+    height: Math.ceil(atlas.height / BLOCK) * BLOCK + BLOCK,
   });
-  // Without triangles to chart, the map is the ramp alone.
+  // Without triangles to chart, the map is the white block alone.
   const atlas = meshes.length
     ? pack(xatlas, meshes, density, (packed) => {
         const { width, height } = sides(packed);
@@ -112,10 +98,10 @@ export async function unwrap(
       })
     : { width: 0, height: 0, density, meshes: [] };
   const { width, height } = sides(atlas);
-  const ramp = { x: 0, y: height - RAMP.height };
+  const block = { x: 0, y: height - BLOCK };
   const of = (b: number) => meshes.flatMap((mesh, i) => (mesh.batch === b ? [atlas.meshes[i]] : []));
-  const unwrapped = batches.map((batch, b) => remap(batch, of(b), triangles[b].onRamp, width, height, ramp));
-  return { batches: unwrapped, width, height, density: atlas.density, ramp };
+  const unwrapped = batches.map((batch, b) => remap(batch, of(b), triangles[b].atCorners, width, height, block));
+  return { batches: unwrapped, width, height, density: atlas.density, block };
 }
 
 /**
@@ -215,11 +201,12 @@ function pack(
 
 /**
  * `batch` on the vertices of its `meshes`, one after another, each vertex taking the arrays of the vertex it came from,
- * then on the vertices of its triangles `onRamp`, one per vertex and AO, which point at the ramp.
+ * at AO 1, then on the vertices of its triangles `atCorners`, one per vertex and AO, which point at the white block.
  */
-function remap(batch: BatchData, meshes: Unwrapped[], onRamp: [number, Corners][], width: number, height: number, ramp: Ramp): UnwrappedBatch {
+function remap(batch: BatchData, meshes: Unwrapped[], atCorners: [number, Corners][], width: number, height: number, block: Block): UnwrappedBatch {
   const from: number[] = [],
     uvs: number[] = [],
+    ao: number[] = [],
     index: number[] = [],
     charts: number[] = [];
   for (const mesh of meshes) {
@@ -227,12 +214,13 @@ function remap(batch: BatchData, meshes: Unwrapped[], onRamp: [number, Corners][
     mesh.from.forEach((source, v) => {
       from.push(source);
       uvs.push(mesh.uv[2 * v] / width, mesh.uv[2 * v + 1] / height);
+      ao.push(255);
     });
     for (const v of mesh.index) index.push(base + v);
     for (let t = 0; t < mesh.index.length; t += 3) charts.push(mesh.chart[mesh.index[t]]);
   }
   const made = new Map<number, number>();
-  for (const [t, corners] of onRamp)
+  for (const [t, corners] of atCorners)
     for (let q = 0; q < 3; q++) {
       const source = batch.index[3 * t + q];
       const level = Math.round(Math.min(1, Math.max(0, corners[q])) * 255);
@@ -241,12 +229,17 @@ function remap(batch: BatchData, meshes: Unwrapped[], onRamp: [number, Corners][
       if (v === undefined) {
         made.set(key, (v = from.length));
         from.push(source);
-        uvs.push((ramp.x + RAMP_END + level + 0.5) / width, (ramp.y + RAMP.height / 2) / height);
+        uvs.push((block.x + BLOCK / 2) / width, (block.y + BLOCK / 2) / height);
+        ao.push(level);
       }
       index.push(v);
     }
-  for (let t = 0; t < onRamp.length; t++) charts.push(-1);
-  const remapped = { ...rebatch(batch, Uint32Array.from(index), from), aoUv: Uint16Array.from(uvs, (v) => Math.round(v * 65535)) };
+  for (let t = 0; t < atCorners.length; t++) charts.push(-1);
+  const remapped = {
+    ...rebatch(batch, Uint32Array.from(index), from),
+    aoUv: Uint16Array.from(uvs, (v) => Math.round(v * 65535)),
+    ao: Uint8Array.from(ao),
+  };
   return { batch: remapped, charts: Int32Array.from(charts) };
 }
 

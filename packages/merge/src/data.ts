@@ -23,7 +23,7 @@ export interface MergedData {
   materials: MaterialData[];
   textures: TextureData[];
   batches: BatchData[];
-  /** Index into `textures` of the AO map, which batches with `aoUv` sample, if any. */
+  /** Index into `textures` of the AO map, which batches with `aoUv` and `ao` sample, if any. */
   aoMap: number | null;
 }
 
@@ -127,6 +127,7 @@ export const VERTEX_ARRAYS = [
   ["color", 4],
   ["materialId", 1],
   ["aoUv", 2],
+  ["ao", 1],
 ] as const;
 export type VertexArray = (typeof VERTEX_ARRAYS)[number][0];
 
@@ -149,6 +150,11 @@ export interface BatchData {
   materialId: Uint16Array | null;
   /** Each vertex's place in the AO map, normalized: 0 to 65535 for 0 to 1, for table batches that sample it. */
   aoUv: Uint16Array | null;
+  /**
+   * Each vertex's AO, normalized: 0 to 255 for 0 to 1, which multiplies the AO map's, for table batches that sample
+   * it: a triangle's AO is either at its corners, its place in the map open, or in the map, its corners at 1.
+   */
+  ao: Uint8Array | null;
   index: Uint32Array;
 }
 
@@ -170,6 +176,7 @@ export function rebatch(batch: BatchData, index: Uint32Array, from: ArrayLike<nu
     color: batch.color && gather("color", batch.color, bytes),
     materialId: batch.materialId && gather("materialId", batch.materialId, shorts),
     aoUv: batch.aoUv && gather("aoUv", batch.aoUv, shorts),
+    ao: batch.ao && gather("ao", batch.ao, bytes),
     index,
   };
 }

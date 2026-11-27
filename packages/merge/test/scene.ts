@@ -19,11 +19,11 @@ import {
   SphereGeometry,
 } from "three/webgpu";
 
-/** A `size`² texture of two colours in squares of `cell` texels. */
-export function checker(size: number, cell: number, a: number[], b: number[], srgb: boolean): DataTexture {
-  const data = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) data.set(((x / cell) ^ (y / cell)) & 1 ? a : b, (y * size + x) * 4);
-  const texture = new DataTexture(data, size, size);
+/** A `size`×`height` texture of two colours in squares of `cell` texels. */
+export function checker(size: number, cell: number, a: number[], b: number[], srgb: boolean, height = size): DataTexture {
+  const data = new Uint8Array(size * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < size; x++) data.set(((x / cell) ^ (y / cell)) & 1 ? a : b, (y * size + x) * 4);
+  const texture = new DataTexture(data, size, height);
   texture.colorSpace = srgb ? SRGBColorSpace : NoColorSpace;
   texture.wrapS = texture.wrapT = RepeatWrapping;
   texture.needsUpdate = true;
@@ -57,12 +57,13 @@ function compressedStripes(size: number, a565: number, b565: number): Compressed
 }
 
 /**
- * A small static scene of what merges: textured boxes of different texture sizes, one map tiled and turned, one
- * normal-mapped in two channels and physical with only a specular reflection of its own, one of two materials by groups within a draw range; a mirrored sphere with tangents
- * of its own and every map but a base colour map; a double-sided leaf cut out by alpha testing and normal-mapped, with
- * tangents and without; vertex colours; instances; a transparent standard material; a ground that receives the shadows
- * the others cast, and a slab that does not; a transparent physical material with a clear coat, which stays as it is;
- * and a hidden mesh, which goes.
+ * A small static scene of what merges: textured boxes of different texture sizes, one map not square, one tiled and
+ * turned, one normal-mapped in two channels and physical with only a specular reflection of its own, one of two
+ * materials by groups within a draw range; a mirrored sphere with tangents of its own and every map but a base colour
+ * map, in a hierarchy in centimetres; a double-sided leaf cut out by alpha testing and normal-mapped, with tangents and
+ * without; vertex colours; instances; a transparent standard material; a ground that receives the shadows the others
+ * cast, and a slab that does not; a transparent physical material with a clear coat, which stays as it is; and a
+ * hidden mesh, which goes.
  */
 export function scene(): Group {
   const group = new Group();
@@ -154,17 +155,19 @@ export function scene(): Group {
       metalness: 1,
     }),
   );
-  panel.position.set(0.6, 0.5, -1.0);
   // Tangents of its own, as glTF models often have, which three lights its normal map with; mirrored, as a model may
-  // be.
+  // be; in a model in centimetres, scaled to metres by its root, as imported hierarchies often are.
   panel.geometry.computeTangents();
-  panel.scale.x = -1;
+  panel.position.set(60, 50, -100);
+  panel.scale.set(-100, 100, 100);
+  const centimetres = new Group().add(panel);
+  centimetres.scale.setScalar(0.01);
   // A box of frosted glass, a transparent standard material, which draws apart from the opaque ones.
   const frost = new Mesh(new BoxGeometry(0.5, 0.5, 0.5), new MeshStandardMaterial({ name: "frost", color: "#d04040", transparent: true, opacity: 0.5 }));
   frost.position.set(-0.9, 0.25, 0.4);
-  // A slab in the tiles box's shadow that receives none, striped like the ground but without mip levels, which a
-  // mipmapped filter then does not read.
-  const flatStripes = checker(64, 1, [240, 220, 160, 255], [60, 50, 40, 255], true);
+  // A slab in the tiles box's shadow that receives none, checkered on a map four times as wide as it is high and
+  // without mip levels, which a mipmapped filter then does not read.
+  const flatStripes = checker(64, 8, [240, 220, 160, 255], [60, 50, 40, 255], true, 16);
   flatStripes.repeat.set(4, 4);
   flatStripes.minFilter = LinearMipmapLinearFilter;
   const slab = new Mesh(new BoxGeometry(0.6, 0.04, 0.6), new MeshStandardMaterial({ name: "slab", map: flatStripes }));
@@ -184,6 +187,6 @@ export function scene(): Group {
   for (const caster of [box, other, plane, tangentLeaf, balls, panel, patched]) caster.castShadow = true;
   const hidden = new Mesh(new BoxGeometry(), brick);
   hidden.visible = false;
-  group.add(box, other, plane, tangentLeaf, tinted, balls, panel, frost, slab, ground, glass, patched, hidden);
+  group.add(box, other, plane, tangentLeaf, tinted, balls, centimetres, frost, slab, ground, glass, patched, hidden);
   return group;
 }

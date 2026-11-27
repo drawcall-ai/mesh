@@ -29,6 +29,8 @@ const STORED = {
   // A uint16 per vertex, padded to the codec's 4 bytes.
   materialId: { bytes: 4, filter: "NONE", bits: 0 },
   aoUv: { bytes: 4, filter: "NONE", bits: 0 },
+  // A byte per vertex, padded to the codec's 4 bytes.
+  ao: { bytes: 4, filter: "NONE", bits: 0 },
 } as const satisfies Record<VertexArray, { bytes: number; filter: string; bits: number }>;
 type ArrayName = VertexArray | "index";
 
@@ -83,7 +85,7 @@ export async function encodeGeometry({ materials, batches, aoMap }: Geometry, im
             ? MeshoptEncoder.encodeFilterExp(array, vertices, size, bits)
             : filter === "OCTAHEDRAL" && array instanceof Float32Array
               ? MeshoptEncoder.encodeFilterOct(widened(array, vertices), vertices, size, bits)
-              : array instanceof Uint16Array && name === "materialId"
+              : name === "materialId" || name === "ao"
                 ? bytes(Uint32Array.from(array))
                 : bytes(array);
         arrays[name] = files.push(MeshoptEncoder.encodeVertexBuffer(filtered, vertices, size)) - 1;
@@ -133,8 +135,9 @@ export async function decodeGeometry(stored: Uint8Array): Promise<{ geometry: Ge
       tangent: units(decoded("tangent"), 4),
       uv: floats(decoded("uv")),
       color: decoded("color"),
-      materialId: ids && Uint16Array.from(new Uint32Array(ids.buffer)),
+      materialId: widenedBack(ids, (data) => Uint16Array.from(data)),
       aoUv: shorts(decoded("aoUv")),
+      ao: widenedBack(decoded("ao"), (data) => Uint8Array.from(data)),
       index,
     };
   });
@@ -250,6 +253,11 @@ function reordered(batch: BatchData): BatchData {
     if (to < vertices) from[to] = source;
   });
   return rebatch(batch, index, from);
+}
+
+/** A one-component array stored widened to 32 bits, as `make` narrows it back. */
+function widenedBack<T>(data: Uint8Array | null, make: (data: Uint32Array) => T): T | null {
+  return data && make(new Uint32Array(data.buffer));
 }
 
 /** `array`'s bytes. */

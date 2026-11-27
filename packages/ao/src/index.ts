@@ -19,15 +19,15 @@ const SMALL = 4;
 
 /**
  * Bake ambient occlusion over the opaque table batches of a merged mesh on `device`, with options `resolveAO` gave,
- * into an AO map whose texels hold the AO of large triangles and whose ramp holds that of small ones at their corners:
+ * into an AO map whose texels hold the AO of large triangles, and into each vertex's AO, which holds that of small ones
+ * at their corners:
  *
  * 1. Triangles larger than four radii are cut on a grid two radii wide; then T-junctions within a batch are split and
  *    sliver triangles left out, so that surfaces unwrap joined.
- * 2. Triangles no occluder comes within the radius of, whose AO is 1 throughout, such as most of a large ground, go on
- *    the ramp at 1.
- * 3. Triangles no longer than `SMALL` texels are traced at their vertices and go on the ramp at their corners' AO.
- * 4. Samples over the larger ones are traced: those dark throughout, such as the undersides of tiles, go on the ramp
- *    at 0, and those inside a solid throughout at 1.
+ * 2. Triangles no occluder comes within the radius of, such as most of a large ground, take AO 1 at their corners.
+ * 3. Triangles no longer than `SMALL` texels are traced at their vertices and take that AO at their corners.
+ * 4. Samples over the larger ones are traced: those dark throughout, such as the undersides of tiles, take AO 0 at
+ *    their corners, and those inside a solid throughout 1.
  * 5. The rest are unwrapped into charts, their vertices split on chart seams, and every texel bilinear filtering reads
  *    is traced, then filled and averaged into mip levels.
  *
@@ -54,15 +54,15 @@ export async function bakeAO(
     const traced = (b: number, t: number) => !open[b].has(t) && small[b][t] === 1;
     const even = await evenTriangles(pieces, (b, t) => !open[b].has(t) && !small[b][t], twoSided, tracer, radius);
     const vertices = await vertexAO(pieces, traced, twoSided, tracer);
-    const ramped = (b: number, t: number): Corners | null => {
+    const cornered = (b: number, t: number): Corners | null => {
       const value = open[b].has(t) ? 1 : even[b].get(t);
       if (value !== undefined) return [value, value, value];
       if (!traced(b, t)) return null;
       const { index } = pieces[b];
       return [vertices[b][index[3 * t]], vertices[b][index[3 * t + 1]], vertices[b][index[3 * t + 2]]];
     };
-    const unwrapped = await unwrap(pieces, ramped, density);
-    const { width, height, ramp } = unwrapped;
+    const unwrapped = await unwrap(pieces, cornered, density);
+    const { width, height, block } = unwrapped;
     if (unwrapped.density < density)
       console.warn(
         `@drawcall/mesh: the AO map holds ${unwrapped.density.toPrecision(3)} texels per unit rather than the ${density} asked, to fit its largest size; contact shadows on large surfaces are softer`,
@@ -72,7 +72,7 @@ export async function bakeAO(
     const byBatch = new Map(receivers.map((batch, i) => [batch, turnedBack(unwrapped.batches[i].batch)]));
     return {
       batches: batches.map((batch) => byBatch.get(batch) ?? batch),
-      aoMap: { width, height, levels: aoMapOf(texels, rays, ramp, LEVELS) },
+      aoMap: { width, height, levels: aoMapOf(texels, rays, block, LEVELS) },
     };
   } finally {
     tracer.destroy();

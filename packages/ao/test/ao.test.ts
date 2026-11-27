@@ -1,15 +1,15 @@
 import { bakeAO } from "@drawcall/ao";
 import { resolveAO, type AOOptions } from "@drawcall/ao/options";
 import type { AOMapData, BatchData } from "@drawcall/merge";
-import { BoxGeometry, BufferGeometry, Float32BufferAttribute, PlaneGeometry, SphereGeometry } from "three";
+import { BoxGeometry, BufferGeometry, DoubleSide, Float32BufferAttribute, FrontSide, PlaneGeometry, SphereGeometry } from "three";
 import { expect, test } from "vitest";
 
 /** A table batch of `geometry`, every vertex of material `id`. */
-function batchOf(geometry: BufferGeometry, id: number, transparent = false): BatchData {
+function batchOf(geometry: BufferGeometry, id: number, transparent = false, side: number = FrontSide): BatchData {
   const array = (name: string) => Float32Array.from(geometry.getAttribute(name).array);
   const count = geometry.getAttribute("position").count;
   return {
-    material: { state: { transparent } },
+    material: { state: { transparent, side } },
     position: array("position"),
     normal: array("normal"),
     tangent: null,
@@ -17,6 +17,7 @@ function batchOf(geometry: BufferGeometry, id: number, transparent = false): Bat
     color: null,
     materialId: new Uint16Array(count).fill(id),
     aoUv: null,
+    ao: null,
     index: Uint32Array.from(geometry.index?.array ?? []),
   };
 }
@@ -33,19 +34,20 @@ const bake = (batches: BatchData[], options: AOOptions = {}) =>
     resolveAO(options),
   );
 
-/** The AO map's value, from 0 to 1, at vertex `v` of `batch`. */
+/** The AO, from 0 to 1, at vertex `v` of `batch`: the map's there times the vertex's own. */
 const aoAt = ({ width, height, levels: [texels] }: AOMapData, batch: BatchData, v: number) => {
-  if (!batch.aoUv) throw new Error("the batch has no place in the AO map");
-  const [x, y] = [width, height].map((side, k) => Math.min(side - 1, Math.floor(((batch.aoUv?.[2 * v + k] ?? 0) / 65535) * side)));
-  return texels[y * width + x] / 255;
+  const { aoUv, ao } = batch;
+  if (!aoUv || !ao) throw new Error("the batch has no AO");
+  const [x, y] = [width, height].map((side, k) => Math.min(side - 1, Math.floor((aoUv[2 * v + k] / 65535) * side)));
+  return (texels[y * width + x] / 255) * (ao[v] / 255);
 };
 const vertices = (batch: BatchData) =>
   Array.from({ length: batch.position.length / 3 }, (_, v) => ({ x: batch.position[3 * v], y: batch.position[3 * v + 1], z: batch.position[3 * v + 2], v }));
 
-/** The AO map's value, from 0 to 1, at the point (x, z) of a horizontal `batch`, interpolated as the GPU does. */
+/** The AO, from 0 to 1, at the point (x, z) of a horizontal `batch`, interpolated as the GPU does. */
 const aoAtPoint = ({ width, height, levels: [texels] }: AOMapData, batch: BatchData, x: number, z: number) => {
-  const { position: p, index, aoUv } = batch;
-  if (!aoUv) throw new Error("the batch has no place in the AO map");
+  const { position: p, index, aoUv, ao } = batch;
+  if (!aoUv || !ao) throw new Error("the batch has no AO");
   for (let t = 0; t < index.length; t += 3) {
     const [a, b, c] = [index[t], index[t + 1], index[t + 2]];
     const area = (p[3 * b] - p[3 * a]) * (p[3 * c + 2] - p[3 * a + 2]) - (p[3 * c] - p[3 * a]) * (p[3 * b + 2] - p[3 * a + 2]);
@@ -53,7 +55,8 @@ const aoAtPoint = ({ width, height, levels: [texels] }: AOMapData, batch: BatchD
     const wc = ((p[3 * b] - p[3 * a]) * (z - p[3 * a + 2]) - (x - p[3 * a]) * (p[3 * b + 2] - p[3 * a + 2])) / area;
     if (wb < 0 || wc < 0 || wb + wc > 1) continue;
     const [u, v] = [0, 1].map((k) => ((1 - wb - wc) * aoUv[2 * a + k] + wb * aoUv[2 * b + k] + wc * aoUv[2 * c + k]) / 65535);
-    return texels[Math.floor(v * height) * width + Math.floor(u * width)] / 255;
+    const corner = ((1 - wb - wc) * ao[a] + wb * ao[b] + wc * ao[c]) / 255;
+    return (texels[Math.floor(v * height) * width + Math.floor(u * width)] / 255) * corner;
   }
   throw new Error(`no triangle of the batch covers ${x}, ${z}`);
 };
@@ -127,13 +130,14 @@ test("bakes a scene in centimetres as it does in metres, joining the sides of a 
   expect(Math.abs(near - far)).toBeLessThan(0.05);
 });
 
-test("gives a finely tessellated model its AO at its corners, on the ramp, with no charts of its own", async () => {
+test("gives a finely tessellated model its AO at its corners, with no charts of its own", async () => {
   // A ball of 1 cm triangles resting on a floor: charted, it alone would take tens of thousands of padded charts.
   const floor = batchOf(new PlaneGeometry(2, 2).rotateX(-Math.PI / 2), 0);
   const ball = batchOf(new SphereGeometry(0.25, 160, 80).translate(0, 0.25, 0), 1);
   const { batches, aoMap } = await bake([floor, ball]);
   const baked = batches[1];
-  // Every corner of the ball points at the ramp, the map's bottom row of blocks, which leaves the floor's chart the rest.
+  // Every corner of the ball points at the white block, in the map's bottom row, which leaves the floor's chart the
+  // rest.
   const rows = vertices(baked).map(({ v }) => ((baked.aoUv?.[2 * v + 1] ?? 0) / 65535) * aoMap.height);
   expect(Math.min(...rows)).toBeGreaterThan(aoMap.height - 16);
   expect(aoMap.width * aoMap.height).toBeLessThan(50_000);
@@ -155,4 +159,26 @@ test("lets rays through an alpha-tested occluder as often as alpha testing cuts 
   const [under, through] = [aoAtPoint(aoMap, batches[0], -1.5, 0), aoAtPoint(aoMap, batches[0], 1.5, 0)];
   expect(under).toBeLessThan(0.6);
   expect(through).toBeGreaterThan(under + 0.25);
+});
+
+test("traces a double-sided surface from both sides, whichever way its normals point", async () => {
+  // A box turned inside out, its triangles wound and its normals pointing inward, as some scans are.
+  const inverted = () => {
+    const box = new BoxGeometry(0.6, 0.6, 0.6).translate(0, 0.3, 0);
+    const index = box.index?.array ?? [];
+    box.setIndex(Array.from(index, (_, i) => index[i % 3 === 1 ? i + 1 : i % 3 === 2 ? i - 1 : i]));
+    const normal = box.getAttribute("normal");
+    for (let v = 0; v < normal.count; v++) normal.setXYZ(v, -normal.getX(v), -normal.getY(v), -normal.getZ(v));
+    return box;
+  };
+  const floor = batchOf(new PlaneGeometry(3, 3).rotateX(-Math.PI / 2), 0);
+  const top = async (side: number) => {
+    const { batches, aoMap } = await bake([floor, batchOf(inverted(), 1, false, side)]);
+    const box = batches[1];
+    const above = vertices(box).filter(({ y }) => y > 0.59);
+    return Math.min(...above.map(({ v }) => aoAt(aoMap, box, v)));
+  };
+  // Single-sided, its top looks into the box; double-sided, out at the sky.
+  expect(await top(FrontSide)).toBeLessThan(0.2);
+  expect(await top(DoubleSide)).toBeGreaterThan(0.75);
 });
