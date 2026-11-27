@@ -1,14 +1,15 @@
-import { bindless, bindlessDevice } from "@drawcall/bindless";
-import { CachedMergedMeshLoader, MergedMaterial, materialId } from "@drawcall/mesh";
-import { abs, sRGBTransferOETF, screenUV, texture, uniformArray, vec4 } from "three/tsl";
+import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice, materialId, occlusion } from "@drawcall/mesh";
+import { abs, sRGBTransferOETF, screenUV, texture, uniformArray, vec3, vec4 } from "three/tsl";
 import {
   ACESFilmicToneMapping,
+  BufferAttribute,
   Color,
   DataUtils,
   DirectionalLight,
   HalfFloatType,
   HemisphereLight,
   Mesh,
+  MeshBasicNodeMaterial,
   NodeMaterial,
   PCFShadowMap,
   PMREMGenerator,
@@ -71,11 +72,12 @@ try {
   scene.environmentIntensity = 0.5;
 
   let started = performance.now();
-  const merged = await new CachedMergedMeshLoader().loadAsync({
+  const merged = await new CachedMeshLoader().loadAsync({
     source: async () => {
       const { house } = await import("./house.ts");
       return house({ merge: true });
     },
+    ao: true,
   });
   const mergedMs = performance.now() - started;
   started = performance.now();
@@ -85,24 +87,41 @@ try {
   // The weathering the house shades with nodes, shaded again per material from the strength the table kept.
   const strengths = merged.materials.map((material) => Number(material.userData.weather ?? 0));
   const grime = vec4(weather(uniformArray<"float">(strengths, "float").element(materialId)), 1);
+  // The draws with AO: each its mesh, its material, its baked AO and AO of ones that switches it off.
+  const occluded: { mesh: Mesh; material: MergedMaterial; baked: BufferAttribute; off: BufferAttribute }[] = [];
   merged.traverse((node) => {
-    if (node instanceof Mesh && node.material instanceof MergedMaterial) node.material.colorNode = node.material.colorNode.mul(grime);
+    if (!(node instanceof Mesh && node.material instanceof MergedMaterial)) return;
+    node.material.colorNode = node.material.colorNode.mul(grime);
+    const baked = node.geometry.getAttribute("ao");
+    if (baked instanceof BufferAttribute)
+      occluded.push({ mesh: node, material: node.material, baked, off: new BufferAttribute(new Float32Array(baked.count).fill(1), 1) });
   });
   scene.add(original, merged);
+  // AO alone, unlit, its values shown about as they are stored rather than as linear light, which the screen brightens.
+  const aoOnly = new MeshBasicNodeMaterial({ toneMapped: false });
+  aoOnly.colorNode = vec3(occlusion.pow(2.2));
+  const withAO = new Set<Object3D>(occluded.map(({ mesh }) => mesh));
 
-  const show = (object: Object3D) => {
-    original.visible = object === original;
-    merged.visible = object === merged;
+  type View = "ao" | "merged" | "original" | "occlusion" | "difference";
+  /** Show what `view` draws, the original or the merged house, with AO or without. */
+  const show = (view: View) => {
+    original.visible = view === "original";
+    merged.visible = !original.visible;
+    for (const { mesh, material, baked, off } of occluded) {
+      mesh.geometry.setAttribute("ao", view === "ao" || view === "occlusion" ? baked : off);
+      mesh.material = view === "occlusion" ? aoOnly : material;
+    }
+    for (const child of merged.children) child.visible = view !== "occlusion" || withAO.has(child);
   };
   // three renders a shadow map once per frame and camera: drawn in the same frame, the merged house is drawn through a
   // copy of the camera, so that it casts shadows of its own.
   const twin = camera.clone();
-  const viewOf = (object: Object3D) => (object === merged ? twin.copy(camera) : camera);
-  /** Draw calls and triangles of a frame with only `object` shown, its shadow pass included. */
-  const measure = (object: Object3D) => {
-    show(object);
+  const viewOf = (view: View) => (view === "original" ? camera : twin.copy(camera));
+  /** Draw calls and triangles of a frame of `view`, its shadow pass included. */
+  const measure = (view: View) => {
+    show(view);
     renderer.info.reset();
-    renderer.render(scene, viewOf(object));
+    renderer.render(scene, viewOf(view));
     return { ...renderer.info.render };
   };
 
@@ -113,15 +132,16 @@ try {
   const difference = new NodeMaterial();
   difference.fragmentNode = vec4(abs(srgb(targets[0]).sub(srgb(targets[1]))).mul(8), 1);
   const quad = new QuadMesh(difference);
+  /** The original and the merged house without AO, each drawn to its target. */
   const drawBoth = () => {
-    for (const [i, object] of [original, merged].entries()) {
-      show(object);
+    for (const [i, view] of (["original", "merged"] as const).entries()) {
+      show(view);
       renderer.setRenderTarget(targets[i]);
-      renderer.render(scene, viewOf(object));
+      renderer.render(scene, viewOf(view));
     }
     renderer.setRenderTarget(null);
   };
-  /** How far the merged house's pixels are from the original's in the current view: mean error and PSNR over sRGB bytes. */
+  /** How far the merged house's pixels are from the original's in the current view, without AO: mean error and PSNR over sRGB bytes. */
   const parity = async () => {
     drawBoth();
     const [a, b] = await Promise.all(targets.map((target) => renderer.readRenderTargetPixelsAsync(target, 0, 0, target.width, target.height)));
@@ -141,8 +161,23 @@ try {
       }
     return { meanError: sum / count, psnr: 10 * Math.log10((255 * 255) / (squares / count)) };
   };
+  /** GPU and CPU time of a frame of `view`, over 60 frames drawn back to back into a target, which a read waits for. */
+  const frameTime = async (view: View) => {
+    show(view);
+    const draw = () => {
+      renderer.setRenderTarget(targets[0]);
+      renderer.render(scene, viewOf(view));
+      renderer.setRenderTarget(null);
+    };
+    draw();
+    await renderer.readRenderTargetPixelsAsync(targets[0], 0, 0, 1, 1);
+    const start = performance.now();
+    for (let i = 0; i < 60; i++) draw();
+    await renderer.readRenderTargetPixelsAsync(targets[0], 0, 0, 1, 1);
+    return (performance.now() - start) / 60;
+  };
 
-  let mode: "merged" | "original" | "difference" = "merged";
+  let view: View = "ao";
   const resize = () => {
     const { width, height } = canvas.getBoundingClientRect();
     renderer.setSize(width, height, false);
@@ -154,8 +189,8 @@ try {
   new ResizeObserver(resize).observe(canvas);
   resize();
 
-  const before = measure(original),
-    after = measure(merged);
+  const before = measure("original"),
+    after = measure("ao");
   // three uploads each image as RGBA8 with every mip level, a third more.
   const images = new Set<ImageBitmap>();
   original.traverse((node) => {
@@ -171,11 +206,13 @@ try {
     });
     return bytes;
   };
+  const [originalFrame, mergedFrame] = [await frameTime("original"), await frameTime("ao")];
   const measured = await parity();
   const rows = [
-    ["", "Original", "Merged"],
+    ["", "Original", "Merged + AO"],
     ["Draw calls per frame", fmt(before.drawCalls), fmt(after.drawCalls)],
     ["Triangles per frame", fmt(before.triangles), fmt(after.triangles)],
+    ["Frame time", `${originalFrame.toFixed(2)} ms`, `${mergedFrame.toFixed(2)} ms`],
     ["Texture memory", mb(originalTextureBytes), mb(textures.byteLength)],
     ["Geometry memory", mb(geometryBytes(original)), mb(geometryBytes(merged))],
     ["Loaded in", `${fmt(Math.round(originalMs))} ms`, `${fmt(Math.round(mergedMs))} ms`],
@@ -187,31 +224,32 @@ try {
           `<tr><td${i ? "" : ' class="head"'}>${name}</td><td class="num${i ? "" : " head"}">${a}</td><td class="num${i ? "" : " head"}">${b}</td></tr>`,
       )
       .join("") +
-    `<tr><td>Difference in this view</td><td class="num" colspan="2">${measured.meanError.toFixed(2)} / 255 mean, ${measured.psnr.toFixed(1)} dB PSNR</td></tr>`;
+    `<tr><td>Difference without AO in this view</td><td class="num" colspan="2">${measured.meanError.toFixed(2)} / 255 mean, ${measured.psnr.toFixed(1)} dB PSNR</td></tr>`;
   const other = textures.tables ? "?tables=0" : "?tables=1";
   $("textures").innerHTML =
     `Sampled by handle through ${textures.tables ? "WebGPU resource tables" : "texture arrays, the polyfill"}. ` +
     `<a href="${other}">Use ${textures.tables ? "texture arrays" : "resource tables where available"}</a>.`;
 
   const choices = $("show");
-  const pick = (next: typeof mode) => {
-    mode = next;
-    for (const button of choices.querySelectorAll<HTMLButtonElement>("button")) button.setAttribute("aria-pressed", String(button.dataset.show === mode));
+  const views: View[] = ["ao", "merged", "original", "occlusion", "difference"];
+  const pick = (next: View) => {
+    view = next;
+    for (const button of choices.querySelectorAll<HTMLButtonElement>("button")) button.setAttribute("aria-pressed", String(button.dataset.show === view));
   };
   choices.addEventListener("click", (event) => {
-    const next = event.target instanceof HTMLButtonElement ? event.target.dataset.show : undefined;
-    if (next === "merged" || next === "original" || next === "difference") pick(next);
+    const next = views.find((v) => event.target instanceof HTMLButtonElement && event.target.dataset.show === v);
+    if (next) pick(next);
   });
-  pick("merged");
+  pick("ao");
   status.textContent = `${fmt(after.drawCalls)} draw calls instead of ${fmt(before.drawCalls)}`;
   renderer.setAnimationLoop(() => {
     controls.update();
-    if (mode === "difference") {
+    if (view === "difference") {
       drawBoth();
       quad.render(renderer);
     } else {
-      show(mode === "merged" ? merged : original);
-      renderer.render(scene, camera);
+      show(view);
+      renderer.render(scene, viewOf(view));
     }
   });
 } catch (error) {

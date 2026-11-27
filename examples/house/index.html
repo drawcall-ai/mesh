@@ -110,8 +110,7 @@
       }
       .seg {
         display: grid;
-        grid-auto-flow: column;
-        grid-auto-columns: 1fr;
+        grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
         background: var(--chip);
         border-radius: 8px;
         padding: 3px;
@@ -192,18 +191,20 @@
       </div>
       <aside class="panel">
         <header>
-          <h1>Merged house</h1>
+          <h1>Merged house with AO</h1>
           <p class="lede">
             The Drawcall Market's suburban house, a mesh per material with Poly Haven PBR textures, merged into one draw for its opaque materials and one for
-            its glass. Drag to orbit.
+            its glass, with ambient occlusion baked per vertex. Drag to orbit.
           </p>
         </header>
         <div class="group">
           <div class="label" id="show-label">Show</div>
           <div class="seg" role="group" aria-labelledby="show-label" id="show">
+            <button data-show="ao">Merged + AO</button>
             <button data-show="merged">Merged</button>
             <button data-show="original">Original</button>
-            <button data-show="difference">Difference, amplified</button>
+            <button data-show="occlusion">AO only</button>
+            <button data-show="difference">Merged − original, ×8</button>
           </div>
         </div>
         <div class="group">
@@ -220,6 +221,10 @@
             <li>Every mesh is placed in world space and appended to one geometry, each vertex with the ID of its material.</li>
             <li>The materials' factors and texture handles form a table the shader reads per pixel; textures are stored as BC7 and ASTC blocks.</li>
             <li>The house's weathering, which it shades with nodes, is kept per material and shaded again on the merged material.</li>
+            <li>
+              AO is traced among the merged triangles, which are split wherever AO interpolated between their corners would miss it; the merged materials apply
+              it to indirect light.
+            </li>
           </ol>
         </div>
       </aside>

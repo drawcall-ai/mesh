@@ -1,14 +1,15 @@
 import { publicURL } from "@drawcall/cache";
 import { Fn, clamp, max, mix, mx_noise_float, positionGeometry, smoothstep, vec3 } from "three/tsl";
-import { LoadingManager, MeshStandardNodeMaterial, type Group, type Material, type Node } from "three/webgpu";
+import { LoadingManager, Mesh, MeshStandardMaterial, MeshStandardNodeMaterial, PlaneGeometry, type Group, type Material, type Node } from "three/webgpu";
 import { detailed, house as variant } from "../public/suburban-house/model.ts";
 import { Materials } from "../public/suburban-house/materials.ts";
 
 // The Drawcall Market's suburban house, built from its source: a mesh per material, with Poly Haven textures.
 
 /**
- * House variant 0 with its textures loaded. Its weathered surfaces shade grime with nodes; `merge` keeps their
- * strength in `userData.weather` instead, which a material table holds, for `weather` to shade again after merging.
+ * House variant 0 with its textures loaded, on a lawn. Its weathered surfaces shade grime with nodes; `merge` keeps
+ * their strength in `userData.weather` instead, which a material table holds, for `weather` to shade again after
+ * merging.
  */
 export async function house({ merge }: { merge: boolean }): Promise<Group> {
   const manager = new LoadingManager();
@@ -17,6 +18,9 @@ export async function house({ merge }: { merge: boolean }): Promise<Group> {
   const folder = new URL("/suburban-house/", globalThis.location?.href ?? "http://localhost/");
   const materials = merge ? new TableMaterials(manager, folder) : new Materials(manager, folder);
   const building = detailed(materials, variant(0));
+  const lawn = new Mesh(new PlaneGeometry(36, 36).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "lawn", color: "#6f7d4f", roughness: 1 }));
+  lawn.receiveShadow = true;
+  building.add(lawn);
   await materials.ready();
   return building;
 }
