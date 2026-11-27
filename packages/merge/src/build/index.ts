@@ -8,9 +8,8 @@ import {
   type Object3D,
   type WebGPURenderer,
 } from "three/webgpu";
-import type { AOMapData, BakedData, BatchData, BlockFormat, TextureData, TextureImage } from "../data.ts";
+import type { AOMapData, BakedData, BatchData, TextureImage } from "../data.ts";
 import { bake } from "./bake.ts";
-import { BlockEncoder } from "./blocks.ts";
 import { BatchBuilder } from "./batch.ts";
 import { TableBuilder, inTable, json, stateOf } from "./table.ts";
 import { partsOf } from "./parts.ts";
@@ -21,7 +20,7 @@ export type Occlude = (batches: BatchData[]) => Promise<{ batches: BatchData[]; 
 /**
  * Merge `object`'s meshes into batches in world space: one per pipeline state of the table's materials, which hold
  * their factors and textures in the table, and one per material kept as it is; with `occlude`, also an AO map.
- * `renderer` bakes the table's textures, which `encode` then block-compresses for the GPU that draws them.
+ * `renderer` bakes the table's textures, which a `BlockEncoder` then compresses for the GPU that draws them.
  */
 export async function build(object: Object3D, renderer: WebGPURenderer, occlude?: Occlude): Promise<BakedData> {
   const parts = partsOf(object);
@@ -60,34 +59,21 @@ export async function build(object: Object3D, renderer: WebGPURenderer, occlude?
     const pixels = await bake(renderer, recipe);
     let opaque = true;
     for (let i = 3; i < pixels.length && opaque; i += 4) opaque = pixels[i] === 255;
-    images.push({ name, srgb, width: size, height: size, channels: 4, sampler, levels: mipmapped ? fullChain(size, size) : 1, opaque, pixels });
+    images.push({ name, srgb, width: size, height: size, channels: 4, sampler, levels: mipmapped ? fullChain(size, size) : 1, opaque, pixels: [pixels] });
   }
   const { aoMap } = occluded;
   if (aoMap) {
-    const { width, height } = aoMap;
+    const { width, height, levels } = aoMap;
     const sampler = { wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter, anisotropy: 1 };
-    // Grey RGBA, as the encoders take it, with the levels before its padding no longer keeps charts apart.
-    const pixels = Uint8Array.from({ length: width * height * 4 }, (_, i) => (i % 4 === 3 ? 255 : aoMap.texels[i >> 2]));
-    const levels = Math.min(aoMap.levels, fullChain(width, height));
-    images.push({ name: "ambient occlusion", srgb: false, width, height, channels: 1, sampler, levels, opaque: true, pixels });
+    // Grey RGBA, as the encoders take it.
+    const grey = (texels: Uint8Array) => {
+      const rgba = new Uint8Array(texels.length * 4).fill(255);
+      for (let i = 0; i < texels.length; i++) rgba[4 * i] = rgba[4 * i + 1] = rgba[4 * i + 2] = texels[i];
+      return rgba;
+    };
+    images.push({ name: "ambient occlusion", srgb: false, width, height, channels: 1, sampler, levels: levels.length, opaque: true, pixels: levels.map(grey) });
   }
   return { materials: table.materials, batches: occluded.batches, aoMap: aoMap ? table.recipes.length : null, images };
-}
-
-/** `images` block-compressed in `format` with `renderer`, each with its mip levels. */
-export async function encode(renderer: WebGPURenderer, images: readonly TextureImage[], format: BlockFormat): Promise<TextureData[]> {
-  const encoder = new BlockEncoder(renderer);
-  try {
-    const textures: TextureData[] = [];
-    // One image's chain at a time: a 4K one takes 85 MB.
-    for (const image of images) {
-      const { name, srgb, width, height, channels, sampler } = image;
-      textures.push({ name, srgb, width, height, channels, sampler, levels: await encoder.encode(format, image) });
-    }
-    return textures;
-  } finally {
-    encoder.destroy();
-  }
 }
 
 /** How many mip levels halving `width`×`height` down to 1×1 gives. */

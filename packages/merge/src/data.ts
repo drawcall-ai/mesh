@@ -29,14 +29,14 @@ export interface MergedData {
 
 /**
  * Ambient occlusion over a merged mesh's surfaces as baked: a `width`×`height` map of a byte per texel, 0 (occluded)
- * to 255 (open), in rows from v = 0, both sides whole 4x4 blocks, which table materials apply to indirect light.
+ * to 255 (open), in rows from v = 0, which table materials apply to indirect light. Its sides are multiples of four
+ * times its coarsest level's texel, so that every level is whole 4x4 blocks.
  */
 export interface AOMapData {
   width: number;
   height: number;
-  /** The mip levels its charts' padding keeps apart, which it is given at most. */
-  levels: number;
-  texels: Uint8Array;
+  /** Its mip levels' texels, from the finest, each level averaging every chart apart from the others. */
+  levels: Uint8Array[];
 }
 
 /** One table row: a source material with the shadow flags of the meshes that used it, on one side for a normal-mapped one. */
@@ -90,16 +90,19 @@ export interface TextureData {
 }
 
 /**
- * A table texture as baked, before block compression for a GPU: RGBA8 texels, `width`×`height` in rows from v = 0,
- * whole 4x4 blocks.
+ * A table texture as baked, before block compression for a GPU: RGBA8 texels, `width`×`height` in rows from v = 0, for
+ * each mip level it is given.
  */
 export interface TextureImage extends Omit<TextureData, "levels"> {
-  /** The mip levels to give it: its first alone, every level down to 1×1, or for the AO map the few its padding allows. */
+  /** The mip levels it draws with: its first alone, every level down to 1×1, or the AO map's. */
   levels: number;
   /** Whether every texel's alpha is 1, which encodes faster. */
   opaque: boolean;
-  /** Its RGBA8 texels, or the bitmap a page decoded them to. */
-  pixels: Uint8Array | ImageBitmap;
+  /**
+   * The RGBA8 texels of its first levels, or the bitmaps a page decoded them to: its first alone, which the GPU
+   * averages the rest from, or every level of the AO map.
+   */
+  pixels: (Uint8Array<ArrayBuffer> | ImageBitmap)[];
 }
 
 /** A merged mesh as built, its textures as images that are block-compressed for the GPU that draws them. */

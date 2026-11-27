@@ -1,6 +1,6 @@
 import { deviceOf } from "@drawcall/bindless";
-import { MergedMaterial, MergedMesh, blockFormatOf } from "@drawcall/merge";
-import { build, encode } from "@drawcall/merge/build";
+import { BlockEncoder, MergedMaterial, MergedMesh } from "@drawcall/merge";
+import { build } from "@drawcall/merge/build";
 import { color } from "three/tsl";
 import {
   BatchedMesh,
@@ -25,10 +25,11 @@ const renderer = new WebGPURenderer();
 await renderer.init();
 afterAll(() => renderer.dispose());
 
-const format = blockFormatOf(deviceOf(renderer).features);
+const encoder = await BlockEncoder.on(deviceOf(renderer));
+afterAll(() => encoder.destroy());
 const merge = async (object: Object3D) => {
   const baked = await build(object, renderer);
-  return new MergedMesh({ ...baked, format, textures: await encode(renderer, baked.images, format) });
+  return new MergedMesh({ ...baked, format: encoder.format, textures: await Promise.all(baked.images.map((image) => encoder.encode(image))) });
 };
 const triangles = (geometry: BufferGeometry) => (geometry.index?.count ?? 0) / 3;
 

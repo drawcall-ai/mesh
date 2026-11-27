@@ -40,11 +40,12 @@ const shape = (merged: MergedMesh) => ({
   occluded: merged.occlusion !== null,
 });
 
-test("stores a merged mesh's geometry and its textures as image files, and reads back the draws it built", async () => {
+test("stores a merged mesh's geometry, and each texture as image files, and reads back the draws it built", async () => {
   const before = (await saved()).length;
   const built = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "stored") });
   const entries = await saved();
-  expect(entries).toHaveLength(before + 2);
+  // The geometry, and the brick's map and the default map the ground samples, an entry each.
+  expect(entries).toHaveLength(before + 3);
   // The table's draw and its depth first.
   expect(built.children).toHaveLength(2);
   // Under the same identity, the cache key; reading it must not run the source.
@@ -61,7 +62,8 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   const before = (await saved()).length;
   const baked = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "ao"), ao: true });
   const entries = await saved();
-  expect(entries).toHaveLength(before + 2);
+  // The geometry, the two maps and the AO map.
+  expect(entries).toHaveLength(before + 4);
   // The same bake under its options spelled out reads what it stored, without running the source.
   const unrun = () => {
     throw new Error("the stored mesh was built again");
@@ -89,6 +91,6 @@ test("stores byte-identical entries for the same source", async () => {
     return Promise.all((await readdir(cache)).sort().map((name) => readFile(join(cache, name))));
   };
   const first = await entries();
-  expect(first).toHaveLength(2);
+  expect(first).toHaveLength(4);
   expect(await entries()).toEqual(first);
 });

@@ -1,7 +1,7 @@
 import { bvhOf } from "./bvh.ts";
 
 /** Rays per point, cosine-weighted over the hemisphere around its normal. */
-const RAYS = 256;
+const RAYS = 128;
 /** Points per dispatch, so that no single dispatch runs long enough for a GPU watchdog to reset the device. */
 const CHUNK = 1 << 16;
 const WORKGROUP = 64;
@@ -77,6 +77,19 @@ fn nearest(origin: vec3f, direction: vec3f, tmax: f32) -> vec2f {
   return best;
 }
 
+// PCG3D, a hash of three integers to well-mixed bits.
+fn hash(input: vec3u) -> u32 {
+  var v = input * 1664525u + 1013904223u;
+  v.x += v.y * v.z;
+  v.y += v.z * v.x;
+  v.z += v.x * v.y;
+  v ^= v >> vec3u(16u);
+  v.x += v.y * v.z;
+  v.y += v.z * v.x;
+  v.z += v.x * v.y;
+  return v.x ^ v.y ^ v.z;
+}
+
 @compute @workgroup_size(${WORKGROUP})
 fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.count) { return; }
@@ -84,7 +97,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let origin = vec3f(points[6u * i], points[6u * i + 1u], points[6u * i + 2u]);
   let normal = vec3f(points[6u * i + 3u], points[6u * i + 4u], points[6u * i + 5u]);
   let helper = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(normal.x) < 0.9);
-  let tangent = normalize(cross(helper, normal));
+  // The directions turned about the normal by an angle of the point's position, so that neighbouring points cast
+  // different rays: with the same rays everywhere, the AO of a flat surface steps along the outline of what each ray
+  // meets. The same point, on charts that share it, turns them alike.
+  let angle = f32(hash(vec3u(vec3i(floor(origin * 1024.0)))) >> 8u) * (6.283185307 / 16777216.0);
+  let x = normalize(cross(helper, normal));
+  let y = cross(normal, x);
+  let tangent = cos(angle) * x + sin(angle) * y;
   let bitangent = cross(normal, tangent);
   var occluded = 0.0;
   var back = 0.0;

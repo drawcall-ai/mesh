@@ -23,6 +23,7 @@ export function texelsOf(batches: UnwrappedBatch[], width: number, height: numbe
   const charts = new Int32Array(width * height).fill(-1);
   const indices: number[] = [];
   let points = new Float32Array(1 << 16);
+  const weights = new Float64Array(3);
   for (const { batch, charts: triangleCharts } of batches) {
     const { position: p, normal: n, aoUv, index } = batch;
     if (!aoUv) continue;
@@ -30,16 +31,20 @@ export function texelsOf(batches: UnwrappedBatch[], width: number, height: numbe
       const chart = triangleCharts[t];
       if (chart < 0) continue;
       const [a, b, c] = [index[3 * t], index[3 * t + 1], index[3 * t + 2]];
-      const uv: [number, number][] = [a, b, c].map((v) => [(aoUv[2 * v] / 65535) * width, (aoUv[2 * v + 1] / 65535) * height]);
-      const area = (uv[1][0] - uv[0][0]) * (uv[2][1] - uv[0][1]) - (uv[2][0] - uv[0][0]) * (uv[1][1] - uv[0][1]);
+      const [ax, ay] = [(aoUv[2 * a] / 65535) * width, (aoUv[2 * a + 1] / 65535) * height];
+      const [bx, by] = [(aoUv[2 * b] / 65535) * width, (aoUv[2 * b + 1] / 65535) * height];
+      const [cx, cy] = [(aoUv[2 * c] / 65535) * width, (aoUv[2 * c + 1] / 65535) * height];
+      const area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
       if (Math.abs(area) < 1e-12) continue;
-      const [x0, x1] = [Math.max(0, Math.floor(Math.min(...uv.map(([x]) => x)) - 1)), Math.min(width - 1, Math.ceil(Math.max(...uv.map(([x]) => x)) + 1))];
-      const [y0, y1] = [Math.max(0, Math.floor(Math.min(...uv.map(([, y]) => y)) - 1)), Math.min(height - 1, Math.ceil(Math.max(...uv.map(([, y]) => y)) + 1))];
+      const x0 = Math.max(0, Math.floor(Math.min(ax, bx, cx) - 1)),
+        x1 = Math.min(width - 1, Math.ceil(Math.max(ax, bx, cx) + 1));
+      const y0 = Math.max(0, Math.floor(Math.min(ay, by, cy) - 1)),
+        y1 = Math.min(height - 1, Math.ceil(Math.max(ay, by, cy) + 1));
       for (let y = y0; y <= y1; y++)
         for (let x = x0; x <= x1; x++) {
           const texel = y * width + x;
           if (distance[texel] === 0) continue;
-          const [weights, d] = closest(uv, area, x + 0.5, y + 0.5);
+          const d = closest(ax, ay, bx, by, cx, cy, area, x + 0.5, y + 0.5, weights);
           // Bilinear filtering reads texels within one of a sampled point.
           if (d >= Math.min(distance[texel], 1)) continue;
           distance[texel] = d;
@@ -53,105 +58,243 @@ export function texelsOf(batches: UnwrappedBatch[], width: number, height: numbe
               points = grown;
             }
           }
-          const at = (array: Float32Array, k: number) => weights[0] * array[3 * a + k] + weights[1] * array[3 * b + k] + weights[2] * array[3 * c + k];
-          const normal = [at(n, 0), at(n, 1), at(n, 2)];
-          const length = Math.hypot(...normal) || 1;
+          const [wa, wb, wc] = weights;
+          const nx = wa * n[3 * a] + wb * n[3 * b] + wc * n[3 * c],
+            ny = wa * n[3 * a + 1] + wb * n[3 * b + 1] + wc * n[3 * c + 1],
+            nz = wa * n[3 * a + 2] + wb * n[3 * b + 2] + wc * n[3 * c + 2];
+          const length = Math.hypot(nx, ny, nz) || 1;
           const o = 6 * slot[texel];
-          for (let k = 0; k < 3; k++) {
-            points[o + 3 + k] = normal[k] / length;
-            points[o + k] = at(p, k) + (offset * normal[k]) / length;
-          }
+          points[o + 3] = nx / length;
+          points[o + 4] = ny / length;
+          points[o + 5] = nz / length;
+          points[o] = wa * p[3 * a] + wb * p[3 * b] + wc * p[3 * c] + (offset * nx) / length;
+          points[o + 1] = wa * p[3 * a + 1] + wb * p[3 * b + 1] + wc * p[3 * c + 1] + (offset * ny) / length;
+          points[o + 2] = wa * p[3 * a + 2] + wb * p[3 * b + 2] + wc * p[3 * c + 2] + (offset * nz) / length;
         }
     }
   }
   return { width, height, indices: Uint32Array.from(indices), points: points.slice(0, indices.length * 6), charts };
 }
 
-/** The barycentric weights of the point of triangle `uv` closest to (x, y), and its distance; 0 inside. */
-function closest(uv: [number, number][], area: number, x: number, y: number): [[number, number, number], number] {
-  const [[ax, ay], [bx, by], [cx, cy]] = uv;
+/**
+ * The distance from (x, y) to the triangle a, b, c of signed doubled `area`, 0 inside, with the barycentric weights of
+ * its closest point written to `weights`.
+ */
+function closest(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, area: number, x: number, y: number, weights: Float64Array): number {
   const wb = ((x - ax) * (cy - ay) - (cx - ax) * (y - ay)) / area,
     wc = ((bx - ax) * (y - ay) - (x - ax) * (by - ay)) / area;
-  if (wb >= 0 && wc >= 0 && wb + wc <= 1) return [[1 - wb - wc, wb, wc], 0];
-  // Outside: the closest point of the nearest side.
-  let best: [[number, number, number], number] = [[1, 0, 0], Infinity];
-  for (let q = 0; q < 3; q++) {
-    const [u, v] = [uv[q], uv[(q + 1) % 3]];
-    const [dx, dy] = [v[0] - u[0], v[1] - u[1]];
-    const s = Math.max(0, Math.min(1, ((x - u[0]) * dx + (y - u[1]) * dy) / (dx * dx + dy * dy || 1)));
-    const d = Math.hypot(x - u[0] - s * dx, y - u[1] - s * dy);
-    if (d < best[1]) {
-      const weights: [number, number, number] = [0, 0, 0];
-      weights[q] = 1 - s;
-      weights[(q + 1) % 3] = s;
-      best = [weights, d];
-    }
+  const wa = 1 - wb - wc;
+  if (wa >= 0 && wb >= 0 && wc >= 0) {
+    weights[0] = wa;
+    weights[1] = wb;
+    weights[2] = wc;
+    return 0;
   }
+  // A weight is the signed distance to the opposite side's line over the triangle's height there: past a texel from
+  // any of those lines, the point is past a texel from the triangle.
+  if (
+    wa * Math.abs(area) < -Math.hypot(cx - bx, cy - by) ||
+    wb * Math.abs(area) < -Math.hypot(ax - cx, ay - cy) ||
+    wc * Math.abs(area) < -Math.hypot(bx - ax, by - ay)
+  )
+    return Infinity;
+  // Outside: the closest point of the nearest side.
+  const ab = side(0, x, y, ax, ay, bx, by),
+    bc = side(1, x, y, bx, by, cx, cy),
+    ca = side(2, x, y, cx, cy, ax, ay);
+  const best = Math.min(ab, bc, ca);
+  const [q, s] = best === ab ? [0, sides[0]] : best === bc ? [1, sides[1]] : [2, sides[2]];
+  weights[q] = 1 - s;
+  weights[(q + 1) % 3] = s;
+  weights[(q + 2) % 3] = 0;
   return best;
 }
 
+/** Per side of the triangle `closest` last measured, where along it its closest point lies, from 0 to 1. */
+const sides = new Float64Array(3);
+
+/** The distance from (x, y) to side `k`, from u to v, with where along it the closest point lies stored in `sides`. */
+function side(k: number, x: number, y: number, ux: number, uy: number, vx: number, vy: number): number {
+  const dx = vx - ux,
+    dy = vy - uy;
+  const s = Math.max(0, Math.min(1, ((x - ux) * dx + (y - uy) * dy) / (dx * dx + dy * dy || 1)));
+  sides[k] = s;
+  return Math.hypot(x - ux - s * dx, y - uy - s * dy);
+}
+
+/** Passes of filling unknown texels from known ones of their chart, each reaching a texel further. */
+const FILL = 8;
+
 /**
- * The AO map from the traced texels: per texel its AO and the share of its rays that met a back face first, as
- * `Tracer.trace` gives them, and the white block at `white`. Texels inside solids, whose AO was traced from within,
- * and the padding around charts take the mean of their known neighbours of the same chart, spreading over a few
- * texels: the visible surface next to a buried one then carries its AO rather than black, and coarser mip levels
- * average each chart with its own padding.
+ * The AO map's mip levels, `levels` of them, from the traced texels: per texel its AO and the share of its rays that met
+ * a back face first, as `Tracer.trace` gives them, and the white block of `whiteSize` texels at `white`. Texels inside
+ * solids, whose AO was traced from within, and the padding around charts take the mean of their known neighbours of
+ * the same chart, spreading a few texels: the visible surface next to a buried one then carries its AO rather than
+ * black. The visible texels are first smoothed within their chart. Each coarser level averages each texel's chart alone, its chart the one most of the texels it covers belong to,
+ * and fills its padding again. Texels no visible one reaches, such as charts wholly inside solids, are 1, which costs
+ * the stored map nothing.
  */
-export function aoMapOf({ width, height, indices, charts }: Texels, traced: Float32Array, hidden: number, white: [number, number]): Uint8Array {
-  const ao = new Float32Array(width * height).fill(1);
-  const known = new Uint8Array(width * height);
+export function aoMapOf(
+  { width, height, indices, charts }: Texels,
+  traced: Float32Array,
+  hidden: number,
+  white: [number, number],
+  whiteSize: number,
+  levels: number,
+): Uint8Array[] {
+  let level: Level = { width, height, ao: new Float32Array(width * height).fill(1), known: new Uint8Array(width * height), charts: charts.slice() };
   indices.forEach((texel, i) => {
-    ao[texel] = traced[2 * i];
-    known[texel] = traced[2 * i + 1] < hidden ? 1 : 0;
+    if (traced[2 * i + 1] >= hidden) return;
+    level.ao[texel] = traced[2 * i];
+    level.known[texel] = 1;
   });
-  for (let y = white[1]; y < white[1] + 4; y++) for (let x = white[0]; x < white[0] + 4; x++) known[y * width + x] = 1;
-  // Each pass fills the unknown texels next to known ones of a chart; a padding texel joins the first chart reaching it.
-  let frontier: number[] = [];
+  // The white block as a chart of its own.
+  let whiteChart = 0;
+  for (const chart of charts) whiteChart = Math.max(whiteChart, chart + 1);
+  for (let y = white[1]; y < white[1] + whiteSize; y++)
+    for (let x = white[0]; x < white[0] + whiteSize; x++) {
+      level.known[y * width + x] = 1;
+      level.charts[y * width + x] = whiteChart;
+    }
+  smooth(level);
+  fill(level, FILL);
+  const out = [bytesOf(level)];
+  while (out.length < levels) {
+    level = halve(level);
+    fill(level, 2);
+    out.push(bytesOf(level));
+  }
+  return out;
+}
+
+/** One mip level of the AO map as it is made: per texel its AO, whether it is known, and its chart or -1. */
+interface Level {
+  width: number;
+  height: number;
+  ao: Float32Array;
+  known: Uint8Array;
+  charts: Int32Array;
+}
+
+/** `level` with `passes` rings of its unknown texels around known ones filled with the mean of their chart's known neighbours. */
+function fill({ width, height, ao, known, charts }: Level, passes: number): void {
   const queued = new Uint8Array(width * height);
+  let frontier = new Int32Array(1024);
+  let size = 0;
   const queueAround = (texel: number) => {
-    const [x, y] = [texel % width, (texel / width) | 0];
-    for (let dy = -1; dy <= 1; dy++)
-      for (let dx = -1; dx <= 1; dx++) {
-        const [nx, ny] = [x + dx, y + dy];
-        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+    const x = texel % width,
+      y = (texel - x) / width;
+    for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny++)
+      for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx++) {
         const next = ny * width + nx;
         if (known[next] || queued[next]) continue;
         queued[next] = 1;
-        frontier.push(next);
+        if (size === frontier.length) {
+          const grown = new Int32Array(size * 2);
+          grown.set(frontier);
+          frontier = grown;
+        }
+        frontier[size++] = next;
       }
   };
-  for (const texel of indices) if (known[texel]) queueAround(texel);
-  const filled = new Float32Array(width * height);
-  for (let pass = 0; pass < 8 && frontier.length; pass++) {
-    const fill: number[] = [];
-    for (const texel of frontier) {
+  for (let texel = 0; texel < width * height; texel++) if (known[texel] && charts[texel] >= 0) queueAround(texel);
+  const values = new Float32Array(width * height);
+  for (let pass = 0; pass < passes && size; pass++) {
+    const current = frontier.slice(0, size);
+    size = 0;
+    let filled = 0;
+    for (const texel of current) {
       queued[texel] = 0;
-      const [x, y] = [texel % width, (texel / width) | 0];
+      const x = texel % width,
+        y = (texel - x) / width;
       let chart = charts[texel],
         sum = 0,
         count = 0;
-      for (let dy = -1; dy <= 1; dy++)
-        for (let dx = -1; dx <= 1; dx++) {
-          const [nx, ny] = [x + dx, y + dy];
-          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+      for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny++)
+        for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx++) {
           const next = ny * width + nx;
           if (!known[next] || charts[next] < 0) continue;
+          // A padding texel joins the first chart reaching it.
           if (chart < 0) chart = charts[next];
           if (charts[next] !== chart) continue;
           sum += ao[next];
           count++;
         }
       if (!count) continue;
-      filled[texel] = sum / count;
+      values[texel] = sum / count;
       charts[texel] = chart;
-      fill.push(texel);
+      current[filled++] = texel;
     }
-    frontier = [];
-    for (const texel of fill) {
-      ao[texel] = filled[texel];
-      known[texel] = 1;
+    for (let i = 0; i < filled; i++) {
+      ao[current[i]] = values[current[i]];
+      known[current[i]] = 1;
     }
-    for (const texel of fill) queueAround(texel);
+    for (let i = 0; i < filled; i++) queueAround(current[i]);
   }
-  return Uint8Array.from(ao, (v) => Math.round(Math.min(1, Math.max(0, v)) * 255));
+}
+
+/**
+ * `level`'s known texels each averaged with its known neighbours of the same chart, weighted 4 to itself, 2 to a side
+ * and 1 to a corner: the rays of neighbouring texels point different ways, and the average evens out their noise.
+ */
+function smooth({ width, height, ao, known, charts }: Level): void {
+  const smoothed = ao.slice();
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const texel = y * width + x;
+      if (!known[texel]) continue;
+      let sum = 0,
+        weights = 0;
+      for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny++)
+        for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx++) {
+          const next = ny * width + nx;
+          if (!known[next] || charts[next] !== charts[texel]) continue;
+          const weight = 4 >> (Math.abs(nx - x) + Math.abs(ny - y));
+          sum += weight * ao[next];
+          weights += weight;
+        }
+      smoothed[texel] = sum / weights;
+    }
+  ao.set(smoothed);
+}
+
+/** The next coarser level of `level`: each texel the mean of the known texels it covers of the chart most of them belong to. */
+function halve(level: Level): Level {
+  const width = Math.max(1, level.width >> 1),
+    height = Math.max(1, level.height >> 1);
+  const ao = new Float32Array(width * height).fill(1),
+    known = new Uint8Array(width * height),
+    charts = new Int32Array(width * height).fill(-1);
+  const covered = [0, 0, 0, 0];
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      let count = 0;
+      for (let dy = 0; dy < 2; dy++)
+        for (let dx = 0; dx < 2; dx++) {
+          const [fx, fy] = [Math.min(level.width - 1, 2 * x + dx), Math.min(level.height - 1, 2 * y + dy)];
+          const texel = fy * level.width + fx;
+          if (level.known[texel] && level.charts[texel] >= 0) covered[count++] = texel;
+        }
+      if (!count) continue;
+      let chart = -1,
+        most = 0;
+      for (let i = 0; i < count; i++) {
+        let same = 0;
+        for (let j = 0; j < count; j++) if (level.charts[covered[j]] === level.charts[covered[i]]) same++;
+        if (same > most) [chart, most] = [level.charts[covered[i]], same];
+      }
+      let sum = 0;
+      for (let i = 0; i < count; i++) if (level.charts[covered[i]] === chart) sum += level.ao[covered[i]];
+      const texel = y * width + x;
+      ao[texel] = sum / most;
+      known[texel] = 1;
+      charts[texel] = chart;
+    }
+  return { width, height, ao, known, charts };
+}
+
+function bytesOf({ ao }: Level): Uint8Array {
+  const bytes = new Uint8Array(ao.length);
+  for (let i = 0; i < ao.length; i++) bytes[i] = Math.round(Math.min(1, Math.max(0, ao[i])) * 255);
+  return bytes;
 }

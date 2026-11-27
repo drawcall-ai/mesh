@@ -20,6 +20,7 @@ import {
   Texture,
   Vector2,
   WebGPURenderer,
+  type BufferGeometry,
   type Node,
   type Object3D,
 } from "three/webgpu";
@@ -86,8 +87,8 @@ try {
   const originalMs = performance.now() - started;
 
   // The weathering the house shades with nodes, shaded again per material from the strength the table kept, and only
-  // for materials that have it, whose fragments alone take the branch. In the merged material's larger shader the
-  // noise still costs about twice what it does in the house's own materials.
+  // for materials that have it, whose fragments alone take the branch. Those still pay for the noise in full, about a
+  // third of a frame of the merged house.
   const strength = uniformArray<"float">(
     merged.materials.map((material) => Number(material.userData.weather ?? 0)),
     "float",
@@ -209,12 +210,15 @@ try {
       for (const value of Object.values(node.material)) if (value instanceof Texture && value.image instanceof ImageBitmap) images.add(value.image);
   });
   const originalTextureBytes = [...images].reduce((sum, { width, height }) => sum + (width * height * 4 * 4) / 3, 0);
+  // Each geometry once: a merged mesh draws its depth first from the geometry it then draws.
   const geometryBytes = (object: Object3D) => {
-    let bytes = 0;
+    const geometries = new Set<BufferGeometry>();
     object.traverse((node) => {
-      if (!(node instanceof Mesh)) return;
-      for (const attribute of [...Object.values(node.geometry.attributes), node.geometry.index]) bytes += attribute?.array.byteLength ?? 0;
+      if (node instanceof Mesh) geometries.add(node.geometry);
     });
+    let bytes = 0;
+    for (const geometry of geometries)
+      for (const attribute of [...Object.values(geometry.attributes), geometry.index]) bytes += attribute?.array.byteLength ?? 0;
     return bytes;
   };
   const [originalFrame, mergedFrame] = [await frameTime("original"), await frameTime("ao")];

@@ -5,7 +5,7 @@ import { node } from "./platform/node.ts";
 
 export * from "./index.ts";
 
-/** CachedMeshLoader in Node, which stores every block format and builds on @drawcall/webgpu. */
+/** CachedMeshLoader in Node, which builds on @drawcall/webgpu and stores textures with sharp. */
 export class CachedMeshLoader extends BrowserCachedMeshLoader {
   protected override readonly platform = node;
 }

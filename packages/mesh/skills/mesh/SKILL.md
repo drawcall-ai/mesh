@@ -22,7 +22,7 @@ const merged = await new CachedMeshLoader().loadAsync({
 scene.add(merged);
 ```
 
-Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: it merges each load in Node during development and builds, and pages read the result without running `source`. Write one literal load per scene, with `source` inline and importing what it uses dynamically, as the cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` explains; editing the source's modules, or the `ao` option, merges again. Under a Vite `base`, pass the cache's URL, as in ``new CachedMeshLoader(manager, { basePath: `${import.meta.env.BASE_URL}_cache/` })``. Node stores the scene's geometry and its textures as image files, which each page compresses for its GPU as it loads. A page that misses merges the scene itself, and bakes its AO, on its own GPU; unwrapping the AO map then blocks its main thread for seconds on a building, so let the plugin warm loads with AO. `source` gets the loader's `LoadingManager`, which it may load the scene's files through.
+Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: it merges each load in Node during development and builds, and pages read the result without running `source`. Write one literal load per scene, with `source` inline and importing what it uses dynamically, as the cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` explains; editing the source's modules, or the `ao` option, merges again. Under a Vite `base`, pass the cache's URL, as in ``new CachedMeshLoader(manager, { basePath: `${import.meta.env.BASE_URL}_cache/` })``. Node stores the scene's geometry, and each texture as lossy WebP files, an entry each, which each page compresses for its GPU as it arrives. A page that misses merges the scene itself, and bakes its AO, on its own GPU; unwrapping the AO map then blocks its main thread for seconds on a building, so let the plugin warm loads with AO. `source` gets the loader's `LoadingManager`, which it may load the scene's files through.
 
 ## Build the source
 
@@ -46,7 +46,7 @@ AO darkens only indirect light, from hemisphere lights and the environment, the 
 
 ## Shade merged materials
 
-A table holds factors and textures, not nodes, so procedural shading has to be added after merging. Keep its parameters in the source material's `userData`, which must be JSON, and remove the nodes. The merged mesh lists each table material's `name` and `userData` by material ID, and the `materialId` node gives that ID per vertex. A node added to a merged material runs for every fragment of every table material it draws, so gate an expensive one on its material's parameter with `If`, which the fragments of other materials skip. The fragments that take it pay more than they would in a material of their own, since the merged shader is larger, so keep such nodes few.
+A table holds factors and textures, not nodes, so procedural shading has to be added after merging. Keep its parameters in the source material's `userData`, which must be JSON, and remove the nodes. The merged mesh lists each table material's `name` and `userData` by material ID, and the `materialId` node gives that ID per vertex. A node added to a merged material runs for every fragment of every table material it draws, so gate an expensive one on its material's parameter with `If`, which the fragments of other materials skip. The fragments that take it still pay its full cost, so keep such nodes few and cheap.
 
 ```ts
 import { MergedMaterial, materialId } from "@drawcall/mesh";

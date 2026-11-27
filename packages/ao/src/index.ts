@@ -5,7 +5,7 @@ import { openTriangles } from "./open.ts";
 import { aoMapOf, texelsOf } from "./texels.ts";
 import { occluders } from "./trace/occluders.ts";
 import { Tracer } from "./trace/tracer.ts";
-import { PADDING, unwrap } from "./unwrap.ts";
+import { LEVELS, WHITE, unwrap } from "./unwrap.ts";
 
 /** The share of a texel's rays meeting a back face first past which it lies inside a solid, hidden. */
 const HIDDEN = 0.5;
@@ -42,7 +42,7 @@ export async function bakeAO(
   const byBatch = new Map(receivers.map((batch, i) => [batch, unwrapped.batches[i].batch]));
   return {
     batches: batches.map((batch) => byBatch.get(batch) ?? batch),
-    aoMap: { width, height, levels: Math.log2(PADDING) + 1, texels: aoMapOf(texels, traced, HIDDEN, white) },
+    aoMap: { width, height, levels: aoMapOf(texels, traced, HIDDEN, white, WHITE, LEVELS) },
   };
 }
 

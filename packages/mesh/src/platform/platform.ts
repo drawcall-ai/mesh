@@ -1,16 +1,18 @@
 import type { WebGPURenderer } from "three/webgpu";
+import type { ImageKind } from "../codec.ts";
 
 /** What loading needs from where it runs: its GPU, a renderer to build with, and image files for textures. */
 export interface Platform {
-  /** The adapter whose texture compression decides the block format drawn. */
-  adapter(): Promise<GPUAdapter>;
+  /** A device with the texture compression of the adapter, whose blocks textures are encoded in, on that device. */
+  device(): Promise<GPUDevice>;
   /** Run `build`, the source included, with a WebGPURenderer of its own. */
   session<T>(build: (renderer: WebGPURenderer) => Promise<T>): Promise<T>;
-  /**
-   * RGBA8 `texels`, `width`×`height`, as an image file: WebP of high quality, or a lossless file for `lossless`, which
-   * keeps only the first channel where it can.
-   */
-  encodeImage(texels: Uint8Array, width: number, height: number, lossless: boolean): Promise<Uint8Array>;
-  /** An image file `encodeImage` wrote, decoded to its RGBA8 texels as it wrote them, or to a bitmap of them. */
-  decodeImage(file: Uint8Array): Promise<Uint8Array | ImageBitmap>;
+  /** RGBA8 `texels`, `width`×`height`, as an image file of `kind`; a grey file keeps the first channel alone. */
+  encodeFile(texels: Uint8Array, width: number, height: number, kind: ImageKind): Promise<Uint8Array>;
+  /** An image file `encodeFile` wrote, decoded to RGBA8 texels, a grey one's in every colour channel, or to a bitmap of them. */
+  decodeFile(file: Uint8Array): Promise<Uint8Array<ArrayBuffer> | ImageBitmap>;
 }
+
+/** The texture-compression features among `features`, which a device for drawing and encoding blocks needs. */
+export const compression = (features: ReadonlySet<string>): GPUFeatureName[] =>
+  (["texture-compression-bc", "texture-compression-astc"] as const).filter((feature) => features.has(feature));

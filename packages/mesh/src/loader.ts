@@ -1,9 +1,9 @@
 import { CacheEntry, type Value } from "@drawcall/cache";
 import { resolveAO, type AOOptions } from "@drawcall/ao/options";
 import { deviceOf } from "@drawcall/bindless";
-import { MergedMesh, blockFormatOf, type BlockFormat } from "@drawcall/merge";
+import { BlockEncoder, MergedMesh } from "@drawcall/merge";
 import { Loader, type LoadingManager, type Object3D } from "three/webgpu";
-import { decodeGeometry, decodeImages, encodeGeometry, encodeImages } from "./codec.ts";
+import { decodeGeometry, decodeImage, encodeGeometry, encodeImage } from "./codec.ts";
 import { browser } from "./platform/browser.ts";
 import type { Platform } from "./platform/platform.ts";
 
@@ -55,36 +55,74 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** The merged mesh. It draws with WebGPURenderer on WebGPU only. */
   override async loadAsync({ source, ao = false }: MeshRequest): Promise<MergedMesh> {
     const options = ao === false ? null : resolveAO(ao === true ? {} : ao);
-    const { session, encodeImage, decodeImage } = this.platform;
-    const format = await drawnFormat(this.platform);
-    const geometryEntry = this.entry({ source, ao: options, part: "geometry" });
-    const imagesEntry = this.entry({ source, ao: options, part: "images" });
-    const [geometry, images] = await Promise.all([geometryEntry.load(), imagesEntry.load()]);
-    const { build, encode } = await import("@drawcall/merge/build");
-    // Either way the textures are block-compressed for this GPU.
-    const baked =
-      geometry && images
-        ? { ...(await decodeGeometry(geometry)), images: await decodeImages(images, decodeImage) }
-        : await session((renderer) =>
-            scoped(deviceOf(renderer), async () => {
-              const object = await source({ manager: this.manager });
-              if (!options) return build(object, renderer);
-              const { bakeAO } = await import("@drawcall/ao");
-              return build(object, renderer, (batches) => bakeAO(batches, deviceOf(renderer), options));
-            }),
-          );
-    const textures = await session((renderer) => scoped(deviceOf(renderer), () => encode(renderer, baked.images, format)));
-    if (!geometry || !images) {
-      await geometryEntry.save(await encodeGeometry(baked));
-      await imagesEntry.save(await encodeImages(baked.images, encodeImage));
+    // The device that compresses the textures, and its pipelines, get ready while the entries download.
+    const device = encodingDevice(this.platform);
+    const encoder = device.then((gpu) => BlockEncoder.on(gpu));
+    try {
+      return await this.loadMerged(source, options, device, encoder);
+    } finally {
+      await encoder.then(
+        (blocks) => blocks.destroy(),
+        () => {},
+      );
     }
-    return new MergedMesh({ ...baked, format, textures });
+  }
+
+  /** The merged mesh as the cache holds it, or merged, stored, then compressed by `encoder` on `device`. */
+  private async loadMerged(
+    source: MeshRequest["source"],
+    options: Required<AOOptions> | null,
+    device: Promise<GPUDevice>,
+    encoder: Promise<BlockEncoder>,
+  ): Promise<MergedMesh> {
+    const { session, encodeFile, decodeFile } = this.platform;
+    const geometryEntry = this.entry({ source, ao: options, part: "geometry" });
+    const textureEntry = (index: number) => this.entry({ source, ao: options, part: "texture", index });
+    const geometry = await geometryEntry.load();
+    if (geometry) {
+      const stored = await decodeGeometry(geometry);
+      // The textures download side by side, each compressed as soon as its files decode.
+      const loads = Array.from({ length: stored.textures }, (_, index) => textureEntry(index).load());
+      const textures = await scoped(await device, () =>
+        Promise.all(
+          loads.map(async (load) => {
+            const bytes = await load;
+            return bytes && (await encoder).encode(await decodeImage(bytes, decodeFile));
+          }),
+        ),
+      );
+      // A cache missing some of a mesh's textures merges it again.
+      if (textures.every((texture) => texture !== undefined)) return new MergedMesh({ ...stored.geometry, format: (await encoder).format, textures });
+    }
+    const { build } = await import("@drawcall/merge/build");
+    const baked = await session((renderer) =>
+      scoped(deviceOf(renderer), async () => {
+        const object = await source({ manager: this.manager });
+        if (!options) return build(object, renderer);
+        const { bakeAO } = await import("@drawcall/ao");
+        return build(object, renderer, (batches) => bakeAO(batches, deviceOf(renderer), options));
+      }),
+    );
+    const save = async () => {
+      await geometryEntry.save(await encodeGeometry(baked, baked.images.length));
+      // How many textures there are is known only now; their entries depend on nothing the build reads.
+      await Promise.all(
+        baked.images.map(async (image, index) => {
+          const entry = textureEntry(index);
+          await entry.load();
+          await entry.save(await encodeImage(image, encodeFile));
+        }),
+      );
+    };
+    const blocks = await encoder;
+    const [textures] = await Promise.all([scoped(await device, () => Promise.all(baked.images.map((image) => blocks.encode(image)))), save()]);
+    return new MergedMesh({ ...baked, format: blocks.format, textures });
   }
 
   /** The entry of what `dependencies` derive, by name. Bump the version when the build, the AO bake or a stored layout changes. */
   private entry(dependencies: Record<string, Value>): CacheEntry {
     return new CacheEntry({
-      version: "@drawcall/mesh@3",
+      version: "@drawcall/mesh@5",
       basePath: this.options.basePath,
       dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, { value }])),
     });
@@ -108,15 +146,18 @@ async function scoped<T>(device: GPUDevice, work: () => Promise<T>): Promise<T> 
   return done;
 }
 
-const drawn = new Map<Platform, Promise<BlockFormat>>();
+const devices = new Map<Platform, Promise<GPUDevice>>();
 
-/** The block format `platform`'s adapter samples. */
-function drawnFormat(platform: Platform): Promise<BlockFormat> {
-  let format = drawn.get(platform);
-  if (!format) {
-    drawn.set(platform, (format = platform.adapter().then(({ features }) => blockFormatOf(features))));
-    // A failed lookup, such as while the GPU process restarts, is tried again by the next load.
-    format.catch(() => drawn.delete(platform));
+/** `platform`'s device for compressing textures, one for every load, until it is lost. */
+function encodingDevice(platform: Platform): Promise<GPUDevice> {
+  let device = devices.get(platform);
+  if (!device) {
+    devices.set(platform, (device = platform.device()));
+    // A failed request, such as while the GPU process restarts, or a lost device, is replaced at the next load.
+    device.then(
+      (gpu) => gpu.lost.then(() => devices.delete(platform)),
+      () => devices.delete(platform),
+    );
   }
-  return format;
+  return device;
 }

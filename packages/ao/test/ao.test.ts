@@ -26,7 +26,7 @@ if (!adapter) throw new Error("no WebGPU adapter");
 const device = await adapter.requestDevice();
 
 /** The AO map's value, from 0 to 1, at vertex `v` of `batch`. */
-const aoAt = ({ width, height, texels }: AOMapData, batch: BatchData, v: number) => {
+const aoAt = ({ width, height, levels: [texels] }: AOMapData, batch: BatchData, v: number) => {
   if (!batch.aoUv) throw new Error("the batch has no place in the AO map");
   const [x, y] = [width, height].map((side, k) => Math.min(side - 1, Math.floor(((batch.aoUv?.[2 * v + k] ?? 0) / 65535) * side)));
   return texels[y * width + x] / 255;
@@ -35,7 +35,7 @@ const vertices = (batch: BatchData) =>
   Array.from({ length: batch.position.length / 3 }, (_, v) => ({ x: batch.position[3 * v], y: batch.position[3 * v + 1], z: batch.position[3 * v + 2], v }));
 
 /** The AO map's value, from 0 to 1, at the point (x, z) of a horizontal `batch`, interpolated as the GPU does. */
-const aoAtPoint = ({ width, height, texels }: AOMapData, batch: BatchData, x: number, z: number) => {
+const aoAtPoint = ({ width, height, levels: [texels] }: AOMapData, batch: BatchData, x: number, z: number) => {
   const { position: p, index, aoUv } = batch;
   if (!aoUv) throw new Error("the batch has no place in the AO map");
   for (let t = 0; t < index.length; t += 3) {

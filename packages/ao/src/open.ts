@@ -1,5 +1,8 @@
 import type { BatchData } from "@drawcall/merge";
 
+/** Cells a grid axis spans either side of 0, which a cell's key packs three of. */
+const SPAN = 1 << 16;
+
 /**
  * Per receiver, its triangles that no occluder comes near: none outside their plane and in front of it has a box
  * within `radius` of theirs. AO there is 1, as no ray meets anything within the radius. The test is conservative, by
@@ -7,52 +10,63 @@ import type { BatchData } from "@drawcall/merge";
  * of cells `radius` wide.
  */
 export function openTriangles(receivers: BatchData[], occluders: BatchData[], radius: number): Set<number>[] {
-  const corners: number[] = [];
-  const cells = new Map<string, number[]>();
+  const cell = (v: number) => Math.min(SPAN - 1, Math.max(-SPAN, Math.floor(v / radius))) + SPAN;
+  const key = (x: number, y: number, z: number) => (x * 2 * SPAN + y) * 2 * SPAN + z;
+  // Per occluder its corners, nine coordinates, and its box, least then greatest corner.
+  let total = 0;
+  for (const { index } of occluders) total += index.length / 3;
+  const corners = new Float64Array(9 * total),
+    boxes = new Float64Array(6 * total);
+  const cells = new Map<number, number[]>();
+  let o = 0;
   for (const { position: p, index } of occluders)
-    for (let t = 0; t < index.length; t += 3) {
-      const o = corners.length / 9;
-      for (let q = 0; q < 3; q++) corners.push(p[3 * index[t + q]], p[3 * index[t + q] + 1], p[3 * index[t + q] + 2]);
-      const [lo, hi] = bounds(corners, o);
-      for (let x = Math.floor(lo[0] / radius); x <= Math.floor(hi[0] / radius); x++)
-        for (let y = Math.floor(lo[1] / radius); y <= Math.floor(hi[1] / radius); y++)
-          for (let z = Math.floor(lo[2] / radius); z <= Math.floor(hi[2] / radius); z++) {
-            const key = `${x},${y},${z}`;
-            const list = cells.get(key);
+    for (let t = 0; t < index.length; t += 3, o++) {
+      for (let q = 0; q < 3; q++) for (let k = 0; k < 3; k++) corners[9 * o + 3 * q + k] = p[3 * index[t + q] + k];
+      boxOf(corners, 9 * o, boxes, 6 * o, 0);
+      for (let x = cell(boxes[6 * o]); x <= cell(boxes[6 * o + 3]); x++)
+        for (let y = cell(boxes[6 * o + 1]); y <= cell(boxes[6 * o + 4]); y++)
+          for (let z = cell(boxes[6 * o + 2]); z <= cell(boxes[6 * o + 5]); z++) {
+            const list = cells.get(key(x, y, z));
             if (list) list.push(o);
-            else cells.set(key, [o]);
+            else cells.set(key(x, y, z), [o]);
           }
     }
+  // The receiver triangle each occluder was last tested against, so that one in several cells is tested once.
+  const tested = new Int32Array(total).fill(-1);
+  const triangle = new Float64Array(9),
+    box = new Float64Array(6);
+  let tests = 0;
   return receivers.map(({ position: p, index }) => {
     const open = new Set<number>();
-    const triangle: number[] = [];
-    for (let t = 0; t < index.length / 3; t++) {
-      triangle.length = 0;
-      for (let q = 0; q < 3; q++) triangle.push(p[3 * index[3 * t + q]], p[3 * index[3 * t + q] + 1], p[3 * index[3 * t + q] + 2]);
-      const [lo, hi] = bounds(triangle, 0).map((corner, side) => corner.map((v) => v + (side ? radius : -radius)));
-      const u = [0, 1, 2].map((k) => triangle[3 + k] - triangle[k]),
-        v = [0, 1, 2].map((k) => triangle[6 + k] - triangle[k]);
-      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-      const length = Math.hypot(...n);
+    for (let t = 0; t < index.length / 3; t++, tests++) {
+      for (let q = 0; q < 3; q++) for (let k = 0; k < 3; k++) triangle[3 * q + k] = p[3 * index[3 * t + q] + k];
+      boxOf(triangle, 0, box, 0, radius);
+      const [ux, uy, uz] = [triangle[3] - triangle[0], triangle[4] - triangle[1], triangle[5] - triangle[2]];
+      const [vx, vy, vz] = [triangle[6] - triangle[0], triangle[7] - triangle[1], triangle[8] - triangle[2]];
+      const [nx, ny, nz] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+      const length = Math.hypot(nx, ny, nz);
       if (!length) continue;
-      const normal = n.map((x) => x / length),
-        offset = normal[0] * triangle[0] + normal[1] * triangle[1] + normal[2] * triangle[2];
-      const seen = new Set<number>();
+      const offset = (nx * triangle[0] + ny * triangle[1] + nz * triangle[2]) / length;
+      // In the triangle's plane, as it and the rest of its flat face are, or wholly behind it, an occluder hides nothing.
+      const ahead = (c: number) => (nx * corners[c] + ny * corners[c + 1] + nz * corners[c + 2]) / length - offset > 1e-4 * radius;
       let near = false;
-      for (let x = Math.floor(lo[0] / radius); x <= Math.floor(hi[0] / radius) && !near; x++)
-        for (let y = Math.floor(lo[1] / radius); y <= Math.floor(hi[1] / radius) && !near; y++)
-          for (let z = Math.floor(lo[2] / radius); z <= Math.floor(hi[2] / radius) && !near; z++)
-            for (const o of cells.get(`${x},${y},${z}`) ?? []) {
-              if (seen.has(o)) continue;
-              seen.add(o);
-              const [olo, ohi] = bounds(corners, o);
-              if ([0, 1, 2].some((k) => olo[k] > hi[k] || ohi[k] < lo[k])) continue;
-              // In the triangle's plane, as it and the rest of its flat face are, or wholly behind it, it hides nothing.
-              const ahead = [0, 1, 2].some(
-                (q) =>
-                  normal[0] * corners[9 * o + 3 * q] + normal[1] * corners[9 * o + 3 * q + 1] + normal[2] * corners[9 * o + 3 * q + 2] - offset > 1e-4 * radius,
-              );
-              if (ahead) {
+      for (let x = cell(box[0]); x <= cell(box[3]) && !near; x++)
+        for (let y = cell(box[1]); y <= cell(box[4]) && !near; y++)
+          for (let z = cell(box[2]); z <= cell(box[5]) && !near; z++)
+            for (const o of cells.get(key(x, y, z)) ?? []) {
+              if (tested[o] === tests) continue;
+              tested[o] = tests;
+              const b = 6 * o;
+              if (
+                boxes[b] > box[3] ||
+                boxes[b + 1] > box[4] ||
+                boxes[b + 2] > box[5] ||
+                boxes[b + 3] < box[0] ||
+                boxes[b + 4] < box[1] ||
+                boxes[b + 5] < box[2]
+              )
+                continue;
+              if (ahead(9 * o) || ahead(9 * o + 3) || ahead(9 * o + 6)) {
                 near = true;
                 break;
               }
@@ -63,8 +77,10 @@ export function openTriangles(receivers: BatchData[], occluders: BatchData[], ra
   });
 }
 
-/** The box around triangle `o` of `corners`, nine coordinates each: its least and greatest corner. */
-function bounds(corners: number[], o: number): [number[], number[]] {
-  const at = (q: number, k: number) => corners[9 * o + 3 * q + k];
-  return [[0, 1, 2].map((k) => Math.min(at(0, k), at(1, k), at(2, k))), [0, 1, 2].map((k) => Math.max(at(0, k), at(1, k), at(2, k)))];
+/** The box around the triangle at `corners[c]`, nine coordinates, grown by `margin`, written to `out[b]`: least then greatest corner. */
+function boxOf(corners: Float64Array, c: number, out: Float64Array, b: number, margin: number): void {
+  for (let k = 0; k < 3; k++) {
+    out[b + k] = Math.min(corners[c + k], corners[c + 3 + k], corners[c + 6 + k]) - margin;
+    out[b + 3 + k] = Math.max(corners[c + k], corners[c + 3 + k], corners[c + 6 + k]) + margin;
+  }
 }

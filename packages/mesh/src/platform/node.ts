@@ -1,7 +1,7 @@
 import { createCanvas, requestAdapter } from "@drawcall/webgpu";
 import sharp from "sharp";
 import { WebGPURenderer } from "three/webgpu";
-import type { Platform } from "./platform.ts";
+import { compression, type Platform } from "./platform.ts";
 
 let sessions: Promise<unknown> = Promise.resolve();
 
@@ -11,10 +11,10 @@ let sessions: Promise<unknown> = Promise.resolve();
  * turns: a canvas installs those globals for the process.
  */
 export const node: Platform = {
-  async adapter() {
-    const found = await requestAdapter();
-    if (!found) throw new Error("@drawcall/mesh: @drawcall/webgpu found no adapter");
-    return found;
+  async device() {
+    const adapter = await requestAdapter();
+    if (!adapter) throw new Error("@drawcall/mesh: @drawcall/webgpu found no adapter");
+    return adapter.requestDevice({ requiredFeatures: compression(adapter.features) });
   },
   session(build) {
     const run = sessions.then(async () => {
@@ -31,14 +31,20 @@ export const node: Platform = {
     sessions = run.catch(() => {});
     return run;
   },
-  async encodeImage(texels, width, height, lossless) {
+  // Lossy WebP subsamples colour differences, which data channels, varying apart from each other, are full of: they get
+  // its sharper conversion to YUV, and the grey AO map keeps its one channel alone.
+  async encodeFile(texels, width, height, kind) {
     const image = sharp(texels, { raw: { width, height, channels: 4 } });
-    const file = lossless ? image.extractChannel(0).webp({ lossless: true, effort: 4 }) : image.webp({ quality: 75, alphaQuality: 100, effort: 4 });
+    const file =
+      kind === "grey"
+        ? image.extractChannel(0).webp({ quality: 76, effort: 4 })
+        : image.webp(kind === "colour" ? { quality: 75, alphaQuality: 100, effort: 4 } : { quality: 76, alphaQuality: 100, smartSubsample: true, effort: 4 });
     return new Uint8Array(await file.toBuffer());
   },
-  async decodeImage(file) {
+  async decodeFile(file) {
     const { data, info } = await sharp(file).toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     if (info.channels !== 4) throw new Error(`@drawcall/mesh: a stored texture decoded to ${info.channels} channels, not 4`);
-    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    // Off sharp's pooled buffer, which may be shared.
+    return Uint8Array.from(data);
   },
 };

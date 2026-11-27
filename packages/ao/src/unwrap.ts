@@ -5,9 +5,19 @@ import { XATLAS_WASM } from "./xatlas.ts";
 const LARGEST = 4096;
 /**
  * Texels between charts besides those bilinear filtering reads, which xatlas leaves: the first log2(PADDING) + 1 mip
- * levels keep charts apart, and the AO map has no more.
+ * levels keep charts apart.
  */
-export const PADDING = 2;
+const PADDING = 4;
+/**
+ * The AO map's mip levels: one more than its padding keeps apart, whose texels still mostly cover charts of their own,
+ * so that distant surfaces read a coarse level rather than sparse texels of a fine one.
+ */
+export const LEVELS = Math.log2(PADDING) + 2;
+/**
+ * The side of the white block, and of the map's dimensions a multiple: a whole block of 4×4 texels, as block compression
+ * needs, at every level, and on the coarsest a block around the white block's centre.
+ */
+export const WHITE = 4 << (LEVELS - 1);
 
 type Call = (...args: number[]) => number;
 
@@ -59,28 +69,31 @@ export async function unwrap(
     const index = Uint32Array.from(triangles[b].charted.flatMap((t) => [batch.index[3 * t], batch.index[3 * t + 1], batch.index[3 * t + 2]]));
     return index.length ? [{ batch: b, index, positions: batch.position, normals: batch.normal }] : [];
   });
-  for (let texelsPerUnit = density; ;) {
-    const atlas = pack(xatlas, meshes, texelsPerUnit);
-    // Whole 4x4 blocks, as block compression needs, and a row of them below for the white block.
-    const width = Math.max(4, Math.ceil(atlas.width / 4) * 4),
-      height = Math.ceil(atlas.height / 4) * 4 + 4;
-    if (Math.max(width, height) <= LARGEST) {
-      const white: [number, number] = [0, height - 4];
-      const of = (b: number) => meshes.flatMap((mesh, i) => (mesh.batch === b ? [atlas.meshes[i]] : []));
-      return { batches: batches.map((batch, b) => remap(batch, of(b), triangles[b].opened, width, height, white)), width, height, white };
-    }
-    texelsPerUnit *= (0.98 * LARGEST) / Math.max(width, height);
-  }
+  // A row below for the white block.
+  const sides = (atlas: { width: number; height: number }) => ({
+    width: Math.max(1, Math.ceil(atlas.width / WHITE)) * WHITE,
+    height: Math.ceil(atlas.height / WHITE) * WHITE + WHITE,
+  });
+  const atlas = pack(xatlas, meshes, density, (packed) => {
+    const { width, height } = sides(packed);
+    return Math.max(width, height) <= LARGEST ? 1 : (0.95 * LARGEST) / Math.max(width, height);
+  });
+  const { width, height } = sides(atlas);
+  const white: [number, number] = [0, height - WHITE];
+  const of = (b: number) => meshes.flatMap((mesh, i) => (mesh.batch === b ? [atlas.meshes[i]] : []));
+  return { batches: batches.map((batch, b) => remap(batch, of(b), triangles[b].opened, width, height, white)), width, height, white };
 }
 
 /**
- * `meshes` cut into charts and packed into one atlas of `texelsPerUnit`, `PADDING` texels apart: its size in texels
- * and each mesh as xatlas splits it on chart seams.
+ * `meshes` cut into charts and packed into one atlas, `PADDING` texels apart, of `density` texels per unit, scaled by
+ * what `shrink` gives the size packed until it gives 1: its size in texels and each mesh as xatlas splits it on chart
+ * seams.
  */
 function pack(
   { memory, call }: XAtlas,
   meshes: readonly { positions: Float32Array; normals: Float32Array; index: Uint32Array }[],
-  texelsPerUnit: number,
+  density: number,
+  shrink: (size: { width: number; height: number }) => number,
 ): { width: number; height: number; meshes: Unwrapped[] } {
   const atlas = call("xatlasCreate");
   if (!atlas) throw new Error("@drawcall/mesh: xatlas could not create an atlas");
@@ -115,12 +128,19 @@ function pack(
     // charts need at that density.
     const view = new DataView(memory.buffer, options);
     view.setInt32(4, PADDING, true);
-    view.setFloat32(8, texelsPerUnit, true);
     view.setInt32(12, 0, true);
+    // blockAlign: charts start on 4x4 blocks, as block compression divides the map.
+    view.setUint8(17, 1);
     // rotateChartsToAxis off: a chart turned to its hull's axis, such as a wall's under a gable, puts the straight
     // contact shadows along its bands askew to the texels, which staircases them.
     view.setUint8(20, 0);
-    call("xatlasPackCharts", atlas, options);
+    // The charts are cut once and packed again at a lower density while the map comes out too large.
+    for (let texelsPerUnit = density, scale = 0; scale !== 1; texelsPerUnit *= scale) {
+      // Packing can grow the memory, which detaches earlier views of it.
+      new DataView(memory.buffer, options).setFloat32(8, texelsPerUnit, true);
+      call("xatlasPackCharts", atlas, options);
+      scale = shrink({ width: call("xatlasAtlas_getWidth", atlas), height: call("xatlasAtlas_getHeight", atlas) });
+    }
     if (call("xatlasAtlas_getAtlasCount", atlas) !== 1) throw new Error("@drawcall/mesh: xatlas packed the merged mesh into more than one atlas");
     let charts = 0;
     const unwrapped = meshes.map((_, m): Unwrapped => {
@@ -169,7 +189,7 @@ function remap(batch: BatchData, meshes: Unwrapped[], opened: number[], width: n
     for (let q = 0; q < 3; q++) {
       index.push(from.length);
       from.push(batch.index[3 * t + q]);
-      uvs.push((white[0] + 2) / width, (white[1] + 2) / height);
+      uvs.push((white[0] + WHITE / 2) / width, (white[1] + WHITE / 2) / height);
     }
   charts.push(...opened.map(() => -1));
   const pick = <T extends Float32Array | Uint16Array | Uint8Array>(array: T | null, itemSize: number, make: (length: number) => T): T | null => {
