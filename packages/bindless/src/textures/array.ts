@@ -52,7 +52,7 @@ export class ArrayTextures implements BindlessTextures {
     const compressed = isCompressed(source.format);
     // Uncompressed textures are stretched to the smallest power-of-two square that holds them, with every mip level;
     // nothing renders to compressed ones, so they keep their size and levels and share arrays only of that size. A
-    // sampler without mipmaps reads only the first level, so a layer holds only that.
+    // texture three gives no mip levels has only its first, so a layer holds only that.
     const size = 2 ** Math.ceil(Math.log2(Math.max(source.width, source.height)));
     const sampler = samplerOf(texture);
     const mipmapped = source.mipLevelCount > 1;

@@ -5,8 +5,8 @@ import { ResourceTableTextures, attachTable, tableOf } from "./textures/resource
 
 export interface BindlessOptions {
   /**
-   * Sampled textures a fragment shader keeps for everything else it reads, such as shadow maps and the environment,
-   * which texture arrays leave free. Defaults to 4.
+   * Textures and samplers a fragment shader keeps for everything else it reads, such as shadow maps and the
+   * environment, which texture arrays leave free. Defaults to 4.
    */
   reserve?: number;
   /**
@@ -31,8 +31,8 @@ export interface BindlessTextures {
   register(texture: Texture): number;
   /**
    * Let go of a registered texture, whose handle must not be sampled afterwards: resource tables free its memory, and
-   * texture arrays keep its layer for the next texture they hold, or free it with the layers above it when a material
-   * compiles. A texture array stays until `dispose`.
+   * texture arrays keep its layer for the next texture they hold, and a material's compile frees the free layers after
+   * the last one in use. A texture array stays until `dispose`.
    */
   release(handle: number): void;
   /**

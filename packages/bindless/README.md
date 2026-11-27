@@ -1,6 +1,6 @@
 # @drawcall/bindless
 
-Bindless textures for three.js `WebGPURenderer` and TSL. Register textures for handles, store the handles wherever a shader can read them, and sample by handle: one material draws with as many textures as it needs. Where the browser has WebGPU resource tables and the renderer runs on a device from `bindlessDevice()`, a handle indexes one; elsewhere textures share texture arrays grouped by format, size and sampler, and the same handle picks the array and layer.
+Bindless textures for three.js `WebGPURenderer` and TSL. Register textures for handles, store the handles wherever a shader can read them, and sample by handle: one material draws with as many textures as it needs. Where the browser has WebGPU resource tables and the renderer runs on a device from `bindlessDevice()`, a handle indexes one; elsewhere textures share texture arrays grouped by format, size, mip levels and sampler, and the same handle picks the array and layer.
 
 ```sh
 npm install @drawcall/bindless three
