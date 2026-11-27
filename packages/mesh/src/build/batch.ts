@@ -85,8 +85,10 @@ export class BatchBuilder {
           tangent.getW(source) * facing,
         );
       // Only the table samples textures and reads material IDs.
-      if (this.table) this.uv.push(uv ? uv.getX(source) : 0, uv ? uv.getY(source) : 0);
-      if (this.table) this.materialId.push(id);
+      if (this.table) {
+        this.uv.push(uv ? uv.getX(source) : 0, uv ? uv.getY(source) : 0);
+        this.materialId.push(id);
+      }
       // three multiplies colour and opacity by a vertex colour's four components, or by its three and 1.
       this.color.push(color?.getX(source) ?? 1, color?.getY(source) ?? 1, color?.getZ(source) ?? 1, color && color.itemSize === 4 ? color.getW(source) : 1);
       return target;

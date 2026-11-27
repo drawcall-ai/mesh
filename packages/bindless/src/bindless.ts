@@ -38,7 +38,7 @@ export interface BindlessTextures {
   release(handle: number): void;
   /**
    * The texture `handle` names, sampled at `uv` in a fragment shader, with its sampler's wrapping, filtering and
-   * anisotropy. With texture arrays, a material compiled before textures of a new format, size or sampler were
+   * anisotropy. With texture arrays, a material compiled before textures of a new format, size, mip levels or sampler were
    * registered samples them once it is compiled again, and building the node trims each array after its last layer in
    * use.
    */
@@ -90,7 +90,7 @@ export function bindless(renderer: Renderer, options: BindlessOptions = {}): Bin
   const table = made.tables ? tableOf(device) : undefined;
   const { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } = device.limits;
   const limit = Math.min(maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage);
-  if (!table && !(Number.isInteger(made.reserve) && made.reserve >= 0 && made.reserve < limit))
+  if (!(Number.isInteger(made.reserve) && made.reserve >= 0 && made.reserve < limit))
     throw new Error(`@drawcall/bindless: reserve ${made.reserve} must be a whole number below the ${limit} textures and samplers a shader may sample`);
   const textures = table ? new ResourceTableTextures(renderer, table) : new ArrayTextures(renderer, limit - made.reserve);
   perDevice.set(device, { renderer, textures, options: made });

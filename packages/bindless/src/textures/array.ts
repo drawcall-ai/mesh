@@ -130,7 +130,7 @@ export class ArrayTextures implements BindlessTextures {
     if (this.arrays.length >= this.maxArrays)
       throw new Error(
         `@drawcall/bindless: texture "${texture.name}" needs a texture array of its own (${key}), beyond the ${this.maxArrays} a shader may sample; ` +
-          "give textures fewer distinct formats, sizes and samplers, or lower `reserve`",
+          "give textures fewer distinct formats, sizes, mip levels and samplers, or lower `reserve`",
       );
     const gpu = this.arrayTexture(format, width, height, levels, FIRST_CAPACITY);
     const array: TextureArray = { key, format, width, height, levels, texture: gpu, node: textureNode(this.wrap(gpu, texture)), used: [] };

@@ -34,7 +34,7 @@ export class CachedMergedMeshLoader {
     const stored = await Promise.all(entries.map((entry) => entry.load()));
     const at = formats.indexOf(drawn);
     const bytes = stored[at];
-    if (bytes && stored.every((entry) => entry)) return new MergedMesh(await decode(bytes));
+    if (bytes && stored.every((bytes) => bytes !== undefined)) return new MergedMesh(await decode(bytes));
     const { build } = await import("./build/index.js");
     const built = await session(async (renderer) => build(await source(), renderer, formats));
     for (const [i, entry] of entries.entries()) if (stored[i] === undefined) await entry.save(await encode(built[i]));

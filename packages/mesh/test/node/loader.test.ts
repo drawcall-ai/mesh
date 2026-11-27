@@ -47,8 +47,9 @@ test("merges the table's materials into a draw per pipeline state and tangents, 
   expect(frost.material.transparent).toBe(true);
   expect(glass.material.type).toBe("MeshPhysicalMaterial");
   expect(glass.material.transparent).toBe(true);
-  // Two boxes of 12 triangles, a box of vertex colours, three instanced spheres of 168 triangles, the slab, the
-  // ground, four faces of the two-material box; the hidden box goes. The double-sided leaves are added both ways; the panel's sphere has 960.
+  // Two boxes of 12 triangles, a box of vertex colours, three instanced spheres of 168 triangles, the slab, the ground,
+  // four faces of the two-material box; the hidden box goes. The double-sided leaves are added both ways; the panel's
+  // sphere has 960.
   expect(triangles(table.geometry)).toBe(12 + 12 + 12 + 3 * 168 + 12 + 2 + 8);
   expect([leaf, tangentLeaf].map(({ geometry }) => triangles(geometry))).toEqual([4, 4]);
   expect(triangles(panel.geometry)).toBe(960);

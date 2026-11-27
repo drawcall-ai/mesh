@@ -29,7 +29,7 @@ export class MaterialTable {
   private registered: { renderer: Renderer; textures: BindlessTextures; byTexture: number[] } | null = null;
 
   constructor(
-    readonly materials: MaterialData[],
+    private readonly materials: MaterialData[],
     private compressed: CompressedTexture[],
   ) {
     this.slots = SLOTS.filter((slot) => materials.some((material) => material.maps[slot]));
