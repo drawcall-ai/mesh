@@ -83,7 +83,6 @@ try {
     }),
   ]);
   const mergedMs = performance.now() - started;
-  // Each room reflects itself.
   // Each room reflects itself, captured at eye height away from its lamp, which hangs over the room's centre.
   const reflections = inside.reflect(
     plan.rooms.map(({ box }) => ({
@@ -101,11 +100,11 @@ try {
   const lampIntensity = lamps[0]?.intensity ?? 0;
   scene.add(original, merged);
   let lampShare = 1;
-  /**
-   * The exposure indoors, as an eye adapts to the light there: inversely to what the sky and the lamps shed on the
-   * rooms, a lamp's candela at a couple of metres far more than the sky through the windows, and 15 by day at most.
-   */
-  const adapt = () => (places.inside.exposure = Math.min(15, 1 / (sky.intensity / 36 + (lampShare * lampIntensity) / 7.5)));
+  // The light on a room's walls: about 5 % of the sky's irradiance gets in through the windows, and a lamp gives its
+  // candela over the square of the 2 m to them. The exposure renders this much light as a well-lit room.
+  const [skyShare, lampDistance, wellLit] = [0.052, 2, 1.875];
+  /** The exposure indoors, as an eye adapts to the light there, and 15 by day at most. */
+  const adapt = () => (places.inside.exposure = Math.min(15, wellLit / (sky.intensity * skyShare + (lampShare * lampIntensity) / lampDistance ** 2)));
 
   /** The sun and sky at `hour`, rising in the east at 6 and setting in the west at 21, and the inside's sky light. */
   const daylight = (hour: number) => {
