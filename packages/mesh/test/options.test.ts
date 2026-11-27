@@ -16,7 +16,7 @@ test("resolves the bake option to what keys the cache, failing on options that d
     [{ outside: { radios: 1 } }, /bake\.outside has no option "radios"/],
     [{ inside: { radius: 1 } }, /bake\.inside has no option "radius"/],
     [{ outside: false }, /bake\.outside must be true or an object of options, got false/],
-    [{ inside: { lamps: false } }, /bake\.inside has no option "lamps"/],
+    [{ inside: { densty: 40 } }, /bake\.inside has no option "densty"/],
   ];
   for (const [bake, error] of mistaken) expect(() => resolveOptions(bake as BakeOptions)).toThrow(error);
 });
