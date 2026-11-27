@@ -46,7 +46,7 @@ AO darkens only indirect light, from hemisphere lights and the environment, the 
 
 ## Shade merged materials
 
-A table holds factors and textures, not nodes, so procedural shading has to be added after merging. Keep its parameters in the source material's `userData`, which must be JSON, and remove the nodes. The merged mesh lists each table material's `name` and `userData` by material ID, and the `materialId` node gives that ID per vertex. A node added to a merged material runs for every fragment of every table material it draws, so gate an expensive one on its material's parameter with `If`, which the fragments of other materials skip. The fragments that take it still pay its full cost, so keep such nodes few and cheap.
+A table holds factors and textures, not nodes, so procedural shading has to be added after merging. Keep its parameters in the source material's `userData`, which must be JSON, and remove the nodes. The merged mesh lists each table material's `name` and `userData` by material ID, and the `materialId` node gives that ID per vertex. A node added to a merged material runs for every fragment of every table material it draws, so gate an expensive one on its material's parameter with `If`, which the fragments of other materials skip. The fragments that take it still pay its full cost, and one larger shader shades every fragment of the draw, so a costly node can make a wide view where everything is drawn somewhat slower than the source's own materials, though the draw count falls: keep such nodes few and cheap.
 
 ```ts
 import { MergedMaterial, materialId } from "@drawcall/mesh";

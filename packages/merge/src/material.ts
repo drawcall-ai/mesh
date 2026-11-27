@@ -1,6 +1,14 @@
 import { bindless, type BindlessTextures } from "@drawcall/bindless";
 import { Fn, attribute, float, mix, normalMap, positionLocal, storage, uint, uv, vec2, vec3, vec4 } from "three/tsl";
-import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, StorageBufferAttribute, type Renderer, type CompressedTexture, type Node, type StorageBufferNode } from "three/webgpu";
+import {
+  MeshBasicNodeMaterial,
+  MeshStandardNodeMaterial,
+  StorageBufferAttribute,
+  type Renderer,
+  type CompressedTexture,
+  type Node,
+  type StorageBufferNode,
+} from "three/webgpu";
 import { SLOTS, type MaterialData, type Slot } from "./data.ts";
 
 /** Each vertex's index into the material table: the source material it was drawn with, for nodes of your own. */
@@ -185,7 +193,16 @@ export class DepthMaterial extends MeshBasicNodeMaterial {
     const read = (name: keyof MergedMaterial, value: () => unknown) =>
       // Its own fields are set once by three's constructors, then read through to the merged material.
       Object.defineProperty(this, name, { enumerable: true, get: value, set: () => {} });
-    for (const name of ["positionNode", "maskNode", "alphaTestNode", "vertexColors", "polygonOffset", "polygonOffsetFactor", "polygonOffsetUnits", "version"] as const)
+    for (const name of [
+      "positionNode",
+      "maskNode",
+      "alphaTestNode",
+      "vertexColors",
+      "polygonOffset",
+      "polygonOffsetFactor",
+      "polygonOffsetUnits",
+      "version",
+    ] as const)
       read(name, () => source[name]);
     // Alpha testing reads the colour's alpha; without it, the colour, and any costly shading added to it, would only
     // be computed for nothing.
