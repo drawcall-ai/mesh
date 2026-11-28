@@ -1,11 +1,11 @@
 import type { MergedMesh } from "@drawcall/mesh";
-import { Color, DirectionalLight, HemisphereLight, type Scene } from "three/webgpu";
+import { Color, DirectionalLight, HemisphereLight, MathUtils, type Scene } from "three/webgpu";
 import { SKY } from "./house.ts";
 
-/** Sine of `angle` degrees: the height of a sun that far above the horizon. */
-const degrees = (angle: number) => Math.sin((angle * Math.PI) / 180);
+/** The height of a sun `angle` degrees above the horizon, the sine of its elevation. */
+const heightAt = (angle: number) => Math.sin(MathUtils.degToRad(angle));
 /** Civil twilight: the sun 6° below the horizon. */
-const TWILIGHT = degrees(6);
+const TWILIGHT = heightAt(6);
 /** About 0.7 lux of moonlight, of the noon sky's 10 000. */
 const MOONLIGHT = 0.00007;
 /** The sky's and the sun's light at noon, which the exposure outside renders as it is: the sun near the sky. */
@@ -61,10 +61,9 @@ export class Daylight {
     // its light. The sky round it warms just above the horizon, but not its light, which keeps shadows cool, and turns
     // to moonlight once the sun is 6° below the horizon, blue all the way.
     sun.color.copy(new Color("#ffb070").lerp(new Color("white"), Math.min(1, up * 2.5)));
-    const setting = Math.min(1, Math.max(0, (height - degrees(-0.8)) / (degrees(5) - degrees(-0.8))));
-    sun.intensity = NOON.sun * setting * setting * (3 - 2 * setting);
-    const warm = Math.max(0, 1 - Math.abs(height - degrees(3.5)) / degrees(3.5));
-    const night = Math.min(1, Math.max(0, -height / TWILIGHT));
+    sun.intensity = NOON.sun * MathUtils.smoothstep(height, heightAt(-0.8), heightAt(5));
+    const warm = Math.max(0, 1 - Math.abs(height - heightAt(3.5)) / heightAt(3.5));
+    const night = MathUtils.clamp(-height / TWILIGHT, 0, 1);
     sky.color.copy(SKY_COLOR).lerp(MOON_COLOR, night);
     sky.groundColor.copy(GROUND_COLOR).lerp(NIGHT_GROUND, night);
     const day = Math.max(MOONLIGHT, height > 0 ? Math.min(1, 0.04 + 1.5 * height) : 0.04 * 100 ** (height / TWILIGHT));
@@ -84,15 +83,16 @@ export class Daylight {
 
   /**
    * The exposures, adapted to the light where the eye stands from what they are at noon, part of the way, as auto
-   * exposure does, so that dusk and night look darker.
+   * exposure does, so that dusk and night look darker; indoors at most 7 stops past noon's, as auto exposure clamps its
+   * range: an unlit room at night stays dark rather than showing its windows as a day's sky.
    */
   private adapt(): void {
     const { sky, sun, exposures } = this;
     const lit = (this.lampShare * this.lamp) / LAMP_DISTANCE ** 2;
-    const adapted = (light: number, atNoon: number, exposure = WELL_LIT / atNoon) => exposure * (atNoon / light) ** 0.7;
+    const adapted = (light: number, atNoon: number, exposure = WELL_LIT / atNoon, stops = 7) => exposure * Math.min((atNoon / light) ** 0.7, 2 ** stops);
     exposures.inside.merged = adapted(sky.intensity * SKY_SHARE + lit, NOON.sky * SKY_SHARE);
     exposures.inside.original = adapted(sky.intensity + lit, NOON.sky);
     // Outside, the light on the ground: the sky's, and the sun's by its height.
-    exposures.outside.merged = exposures.outside.original = adapted(sky.intensity + sun.intensity * Math.max(0, this.height), NOON.sky + NOON.sun, 1);
+    exposures.outside.merged = exposures.outside.original = adapted(sky.intensity + sun.intensity * Math.max(0, this.height), NOON.sky + NOON.sun, 1, Infinity);
   }
 }
