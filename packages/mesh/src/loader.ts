@@ -32,11 +32,10 @@ export interface CachedMeshLoaderOptions {
 
 /**
  * Merges a static scene into as few draws as its materials allow, optionally with baked light, AO outside or an
- * inside's sky light and lamps, stored
- * in @drawcall/cache keyed by the source function and the bake options: its geometry, and its textures as image files,
- * which each page block-compresses on its GPU, BC7 or ASTC 4x4. The cache plugin warms each literal
- * `new CachedMeshLoader().loadAsync({ ... })` in Node, so browsers read the merged mesh without running the source; a
- * browser that misses merges it for itself.
+ * inside's sky light and lamps, stored in @drawcall/cache keyed by the source function and the bake options: its
+ * geometry, and its textures as image files, which each page block-compresses on its GPU, BC7 or ASTC 4x4. The cache
+ * plugin warms each literal `new CachedMeshLoader().loadAsync({ ... })` in Node, so browsers read the merged mesh
+ * without running the source; a browser that misses merges it for itself.
  */
 export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** Where the loader runs. */
