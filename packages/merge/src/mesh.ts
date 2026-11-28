@@ -25,7 +25,7 @@ import {
   type UniformNode,
 } from "three/webgpu";
 import { DepthMaterial, MaterialTable, MergedMaterial, type Interior } from "./material.ts";
-import { Reflections, type ReflectionCapture } from "./reflections.ts";
+import { Reflections, type ReflectionCapture, type ReflectionOptions } from "./reflections.ts";
 import { type BlockFormat, type DrawnBatch, type LightMap, type MergedData, type TextureData } from "./data.ts";
 
 /** The name and `userData` a source material had, by material ID. */
@@ -140,10 +140,10 @@ export class MergedMesh extends Group {
    * in each room's box, at its centre or where it says, one a frame from the next frame it draws in, each fragment reflecting the box that
    * holds it, or the nearest, projected onto that box so that reflections line up with its walls.
    */
-  reflect(captures: ReflectionCapture[]): Reflections {
+  reflect(captures: ReflectionCapture[], options?: ReflectionOptions): Reflections {
     if (!this.interior) throw new Error("@drawcall/mesh: only a mesh baked with bake: { inside } reflects its rooms");
     this.reflections?.dispose();
-    const reflections = (this.reflections = new Reflections(this, captures));
+    const reflections = (this.reflections = new Reflections(this, captures, options));
     if (this.first) reflections.watch(this.first);
     this.traverse((node) => {
       if (node instanceof Mesh && node.material instanceof MergedMaterial) node.material.needsUpdate = true;

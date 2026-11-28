@@ -139,13 +139,19 @@ test("reflects the rooms the last reflect gives, its materials compiling again",
   const stage = new Scene().add(merged);
   const camera = new PerspectiveCamera();
   const keys = [material.customProgramCacheKey()];
-  const sets: ReflectionCapture[][] = [[{ box: [-2, 0, -2, 2, 2, 2], position: [1, 1.5, 1] }], []];
+  // Twenty rooms, more than the 16 textures a shader may bind on many devices, share one texture.
+  const rooms = Array.from({ length: 20 }, (_, i): ReflectionCapture => ({ box: [i, 0, 0, i + 1, 1, 1] }));
+  const sets: ReflectionCapture[][] = [[{ box: [-2, 0, -2, 2, 2, 2], position: [1, 1.5, 1] }], rooms];
+  const device = deviceOf(renderer);
   for (const captures of sets) {
     merged.reflect(captures);
     keys.push(material.customProgramCacheKey());
+    device.pushErrorScope("validation");
     await renderer.compileAsync(stage, camera);
+    expect(await device.popErrorScope()).toBeNull();
   }
   expect(new Set(keys).size).toBe(3);
+  expect(() => merged.reflect([])).toThrow(/at least one room/);
   expect(() => merged.reflect([{ box: [0, 0, 0, 1, 1, 1], position: [2, 0, 0] }])).toThrow(/position must be \[x, y, z\] in its box/);
   merged.dispose();
 });

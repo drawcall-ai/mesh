@@ -1,6 +1,6 @@
 export { MergedMesh, type MaterialInfo } from "./mesh.ts";
 export { MergedMaterial, materialId } from "./material.ts";
-export { Reflections, type ReflectionCapture } from "./reflections.ts";
+export { Reflections, type ReflectionCapture, type ReflectionOptions } from "./reflections.ts";
 export {
   blockFormatOf,
   channelsOf,
