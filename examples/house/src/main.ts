@@ -118,14 +118,14 @@ try {
    * exposure does, so that dusk and night look darker, and indoors at most as for a room under its lamp. The original's rooms
    * take the whole sky, as nothing shades them.
    */
+  let sunHeight = 1;
   const adapt = () => {
     const [lamp, lit] = [lampIntensity / lampDistance ** 2, (lampShare * lampIntensity) / lampDistance ** 2];
     const adapted = (light: number, atNoon: number, exposure = wellLit / atNoon) => exposure * (atNoon / light) ** 0.7;
     exposures.inside.merged = adapted(Math.max(sky.intensity * skyShare + lit, lamp), noon.sky * skyShare);
     exposures.inside.original = adapted(Math.max(sky.intensity + lit, lamp), noon.sky);
     // Outside, the light on the ground: the sky's, and the sun's by its height.
-    const sunHeight = Math.max(0, sun.position.clone().normalize().y);
-    exposures.outside.merged = exposures.outside.original = adapted(sky.intensity + sun.intensity * sunHeight, noon.sky + noon.sun, 1);
+    exposures.outside.merged = exposures.outside.original = adapted(sky.intensity + sun.intensity * Math.max(0, sunHeight), noon.sky + noon.sun, 1);
   };
 
   /**
@@ -135,21 +135,25 @@ try {
    */
   const daylight = (hour: number) => {
     const turn = ((hour - 6) / 15) * Math.PI;
-    const height = Math.sin(turn);
+    const height = (sunHeight = Math.sin(turn));
     const up = Math.max(0, height);
+    const degrees = (angle: number) => Math.sin((angle * Math.PI) / 180);
+    // Its shadows from at least 9.5° up, which the shadow camera frames.
     sun.position.set(-Math.cos(turn) * 22, 4 + up * 24, 9 + up * 4);
-    // A low sun turns orange, as bright as at noon but for its last degree and a half: the light on surfaces facing it falls
-    // with its height already. The sky round it warms near sunset, but not its light, which keeps shadows cool, and
-    // turns to moonlight once the sun is 6° below the horizon.
+    // A low sun turns orange and fades over its last 5°, its disc setting about 0.8° below the horizon, as the air bends
+    // its light. The sky round it warms just above the horizon, but not its light, which keeps shadows cool, and turns
+    // to moonlight once the sun is 6° below the horizon, blue all the way.
     sun.color.copy(new Color("#ffb070").lerp(new Color("white"), Math.min(1, up * 2.5)));
-    // Its disc sets about 0.8° below the horizon, as the air bends its light.
-    sun.intensity = noon.sun * Math.min(1, Math.max(0, (height + Math.sin(Math.PI / 216)) / Math.sin(Math.PI / 120)));
-    const twilight = Math.sin(Math.PI / 30);
-    const warm = height >= 0 ? 1 - Math.min(1, height * 4) : Math.max(0, 1 + height / twilight);
+    const setting = Math.min(1, Math.max(0, (height - degrees(-0.8)) / (degrees(5) - degrees(-0.8))));
+    sun.intensity = noon.sun * setting * setting * (3 - 2 * setting);
+    const twilight = degrees(6);
+    const warm = Math.max(0, 1 - Math.abs(height - degrees(3.5)) / degrees(3.5));
     const night = Math.min(1, Math.max(0, -height / twilight));
     sky.color.copy(skyColor).lerp(moonColor, night);
     sky.groundColor.copy(groundColor).lerp(nightGround, night);
-    const day = Math.max(0.00007, height > 0 ? Math.min(1, 0.04 + 1.5 * height) : 0.04 * 100 ** (height / twilight));
+    // About 0.7 lux of moonlight, of the noon sky's 10 000.
+    const moonlight = 0.00007;
+    const day = Math.max(moonlight, height > 0 ? Math.min(1, 0.04 + 1.5 * height) : 0.04 * 100 ** (height / twilight));
     sky.intensity = noon.sky * day;
     scene.environmentIntensity = 0.8 * day;
     // The sky as bright as its light, which the exposure indoors at night would otherwise blow out.
