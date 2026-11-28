@@ -59,9 +59,13 @@ const sun = new DirectionalLight();
 sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
 Object.assign(sun.shadow.camera, { left: -19, right: 19, top: 19, bottom: -19, near: 1, far: 70 });
-/** The sky's light by day, and by night, moonlit. */
-const [skyColor, moonColor] = [new Color("#dbe6f5"), new Color("#4a5a80")];
-const sky = new HemisphereLight(skyColor, "#5b5140");
+/**
+ * The sky's light by day, and by night, moonlit, blue at about the same luminance, which the sky's intensity dims; and
+ * the ground's, dark blue by night.
+ */
+const [skyColor, moonColor] = [new Color("#dbe6f5"), new Color().setRGB(0.58, 0.78, 1.3)];
+const [groundColor, nightGround] = [new Color("#5b5140"), new Color("#1a2238")];
+const sky = new HemisphereLight(skyColor, groundColor);
 scene.add(sun, sky);
 
 try {
@@ -111,37 +115,41 @@ try {
   const noon = { sky: SKY, sun: 0.9 * SKY };
   /**
    * The exposures, adapted to the light where the eye stands from what they are at noon, part of the way, as auto
-   * exposure does, so that dusk and night look darker, and at most as for a room under its lamp. The original's rooms
+   * exposure does, so that dusk and night look darker, and indoors at most as for a room under its lamp. The original's rooms
    * take the whole sky, as nothing shades them.
    */
   const adapt = () => {
     const [lamp, lit] = [lampIntensity / lampDistance ** 2, (lampShare * lampIntensity) / lampDistance ** 2];
-    const adapted = (light: number, atNoon: number, exposure = wellLit / atNoon) => exposure * (atNoon / Math.max(light, lamp)) ** 0.7;
-    exposures.inside.merged = adapted(sky.intensity * skyShare + lit, noon.sky * skyShare);
-    exposures.inside.original = adapted(sky.intensity + lit, noon.sky);
-    exposures.outside.merged = exposures.outside.original = adapted(sky.intensity + sun.intensity, noon.sky + noon.sun, 1);
+    const adapted = (light: number, atNoon: number, exposure = wellLit / atNoon) => exposure * (atNoon / light) ** 0.7;
+    exposures.inside.merged = adapted(Math.max(sky.intensity * skyShare + lit, lamp), noon.sky * skyShare);
+    exposures.inside.original = adapted(Math.max(sky.intensity + lit, lamp), noon.sky);
+    // Outside, the light on the ground: the sky's, and the sun's by its height.
+    const sunHeight = Math.max(0, sun.position.clone().normalize().y);
+    exposures.outside.merged = exposures.outside.original = adapted(sky.intensity + sun.intensity * sunHeight, noon.sky + noon.sun, 1);
   };
 
   /**
    * The sun and sky at `hour`, rising in the east at 6 and setting in the west at 21, and the inside's sky light: the
    * sky dims as the sun sinks, to 4 % at sunset, then through civil twilight, the sun 6° below the horizon, a hundred
-   * times more, to a moonlit night's couple of lux.
+   * times more, to a moonlit night's lux or so.
    */
   const daylight = (hour: number) => {
     const turn = ((hour - 6) / 15) * Math.PI;
     const height = Math.sin(turn);
     const up = Math.max(0, height);
     sun.position.set(-Math.cos(turn) * 22, 4 + up * 24, 9 + up * 4);
-    // A low sun turns orange, as bright as at noon but for its last few degrees: the light on surfaces facing it falls
+    // A low sun turns orange, as bright as at noon but for its last degree and a half: the light on surfaces facing it falls
     // with its height already. The sky round it warms near sunset, but not its light, which keeps shadows cool, and
     // turns to moonlight once the sun is 6° below the horizon.
     sun.color.copy(new Color("#ffb070").lerp(new Color("white"), Math.min(1, up * 2.5)));
-    sun.intensity = noon.sun * Math.min(1, up * 10);
+    // Its disc sets about 0.8° below the horizon, as the air bends its light.
+    sun.intensity = noon.sun * Math.min(1, Math.max(0, (height + Math.sin(Math.PI / 216)) / Math.sin(Math.PI / 120)));
     const twilight = Math.sin(Math.PI / 30);
     const warm = height >= 0 ? 1 - Math.min(1, height * 4) : Math.max(0, 1 + height / twilight);
     const night = Math.min(1, Math.max(0, -height / twilight));
     sky.color.copy(skyColor).lerp(moonColor, night);
-    const day = Math.max(0.0002, height > 0 ? Math.min(1, 0.04 + 1.5 * height) : 0.04 * 100 ** (height / twilight));
+    sky.groundColor.copy(groundColor).lerp(nightGround, night);
+    const day = Math.max(0.00007, height > 0 ? Math.min(1, 0.04 + 1.5 * height) : 0.04 * 100 ** (height / twilight));
     sky.intensity = noon.sky * day;
     scene.environmentIntensity = 0.8 * day;
     // The sky as bright as its light, which the exposure indoors at night would otherwise blow out.
@@ -346,8 +354,12 @@ try {
     $(group).addEventListener("click", (event) => event.target instanceof HTMLButtonElement && pick(event.target.dataset[key] ?? ""));
     return pick;
   };
-  choose("show", "show", (value) => (view = value as View))("merged");
-  choose("camera", "camera", (value) => go(value as Place))("outside");
+  choose("show", "show", (value) => {
+    if (value === "merged" || value === "original" || value === "baked") view = value;
+  })("merged");
+  choose("camera", "camera", (value) => {
+    if (value === "outside" || value === "inside") go(value);
+  })("outside");
   const slider = (id: string, apply: (value: number) => string) => {
     const input = $(id);
     if (!(input instanceof HTMLInputElement)) throw new Error(`#${id} is not an input`);
