@@ -2,8 +2,6 @@ import { bvhOf, type BVH } from "./bvh.ts";
 import type { LightData } from "@drawcall/merge";
 import type { Occluders } from "./occluders.ts";
 
-/** Rays per point, cosine-weighted over the hemisphere around its normal, by default. */
-const RAYS = 128;
 /** Points per dispatch, so that no single dispatch runs long enough for a GPU watchdog to reset the device. */
 const CHUNK = 1 << 16;
 /** Points per set of GPU buffers, which bounds the memory a trace takes. */
@@ -15,7 +13,7 @@ const WORKGROUP = 64;
 const SHADOWS = 16;
 
 const SHADER = /* wgsl */ `
-struct Params { first: u32, count: u32, radius: f32, offset: f32, lights: u32, near: f32, rays: u32, ao: f32, contact: f32 }
+struct Params { first: u32, count: u32, reach: f32, offset: f32, lights: u32, near: f32, rays: u32, contact: f32 }
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> bounds: array<f32>;
@@ -29,7 +27,8 @@ struct Params { first: u32, count: u32, radius: f32, offset: f32, lights: u32, n
 // its size.
 @group(0) @binding(6) var<storage, read> shades: array<vec4f>;
 @group(0) @binding(7) var<storage, read> lights: array<vec4f>;
-// Per triangle in leaf order and side, front then back, the lamps' irradiance it gathered and its sky's.
+// Per triangle in leaf order and side, front then back, two vec4s: the lamps' irradiance it gathered and its sky's;
+// and the directions its sky's light leaves for the sky, each weighted by the light.
 @group(0) @binding(8) var<storage, read> gathered: array<vec4f>;
 
 fn vertex(t: u32, c: u32) -> vec3f {
@@ -154,19 +153,21 @@ fn ray(r: u32) -> vec3f {
   return vec3f(sqrt(u) * cos(angle), sqrt(u) * sin(angle), sqrt(1.0 - u));
 }
 
-// What the ray along direction from origin meets within the radius: nothing (0), a surface (1), with the diffuse
-// share of the lamps' and the sky's light it gathered on the side met, or the inside of a solid (2); and how far.
-struct Met { kind: u32, light: vec3f, sky: f32, distance: f32 }
+// What the ray along direction from origin meets within its reach: nothing (0), a surface (1), with the diffuse
+// share of the lamps' and the sky's light it gathered on the side met and of the directions that light left by, or
+// the inside of a solid (2); and how far.
+struct Met { kind: u32, light: vec3f, sky: f32, leaving: vec3f, distance: f32 }
 
 fn met(origin: vec3f, direction: vec3f, key: vec2u) -> Met {
-  let hit = nearest(origin, direction, params.radius, key);
-  if (hit.x > params.radius) { return Met(0u, vec3f(0.0), 0.0, hit.x); }
-  if (hit.y > 0.0) { return Met(2u, vec3f(0.0), 0.0, hit.x); }
+  let hit = nearest(origin, direction, params.reach, key);
+  if (hit.x > params.reach) { return Met(0u, vec3f(0.0), 0.0, vec3f(0.0), hit.x); }
+  if (hit.y > 0.0) { return Met(2u, vec3f(0.0), 0.0, vec3f(0.0), hit.x); }
   let t = bitcast<u32>(hit.z);
   let face = cross(vertex(t, 1u) - vertex(t, 0u), vertex(t, 2u) - vertex(t, 0u));
-  let light = gathered[2u * t + select(0u, 1u, dot(face, direction) > 0.0)];
+  let side = 4u * t + select(0u, 2u, dot(face, direction) > 0.0);
   let shade = shades[t].rgb;
-  return Met(1u, light.rgb * shade, light.w * (shade.r + shade.g + shade.b) / 3.0, hit.x);
+  let grey = (shade.r + shade.g + shade.b) / 3.0;
+  return Met(1u, gathered[side].rgb * shade, gathered[side].w * grey, gathered[side + 1u].xyz * grey, hit.x);
 }
 
 @compute @workgroup_size(${WORKGROUP})
@@ -193,17 +194,19 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let tangent = cos(angle) * x + sin(angle) * y;
   let frame = mat3x3f(tangent, cross(normal, tangent), normal);
   // The sky's radiance is 1 / pi all round, so that each cosine-weighted ray leaving brings 1 / rays of its
-  // irradiance, and each meeting a surface what that surface reflects of the sky's light it gathered. Rays past the
-  // AO radius count as leaving: what lies beyond it is the scene's environment.
+  // irradiance, and each meeting a surface what that surface reflects of the sky's light it gathered; and the
+  // directions the light finally leaves by, the ray's own or those the surface's light left by.
   var open = 0.0;
   var far = 0.0;
   var near = 0.0;
   var back = 0.0;
   var bounced = vec3f(0.0);
+  var leaving = vec3f(0.0);
   for (var r = 0u; r < params.rays; r++) {
     let direction = normalize(frame * ray(r));
     let m = met(origin, direction, vec2u(i, r));
-    let sky = select(m.sky, 1.0, m.kind == 0u || (m.kind == 1u && m.distance > params.ao));
+    let sky = select(m.sky, 1.0, m.kind == 0u);
+    leaving += select(m.leaving, direction, m.kind == 0u);
     let past = m.kind != 2u && m.distance > params.contact;
     open += select(0.0, 1.0, past);
     far += select(0.0, sky, past);
@@ -214,7 +217,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let rays = f32(params.rays);
   traced[3u * i] = vec4f(direct(origin, normal, vec2u(i, 0u), params.near), select(open / rays, -1.0, back / rays >= ${HIDDEN}));
   traced[3u * i + 1u] = vec4f(bounced / rays, far / rays);
-  traced[3u * i + 2u] = vec4f(near / rays, 0.0, 0.0, 0.0);
+  traced[3u * i + 2u] = vec4f(near / rays, leaving / rays);
 }
 `;
 
@@ -224,15 +227,31 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
  * that meet nothing nearer than the contact distance, NaN for a side inside a solid, as most of its rays meet back
  * faces first; the lamps' irradiance bounced off the occluders' diffuse colours, as many times as `gather` gathered it,
  * then the irradiance of a uniform sky of irradiance 1 those open rays bring, leaving or bounced off what they meet;
- * and the sky's irradiance the other rays bring, bounced off what they meet nearer.
+ * the sky's irradiance the other rays bring, bounced off what they meet nearer; and the sum of the directions the sky's
+ * light reaching the point left the scene by, x, y and z, each weighted by its share of that irradiance.
  */
-export const AT = { direct: 0, open: 3, bounced: 4, far: 7, near: 8 } as const;
+export const AT = { direct: 0, open: 3, bounced: 4, far: 7, near: 8, leaving: 9 } as const;
 /** Values per point of a trace (see AT). */
 export const TRACED = 12;
 
+/** How a `Tracer` traces, its distances in the scene's units. */
+export interface Tracing {
+  /** How far rays reach, as far as the occluders span, past which they leave for the sky. */
+  reach: number;
+  /** How near occluders cast contact shadows, which trace apart from farther light (see AT). */
+  contact: number;
+  /** How far off its surface a point traces, so as not to meet its own surface. */
+  offset: number;
+  lights: LightData[];
+  /** How far across a lamp is that has no size of its own, which softens its shadows. */
+  lamp: number;
+  /** Rays per point, by default. */
+  rays: number;
+}
+
 /**
- * Traces among occluding triangles on a WebGPU device, from points over the hemisphere around each one's normal, within
- * a radius, everything that reaches them at once (see AT). Until `destroy`.
+ * Traces among occluding triangles on a WebGPU device, from points over the hemisphere around each one's normal,
+ * everything that reaches them at once (see AT). Until `destroy`.
  */
 export class Tracer {
   private readonly pipeline: GPUComputePipeline;
@@ -241,33 +260,25 @@ export class Tracer {
   private readonly scene: GPUBuffer[];
   /** Per triangle in leaf order its mean diffuse colour. */
   private readonly reflectance: Float32Array;
+  /** Per triangle in leaf order whether it is double-sided, its back a surface in view rather than a solid's inside. */
+  private readonly twoSided: Uint8Array;
 
   constructor(
     private readonly device: GPUDevice,
     { triangles, coverage, albedo }: Occluders,
-    /** How far rays reach, beyond which they meet the sky. */
-    private readonly radius: number,
-    /** How far occluders block the sky, beyond which they count as the scene's environment. */
-    private readonly ao: number,
-    /** How near occluders cast contact shadows, which trace apart from farther light, to blur less (see AT). */
-    private readonly contact: number,
-    /** How far off its surface a point traces, so as not to meet its own surface. */
-    private readonly offset: number,
-    private readonly lights: LightData[] = [],
-    /** How far across a lamp is that has no size of its own, which softens its shadows. */
-    lamp = 0,
-    /** Rays per point. */
-    private readonly rays = RAYS,
+    private readonly tracing: Tracing,
   ) {
+    const { lights, lamp } = tracing;
     const bvh = (this.bvh = bvhOf(triangles));
     const shades = new Float32Array(bvh.order.length * 4);
     bvh.order.forEach((t, i) => shades.set([...albedo.subarray(3 * t, 3 * t + 3), coverage[t]], 4 * i));
     this.reflectance = Float32Array.from(bvh.order, (t) => (albedo[3 * t] + albedo[3 * t + 1] + albedo[3 * t + 2]) / 3);
+    this.twoSided = Uint8Array.from(bvh.order, (t) => (coverage[t] < 0 ? 1 : 0));
     const lit = lights.flatMap(({ position, color, distance, decay, direction, cone, size }) => [
       ...[...position, distance, ...color, decay],
       ...[...direction, cone[0], cone[1], size ?? lamp, 0, 0],
     ]);
-    const buffers = [bvh.bounds, bvh.links, bvh.triangles, shades, Float32Array.from(lit), new Float32Array(bvh.order.length * 8)];
+    const buffers = [bvh.bounds, bvh.links, bvh.triangles, shades, Float32Array.from(lit), new Float32Array(bvh.order.length * 16)];
     this.scene = buffers.map((data) => {
       // A binding of vec4s takes at least 16 bytes, so a scene without occluders or lights binds zeros.
       const buffer = device.createBuffer({ size: Math.max(16, data.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -282,64 +293,71 @@ export class Tracer {
   }
 
   /**
-   * Gather light at each side of every occluder, at its centre, `bounces` times over, each time adding what rays bring
-   * back off the others, which every later trace then adds: the sky's, and the lights', lamps nearer than `near`
-   * counted from `near`, as few rays meet a surface right by a lamp, such as its shade, and each would bring back
-   * enough to stand out. The last round also adds the bounces beyond it, as a geometric series of its own bounce at the
-   * surface's reflectance, which white rooms are otherwise short of.
+   * Gather light at each side of every occluder that rays meet, its front and a double-sided one's back, at its
+   * centre, by `rays` rays, `bounces` times over, each time adding what rays bring back off the others, which every
+   * later trace then adds: the sky's, and the lights', lamps nearer than `near` counted from `near`, as few rays meet a
+   * surface right by a lamp, such as its shade, and each would bring back enough to stand out; and the directions the
+   * sky's light leaves by. The last round also adds the bounces beyond it, as a geometric series of its own bounce at
+   * the surface's reflectance, which white rooms are otherwise short of.
    */
-  async gather(bounces: number, near: number): Promise<void> {
+  async gather(bounces: number, near: number, rays: number): Promise<void> {
     const { triangles } = this.bvh;
     const count = triangles.length / 9;
-    const gathered = new Float32Array(count * 8);
-    const points = new Float32Array(count * 12);
+    const gathered = new Float32Array(count * 16);
+    // The sides gathering, each a triangle in leaf order times 2 plus its side, and their points.
+    const sides: number[] = [];
+    const points: number[] = [];
     for (let t = 0; t < count; t++) {
       const v = (c: number, k: number) => triangles[9 * t + 3 * c + k];
       const [ux, uy, uz, wx, wy, wz] = [0, 1, 2, 0, 1, 2].map((k, i) => v(i < 3 ? 1 : 2, k) - v(0, k));
       const n = [uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx];
       const length = Math.hypot(...n) || 1;
-      for (const side of [0, 1])
-        for (let k = 0; k < 3; k++) {
-          points[12 * t + 6 * side + k] = (v(0, k) + v(1, k) + v(2, k)) / 3;
-          points[12 * t + 6 * side + 3 + k] = ((side ? -1 : 1) * n[k]) / length;
-        }
-    }
-    for (let round = 0; round < bounces; round++) {
-      const traced = await this.trace(points, near);
-      const last = round === bounces - 1 && round > 0;
-      for (let i = 0; i < 2 * count; i++) {
-        const reflectance = Math.min(0.9, this.reflectance[i >> 1]);
-        const at = TRACED * i;
-        for (let k = 0; k < 4; k++) {
-          // A side inside a solid gathers nothing.
-          const value = Number.isNaN(traced[at + AT.open])
-            ? 0
-            : k < 3
-              ? traced[at + AT.direct + k] + traced[at + AT.bounced + k]
-              : traced[at + AT.far] + traced[at + AT.near];
-          const rest = last ? ((value - gathered[4 * i + k]) * reflectance) / (1 - reflectance) : 0;
-          gathered[4 * i + k] = value + rest;
-        }
+      const centre = [0, 1, 2].map((k) => (v(0, k) + v(1, k) + v(2, k)) / 3);
+      for (const side of this.twoSided[t] ? [0, 1] : [0]) {
+        sides.push(2 * t + side);
+        points.push(...centre, ...n.map((c) => ((side ? -1 : 1) * c) / length));
       }
+    }
+    const at = Float32Array.from(points);
+    for (let round = 0; round < bounces; round++) {
+      const traced = await this.trace(at, near, rays);
+      const last = round === bounces - 1 && round > 0;
+      sides.forEach((i, p) => {
+        const reflectance = Math.min(0.9, this.reflectance[i >> 1]);
+        const t = TRACED * p;
+        // The lamps' light, the sky's, and the directions it leaves by.
+        const values = [
+          ...[0, 1, 2].map((k) => traced[t + AT.direct + k] + traced[t + AT.bounced + k]),
+          traced[t + AT.far] + traced[t + AT.near],
+          ...[0, 1, 2].map((k) => traced[t + AT.leaving + k]),
+        ];
+        values.forEach((value, k) => {
+          // A side inside a solid gathers nothing.
+          const known = Number.isNaN(traced[t + AT.open]) ? 0 : value;
+          const g = 8 * i + k;
+          const rest = last ? ((known - gathered[g]) * reflectance) / (1 - reflectance) : 0;
+          gathered[g] = known + rest;
+        });
+      });
       this.device.queue.writeBuffer(this.scene[5], 0, gathered);
     }
   }
 
   /**
    * Per point of `points`, a point of a surface and its unit normal (x, y, z, nx, ny, nz each), traced off the surface
-   * along it, what reaches it (see AT), lamps nearer than `near` counted from `near`.
+   * along it, what reaches it (see AT), by `rays` rays each, lamps nearer than `near` counted from `near`.
    */
-  async trace(points: Float32Array, near = 0): Promise<Float32Array> {
+  async trace(points: Float32Array, near = 0, rays = this.tracing.rays): Promise<Float32Array> {
     const count = points.length / 6;
     const out = new Float32Array(count * TRACED);
     for (let first = 0; first < count; first += CALL)
-      out.set(await this.traceCall(points.slice(first * 6, Math.min(count, first + CALL) * 6), near), first * TRACED);
+      out.set(await this.traceCall(points.slice(first * 6, Math.min(count, first + CALL) * 6), near, rays), first * TRACED);
     for (let i = AT.open; i < out.length; i += TRACED) if (out[i] < 0) out[i] = NaN;
     return out;
   }
 
   /** What reaches each point of `points`, in one set of GPU buffers. */
-  private async traceCall(points: Float32Array<ArrayBuffer>, near: number): Promise<Float32Array> {
+  private async traceCall(points: Float32Array<ArrayBuffer>, near: number, rays: number): Promise<Float32Array> {
     const count = points.length / 6;
     if (!count) return new Float32Array(0);
     const { device } = this;
@@ -363,11 +381,11 @@ export class Tracer {
         const chunk = Math.min(CHUNK, count - first);
         const values = new ArrayBuffer(64);
         new Uint32Array(values, 0, 2).set([first, chunk]);
-        new Float32Array(values, 8, 2).set([this.radius, this.offset]);
-        new Uint32Array(values, 16, 1).set([this.lights.length]);
+        new Float32Array(values, 8, 2).set([this.tracing.reach, this.tracing.offset]);
+        new Uint32Array(values, 16, 1).set([this.tracing.lights.length]);
         new Float32Array(values, 20, 1).set([near]);
-        new Uint32Array(values, 24, 1).set([this.rays]);
-        new Float32Array(values, 28, 2).set([this.ao, this.contact]);
+        new Uint32Array(values, 24, 1).set([rays]);
+        new Float32Array(values, 28, 1).set([this.tracing.contact]);
         device.queue.writeBuffer(params, 0, values);
         const encoder = device.createCommandEncoder();
         const pass = encoder.beginComputePass();

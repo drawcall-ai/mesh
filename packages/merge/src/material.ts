@@ -1,6 +1,30 @@
 import { bindless, type BindlessTextures } from "@drawcall/bindless";
-import { Fn, attribute, diffuseContribution, float, mix, normalMap, positionLocal, select, storage, uint, uv, vec2, vec3, vec4 } from "three/tsl";
 import {
+  Fn,
+  attribute,
+  context,
+  diffuseColor,
+  diffuseContribution,
+  float,
+  materialEnvIntensity,
+  metalness,
+  mix,
+  modelWorldMatrix,
+  normalMap,
+  normalWorld,
+  positionLocal,
+  select,
+  specularColor,
+  specularF90,
+  storage,
+  uint,
+  uv,
+  vec2,
+  vec3,
+  vec4,
+} from "three/tsl";
+import {
+  EnvironmentNode,
   MeshBasicNodeMaterial,
   Node,
   MeshPhysicalNodeMaterial,
@@ -137,12 +161,13 @@ export class MaterialTable {
 
 /**
  * What a table batch receives of what was baked over its merged mesh, each null where it has none: AO, which dims the
- * scene's environment and ambient light as three's `aoMap` does; the baked light's irradiance, which adds to indirect
- * diffuse light as three's `lightMap` does, its occlusion baked in; and the reflection probes, which reflect in place of
- * the scene's environment in their boxes.
+ * scene's environment and ambient light as three's `aoMap` does, and its bent direction, along which the environment
+ * lights it; the baked light's irradiance, which adds to indirect diffuse light, its occlusion baked in; and the
+ * reflection probes, which reflect in place of the scene's environment in their boxes.
  */
 export interface Received {
   ao: Node<"float"> | null;
+  bent: Node<"vec3"> | null;
   light: Node<"vec3"> | null;
   probes: ProbeLighting | null;
 }
@@ -162,7 +187,7 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
     table: MaterialTable,
     state: Record<string, number | boolean>,
     vertexColors: boolean,
-    private readonly received: Received = { ao: null, light: null, probes: null },
+    private readonly received: Received = { ao: null, bent: null, light: null, probes: null },
   ) {
     super();
     const { alphaTested, maps, ...values } = state;
@@ -200,6 +225,12 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
     };
   }
 
+  override setupEnvironment(builder: NodeBuilder): EnvironmentNode | null {
+    const environment = super.setupEnvironment(builder);
+    const { bent } = this.received;
+    return environment && bent ? new SkyEnvironment(environment.envNode, bent) : environment;
+  }
+
   override setupLightingModel(): PhysicalLightingModel {
     const { light, probes } = this.received;
     return light || probes ? new BakedLighting(light, probes) : super.setupLightingModel();
@@ -217,7 +248,7 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
 }
 
 /** Whether `value` is a node of `type` as `builder` builds it. */
-function isNodeOf<T extends "vec3" | "float">(value: unknown, type: T, builder: NodeBuilder): value is Node<T> {
+function isNodeOf<T extends "vec2" | "vec3" | "float">(value: unknown, type: T, builder: NodeBuilder): value is Node<T> {
   return value instanceof Node && value.getNodeType(builder) === type;
 }
 
@@ -230,10 +261,48 @@ function contextNode<T extends "vec3" | "float">(builder: NodeBuilder, type: T, 
 }
 
 /**
+ * The scene's environment as it lights a surface with baked AO: its reflection as three's, and its light along the
+ * bent direction rather than the normal, blurred as widely as the directions the sky's light leaves by spread. Where
+ * they spread over the open hemisphere, as on an open surface, that is three's own irradiance; near a window, the sky
+ * the window shows, rather than the sky overhead along a floor's normal; and where a source's own ground blocks the
+ * environment's below the horizon, the sky alone, as that ground's own light bounces in through the AO.
+ */
+class SkyEnvironment extends EnvironmentNode {
+  constructor(
+    envNode: Node | null,
+    private readonly bent: Node<"vec3">,
+  ) {
+    super(envNode);
+  }
+
+  override setup(builder: NodeBuilder): ReturnType<EnvironmentNode["setup"]> {
+    const lighting: unknown = builder.context;
+    const irradiance = contextNode(builder, "vec3", "iblIrradiance");
+    // three's own irradiance, along the normal, set aside.
+    Reflect.set(Object(lighting), "iblIrradiance", vec3(0).toVar());
+    const set = super.setup(builder);
+    Reflect.set(Object(lighting), "iblIrradiance", irradiance);
+    // The PMREM three made of a texture environment, or the environment node itself.
+    const prefiltered: unknown = Reflect.get(this, "_pmremNode") ?? this.envNode;
+    if (!isNodeOf(prefiltered, "vec3", builder)) throw new Error("@drawcall/mesh: three's environment is no node of radiance");
+    // The directions spread over a hemisphere, cosine-weighted, are 2/3 alike: as rough as three's irradiance.
+    const alike = this.bent.length();
+    const direction = select(alike.greaterThan(1e-3), modelWorldMatrix.mul(vec4(this.bent, 0)).xyz.normalize(), normalWorld);
+    const level = alike.oneMinus().mul(3).clamp();
+    irradiance.addAssign(
+      context(prefiltered, { getUV: () => direction, getTextureLevel: () => level })
+        .mul(Math.PI)
+        .mul(materialEnvIntensity),
+    );
+    return set;
+  }
+}
+
+/**
  * Physical lighting with what was baked: inside a probe's box, the probe's reflection in place of the scene's
- * environment's, its sky's scaled by the scene's light at the fragment, the irradiance of its environment and ambient
- * lights, so that it follows the scene's sky; then the baked light, after AO, which its occlusion is baked into,
- * reflected diffusely.
+ * environment's, after AO, which its capture holds already, its sky's scaled by the scene's light at the fragment,
+ * the irradiance of its environment and ambient lights, so that it follows the scene's sky; then the baked light,
+ * after AO, which its occlusion is baked into, reflected diffusely as three reflects indirect diffuse light.
  */
 class BakedLighting extends PhysicalLightingModel {
   constructor(
@@ -245,23 +314,25 @@ class BakedLighting extends PhysicalLightingModel {
 
   override indirect(builder: NodeBuilder): void {
     const { light, probes } = this;
+    const reflected = vec3(0).toVar();
     if (probes) {
       const [radiance, environment, ambient] = ["radiance", "iblIrradiance", "irradiance"].map((name) => contextNode(builder, "vec3", name));
-      radiance.assign(select(probes.inside, probes.lamps.add(probes.sky.mul(environment.add(ambient))), radiance));
+      reflected.assign(probes.lamps.add(probes.sky.mul(environment.add(ambient))));
+      radiance.assign(select(probes.inside, vec3(0), radiance));
     }
     super.indirect(builder);
-    if (light) contextNode(builder, "vec3", "reflectedLight", "indirectDiffuse").addAssign(light.mul(diffuseContribution).div(Math.PI));
-  }
-
-  /** AO, except on a probe's reflection, whose capture holds its occlusion already, as the light map does. */
-  override ambientOcclusion(builder: NodeBuilder): void {
-    const { probes } = this;
-    if (!probes) return super.ambientOcclusion(builder);
-    const specular = contextNode(builder, "vec3", "reflectedLight", "indirectSpecular");
-    const reflected = vec3(0).toVar();
-    reflected.assign(specular);
-    super.ambientOcclusion(builder);
-    specular.assign(select(probes.inside, reflected, specular));
+    const { dfg, singleScatteringDielectric, multiScatteringDielectric } = this;
+    if (!isNodeOf(dfg, "vec2", builder) || !isNodeOf(singleScatteringDielectric, "vec3", builder) || !isNodeOf(multiScatteringDielectric, "vec3", builder))
+      throw new Error("@drawcall/mesh: three's lighting model has no scattering terms");
+    if (probes) {
+      // three's single scattering of a reflection, of the dielectric's and the metal's colour by metalness.
+      const scattered = mix(specularColor, diffuseColor.rgb, metalness).mul(dfg.x).add(specularF90.mul(dfg.y));
+      contextNode(builder, "vec3", "reflectedLight", "indirectSpecular").addAssign(select(probes.inside, reflected.mul(scattered), vec3(0)));
+    }
+    if (light) {
+      const diffuse = light.mul(diffuseContribution).mul(singleScatteringDielectric.add(multiScatteringDielectric).oneMinus()).div(Math.PI);
+      contextNode(builder, "vec3", "reflectedLight", "indirectDiffuse").addAssign(diffuse);
+    }
   }
 }
 

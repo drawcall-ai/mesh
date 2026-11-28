@@ -1,6 +1,7 @@
 import { type BakeInput, type BakedMap, type BatchData } from "@drawcall/merge";
 import { BackSide, DoubleSide } from "three/webgpu";
 import type { Baking } from "./options.ts";
+import { smoothed } from "./spatial.ts";
 import { blurred, mapOf, texelsOf } from "./texels.ts";
 import { occluders } from "./trace/occluders.ts";
 import { AT, TRACED, Tracer } from "./trace/tracer.ts";
@@ -16,19 +17,17 @@ const NEAR = 0.25;
 const LAMP = 0.05;
 /** How long the occluders are at most, each gathering light once, at its centre. */
 const GATHERED = 0.5;
-/** How far bounced light is blurred across, which varies slowly and its rays leave noisy. */
-const BOUNCE_BLUR = 0.3;
 /**
- * How far the lamps' direct light and AO's contact shadows are blurred across: the rays of neighbouring texels point
- * different ways, and the blur evens out their noise.
+ * How far the lamps' direct light and AO's contact shadows are blurred across, within each chart: the rays of
+ * neighbouring texels point different ways, and the blur evens out their noise.
  */
 const DIRECT_BLUR = 0.04;
 /**
- * How far the sky's light from beyond the contact distance is blurred across, which varies slowly, the openings
- * shedding it as large as they are, and few of whose rays find the openings in a dim room.
+ * How far light that varies slowly is smoothed across in space, across charts: the light bounced, and the sky's from
+ * beyond the contact distance, the openings shedding it as large as they are, whose rays few find in a dim room.
  */
-const SKY_BLUR = 0.3;
-/** How near occluders cast AO's contact shadows, kept sharp while the sky's light from farther is blurred. */
+const SMOOTH = 0.3;
+/** How near occluders cast AO's contact shadows, kept sharp while the sky's light from farther is smoothed. */
 const CONTACT = 0.5;
 
 /**
@@ -38,8 +37,10 @@ const CONTACT = 0.5;
  * their texels.
  */
 const SMALL = 4;
-/** Rays per point of a lit bake or AO of unbounded reach, where few may leave through a room's openings. */
-const FAR_RAYS = 512;
+/** Rays per point, of which few may leave through a room's openings. */
+const RAYS = 512;
+/** Rays per occluder gathering light, which every ray meeting it averages again. */
+const GATHER_RAYS = 128;
 /** Bounces of light: of the sky's and of the lamps', beyond which a series adds the rest. */
 const BOUNCES = 2;
 
@@ -48,15 +49,15 @@ const BOUNCES = 2;
  * asks for no AO and the source has no lights:
  *
  * - Light, where the source has lights: the irradiance of its point and spot lights, direct with soft shadows, and
- *   bounced, gathered at every occluder twice over and a series for the bounces beyond. Direct and bounced light are
- *   each blurred within each chart.
+ *   bounced, gathered at every occluder twice over and a series for the bounces beyond.
  * - AO, where asked: the share of a uniform sky's irradiance that reaches a point, directly or bounced off the
  *   surfaces as the lamps' light is, which three's AO multiplies the scene's environment and ambient light by, so that
- *   it follows whatever sky the scene has. Occluders beyond the radius, if any, count as the scene's environment. Its
- *   contact shadows are kept sharp, while the sky's light from farther, which few rays find in a dim room, is blurred.
+ *   it follows whatever sky the scene has; and the mean of the directions that light leaves the scene by, its bent
+ *   direction, along which the scene's environment lights the point. Its contact shadows are kept sharp, while the
+ *   sky's light from farther, which few rays find in a dim room, is smoothed.
  *
  * The meshes of small triangles, such as scans, take their values at their vertices, as `baked`, and the rest are
- * unwrapped into charts of the baked map, every texel bilinear filtering reads traced, then blurred and filled.
+ * unwrapped into charts of the baked map, every texel bilinear filtering reads traced, then smoothed and filled.
  * Double-sided batches bake each side, which the side drawn takes. Every opaque batch occludes, an alpha-tested one by
  * the share of each triangle `coverage` gives; transparent batches, and batches of materials kept as they are, pass
  * unchanged.
@@ -73,40 +74,38 @@ export async function bake(
   const density = baking.density * baking.unit;
   const opaque = batches.filter((batch) => !transparent(batch));
   const opaqueCoverage = batches.flatMap((batch, b) => (transparent(batch) ? [] : [coverage[b]]));
-  // Lit or unbounded, rays reach as far as the mesh spans, and leave it beyond.
   const extent = extentOf(opaque);
-  const radius = ao?.radius ? metres(ao.radius) : extent;
-  const reach = lit ? extent : radius;
-  const tracer = new Tracer(
-    device,
-    occluders(opaque, opaqueCoverage, albedo, metres(GATHERED)),
-    reach,
-    radius,
-    Math.min(radius, metres(CONTACT)),
-    metres(OFFSET),
+  const tracer = new Tracer(device, occluders(opaque, opaqueCoverage, albedo, metres(GATHERED)), {
+    reach: extent,
+    contact: metres(CONTACT),
+    offset: metres(OFFSET),
     lights,
-    metres(LAMP),
-    lit || !ao?.radius ? FAR_RAYS : undefined,
-  );
+    lamp: metres(LAMP),
+    rays: RAYS,
+  });
   try {
-    await tracer.gather(BOUNCES, metres(NEAR));
+    await tracer.gather(BOUNCES, metres(NEAR), GATHER_RAYS);
     // The receivers turned to face the way they show, if back-sided, and per triangle whether it takes values at its vertices.
     const receivers = opaque.filter((batch) => batch.materialId).map(turnedBack);
     const dense = receivers.map((batch) => denseTriangles(batch, SMALL / density));
-    // What is stored of what reaches a point: light, red, green and blue, then AO, of those baked.
-    const stored = [...(lit ? [0, 1, 2] : []), ...(ao ? [3] : [])];
-    const values = await vertexValues(receivers, dense, receivers.map(twoSided), stored.length, async (points) => {
+    const channels = (lit ? 3 : 0) + (ao ? 4 : 0);
+    const values = await vertexValues(receivers, dense, receivers.map(twoSided), channels, async (points) => {
       const traced = await tracer.trace(points);
-      return Float32Array.from({ length: (traced.length / TRACED) * stored.length }, (_, j) => {
-        const [i, k] = [Math.floor(j / stored.length), stored[j % stored.length]];
+      const out = new Float32Array((traced.length / TRACED) * channels);
+      for (let i = 0; i < traced.length / TRACED; i++) {
         const at = TRACED * i;
-        if (Number.isNaN(traced[at + AT.open])) return NaN;
-        return k === 3 ? traced[at + AT.far] + traced[at + AT.near] : traced[at + AT.direct + k] + traced[at + AT.bounced + k];
-      });
+        const leaving = [0, 1, 2].map((k) => traced[at + AT.leaving + k]);
+        const point = [
+          ...(lit ? [0, 1, 2].map((k) => traced[at + AT.direct + k] + traced[at + AT.bounced + k]) : []),
+          ...(ao ? sky(traced[at + AT.far] + traced[at + AT.near], leaving, traced[at + AT.far] + traced[at + AT.near]) : []),
+        ];
+        out.set(Number.isNaN(traced[at + AT.open]) ? point.map(() => NaN) : point, channels * i);
+      }
+      return out;
     });
     const valued = receivers.map((batch, b) => ({ ...batch, baked: values[b].front, bakedBack: values[b].back }));
     // AO is a block-compressed table texture with mip levels; light alone is seen up close, without them.
-    const unwrapped = await unwrap(valued, dense, receivers.map(twoSided), density, ao !== null);
+    const unwrapped = await unwrap(valued, dense, receivers.map(twoSided), density, ao);
     if (unwrapped.density < density)
       console.warn(
         `@drawcall/mesh: the baked map holds ${(unwrapped.density / baking.unit).toPrecision(3)} texels per metre rather than the ${baking.density} asked, to fit its largest size; shadows on large surfaces are softer`,
@@ -119,25 +118,51 @@ export async function bake(
       // A channel of what was traced, unknown inside a solid.
       const channel = (k: number) =>
         Float32Array.from({ length: count }, (_, i) => (Number.isNaN(traced[TRACED * i + AT.open]) ? NaN : traced[TRACED * i + k]));
-      const blur = (k: number, across: number) => blurred(texels, channel(k), Math.max(1, Math.round(metres(across) * unwrapped.density)));
-      const value = (k: number) => {
-        if (k < 3) {
-          // The lamps' direct light kept sharper than the bounced.
-          const [direct, bounced] = [blur(AT.direct + k, DIRECT_BLUR), blur(AT.bounced + k, BOUNCE_BLUR)];
-          return direct.map((v, i) => v + bounced[i]);
+      const sharp = (k: number) => blurred(texels, channel(k), Math.max(1, Math.round(metres(DIRECT_BLUR) * unwrapped.density)));
+      // What varies slowly, smoothed in space at once: the lamps' bounced light, and the sky's open share, the light its
+      // open rays bring, the light the others bring, and the directions it leaves by.
+      const slow = [
+        ...(lit ? [AT.bounced, AT.bounced + 1, AT.bounced + 2] : []),
+        ...(ao ? [AT.open, AT.far, AT.near, AT.leaving, AT.leaving + 1, AT.leaving + 2] : []),
+      ];
+      const smooth = smoothed(texels.points, slow.map(channel), metres(SMOOTH));
+      const slowly = (k: number) => smooth[slow.indexOf(k)];
+      const stored: Float32Array[] = [];
+      if (lit)
+        for (let k = 0; k < 3; k++) {
+          // The lamps' direct light kept sharp.
+          const [direct, bounced] = [sharp(AT.direct + k), slowly(AT.bounced + k)];
+          stored.push(direct.map((v, i) => v + bounced[i]));
         }
-        // The sky's light from beyond the contact distance as its sharp open share times the light its open rays
-        // bring each, which varies slowly and is blurred wide, as the ratio of the wide blurs.
-        const [open, far, wide, near] = [blur(AT.open, DIRECT_BLUR), blur(AT.far, SKY_BLUR), blur(AT.open, SKY_BLUR), blur(AT.near, SKY_BLUR)];
-        return open.map((v, i) => (wide[i] > 0 ? (v * far[i]) / wide[i] : 0) + near[i]);
-      };
-      map = { width: unwrapped.width, height: unwrapped.height, texels: mapOf(texels, stored.map(value)) };
+      if (ao) {
+        // The sky's light from beyond the contact distance as its sharp open share times the light its open rays bring
+        // each, which varies slowly, as the ratio of the smoothed.
+        const [open, wide, far, near] = [sharp(AT.open), slowly(AT.open), slowly(AT.far), slowly(AT.near)];
+        const leaving = [0, 1, 2].map((k) => slowly(AT.leaving + k));
+        const pointwise = Array.from({ length: 4 }, () => new Float32Array(count));
+        for (let i = 0; i < count; i++) {
+          const occlusion = (wide[i] > 0 ? (open[i] * far[i]) / wide[i] : 0) + near[i];
+          sky(occlusion, [leaving[0][i], leaving[1][i], leaving[2][i]], far[i] + near[i]).forEach((v, k) => (pointwise[k][i] = v));
+        }
+        stored.push(...pointwise);
+      }
+      map = { width: unwrapped.width, height: unwrapped.height, texels: mapOf(texels, stored) };
     }
     const baked = new Map(opaque.filter((batch) => batch.materialId).map((batch, b) => [batch, turnedBack(unwrapped.batches[b].batch)]));
-    return { batches: batches.map((batch) => baked.get(batch) ?? batch), baked: { light: lit, ao: ao !== null, map } };
+    return { batches: batches.map((batch) => baked.get(batch) ?? batch), baked: { light: lit, ao, map } };
   } finally {
     tracer.destroy();
   }
+}
+
+/**
+ * AO's stored values: `occlusion`, then the bent direction, the mean of the directions the sky's light leaves by, from
+ * their sum `leaving` over the light they carry, `carried`, whose length is how alike they are, 0 for none.
+ */
+function sky(occlusion: number, leaving: number[], carried: number): number[] {
+  const mean = leaving.map((v) => (carried > 1e-6 ? v / carried : 0));
+  const length = Math.hypot(...mean);
+  return [occlusion, ...mean.map((v) => (length > 1 ? v / length : v))];
 }
 
 /**

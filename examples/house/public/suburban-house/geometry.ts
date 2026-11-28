@@ -71,10 +71,11 @@ export class Parts {
   }
 
   add(material: THREE.Material, ...geometries: THREE.BufferGeometry[]): void {
+    const { wall } = this;
     for (const g of geometries) {
-      // In a wall, faces in its inner half that do not face out are seen from inside: the room sides of frames, sills
-      // and reveals.
-      const sides = this.wall === undefined ? [g, null] : seenFrom(g, (centre, normal) => centre.z < -this.wall! / 2 && normal.z < 0.5);
+      // In a wall, faces that face in, such as the glass's inner face, and those in its inner half that do not face
+      // out are seen from inside: the room sides of frames, sills and reveals.
+      const sides = wall === undefined ? [g, null] : seenFrom(g, (centre, normal) => normal.z < -0.5 || (centre.z < -wall / 2 && normal.z < 0.5));
       sides.forEach((side, inside) => {
         if (!side) return;
         const byMaterial = inside ? this.insideByMaterial : this.byMaterial;

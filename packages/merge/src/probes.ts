@@ -37,9 +37,9 @@ export interface ProbeLighting {
 
 /**
  * How far past its box a surface still takes a probe, as a share of the box's smallest side: the walls, floor and
- * ceiling of a room lie on its box.
+ * ceiling of a room lie on its box, and its windows' frames and glass in the wall's thickness beyond it.
  */
-const MARGIN = 0.02;
+const MARGIN = 0.25;
 
 /**
  * The baked reflection probes of a merged mesh, as its materials light by them: each fragment inside a probe's box
@@ -59,14 +59,19 @@ export class ProbeSet {
     const { boxes, positions, faces } = this.probes;
     const position = positionLocal.add(vec3(...origin));
     const merged = (direction: Node<"vec3">) => modelWorldMatrixInverse.mul(vec4(direction.transformDirection(cameraWorldMatrix), 0)).xyz.normalize();
-    // The probe of the first box that holds the fragment, or -1.
+    // The probe of the box nearest the fragment, if within its margin, or -1: a box that holds it is 0 away, and a
+    // window between two rooms takes the nearer's.
     const probe = Fn(() => {
       const found = int(-1).toVar();
+      const nearest = float(1e30).toVar();
       boxes.forEach((box, i) => {
         const margin = MARGIN * Math.min(box[3] - box[0], box[4] - box[1], box[5] - box[2]);
-        const [low, high] = [vec3(box[0] - margin, box[1] - margin, box[2] - margin), vec3(box[3] + margin, box[4] + margin, box[5] + margin)];
-        const held = position.greaterThanEqual(low).all().and(position.lessThanEqual(high).all());
-        If(found.lessThan(0).and(held), () => void found.assign(i));
+        const [low, high] = [vec3(box[0], box[1], box[2]), vec3(box[3], box[4], box[5])];
+        const away = low.sub(position).max(position.sub(high)).max(0).length();
+        If(away.lessThanEqual(margin).and(away.lessThan(nearest)), () => {
+          found.assign(i);
+          nearest.assign(away);
+        });
       });
       return found;
     })();

@@ -30,15 +30,17 @@ export interface MergedData {
 
 /**
  * What was baked over a merged mesh, which batches take from the baked maps at their `bakedUv` or at their vertices
- * as `baked`: the source's lights, as irradiance, red, green and blue, then AO, the share of a uniform sky's irradiance
- * that reaches a point, directly or off the surfaces, from 0 to 1 (open), each where it was baked. AO is a grey table
- * texture, by its index into `textures`, holding its square root, which spends the byte's precision on the few
- * percent a room gets through its windows; light is an HDR map of its own (see `LightMap`). Either map is null where
- * every batch takes its values at its vertices.
+ * as `baked`: the source's lights, as irradiance, red, green and blue; then AO, the share of a uniform sky's irradiance
+ * that reaches a point, directly or off the surfaces, from 0 to 1 (open), and its bent direction, the mean of the
+ * directions that light leaves the scene by, in the merged mesh's space, whose length, up to 1, is how alike they are;
+ * each where it was baked. AO is a grey table texture, by its index into `textures`, holding its square root, which
+ * spends the byte's precision on the few percent a room gets through its windows, and the bent direction a table
+ * texture of its x, y and z, each from -1 at 0 to 1 at 1; light is an HDR map of its own (see `LightMap`). The maps are
+ * null where every batch takes its values at its vertices.
  */
 export interface Baked {
   light: { map: LightMap | null } | null;
-  ao: { map: number | null } | null;
+  ao: { map: number | null; bent: number | null } | null;
 }
 
 /**
@@ -91,7 +93,7 @@ export interface LightData {
 /**
  * What a bake makes besides the batches: light and AO, as `Baked` describes, and the map of the batches with
  * `bakedUv`, `width`×`height`, its sides multiples of 4, as block compression needs, or null for none: per texel the
- * light's three channels and AO's one, of those baked.
+ * light's three channels and AO's four, occlusion and the bent direction, of those baked.
  */
 export interface BakedMap {
   light: boolean;
@@ -104,8 +106,11 @@ export interface BakedMap {
   } | null;
 }
 
-/** The values per vertex and texel of what is baked: light's red, green and blue, then AO, of those baked. */
-export const channelsOf = ({ light, ao }: { light: unknown; ao: unknown }): number => (light ? 3 : 0) + (ao ? 1 : 0);
+/**
+ * The values per vertex and texel of what is baked: light's red, green and blue, then AO's occlusion and bent
+ * direction, of those baked.
+ */
+export const channelsOf = ({ light, ao }: { light: unknown; ao: unknown }): number => (light ? 3 : 0) + (ao ? 4 : 0);
 
 /** One table row: a source material with the shadow flags of the meshes that used it. */
 export interface MaterialData {

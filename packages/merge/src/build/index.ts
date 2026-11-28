@@ -88,12 +88,12 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
 }
 
 /**
- * What was baked as merged data keeps it: light as half floats, as dim light needs, and AO as a grey table texture
- * of its square root added to `images`, which compresses to a byte or half a byte a texel.
+ * What was baked as merged data keeps it: light as half floats, as dim light needs, and AO as table textures added to
+ * `images`, which compress to a byte or half a byte a texel: a grey one of its square root, and one of its bent
+ * direction.
  */
 function stored({ light, ao, map }: BakedMap, images: TextureImage[]): Baked {
   const channels = channelsOf({ light, ao });
-  const texels = (k: number) => map && Float32Array.from({ length: map.width * map.height }, (_, i) => map.texels[channels * i + k]);
   let lightMap: LightMap | null = null;
   if (light && map) {
     const half = new Uint16Array(map.width * map.height * 4).fill(DataUtils.toHalfFloat(1));
@@ -101,25 +101,21 @@ function stored({ light, ao, map }: BakedMap, images: TextureImage[]): Baked {
       for (let k = 0; k < 3; k++) half[4 * i + k] = DataUtils.toHalfFloat(Math.min(65504, map.texels[channels * i + k]));
     lightMap = { width: map.width, height: map.height, texels: half };
   }
-  const occlusion = ao ? texels(channels - 1) : null;
-  if (!map || !occlusion) return { light: light ? { map: lightMap } : null, ao: ao ? { map: null } : null };
+  if (!ao || !map) return { light: light ? { map: lightMap } : null, ao: ao ? { map: null, bent: null } : null };
   const sampler = { wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter, anisotropy: 1 };
-  // RGBA, as the encoders take it, grey; they average its mip levels.
-  const pixels = new Uint8Array(occlusion.length * 4).fill(255);
-  for (let i = 0; i < occlusion.length; i++)
-    pixels[4 * i] = pixels[4 * i + 1] = pixels[4 * i + 2] = Math.round(Math.sqrt(Math.min(1, Math.max(0, occlusion[i]))) * 255);
-  images.push({
-    name: "baked",
-    srgb: false,
-    width: map.width,
-    height: map.height,
-    channels: 1,
-    sampler,
-    levels: fullChain(map.width, map.height),
-    opaque: true,
-    pixels,
-  });
-  return { light: light ? { map: lightMap } : null, ao: { map: images.length - 1 } };
+  /** A table texture of the map's AO, RGBA as the encoders take it, which average its mip levels. */
+  const image = (name: string, grey: boolean, texel: (at: number) => number[]): number => {
+    const pixels = new Uint8Array(map.width * map.height * 4).fill(255);
+    const byte = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255);
+    for (let i = 0; i < map.width * map.height; i++) pixels.set(texel(channels * i + channels - 4).map(byte), 4 * i);
+    const levels = fullChain(map.width, map.height);
+    images.push({ name, srgb: false, width: map.width, height: map.height, channels: grey ? 1 : 4, sampler, levels, opaque: true, pixels });
+    return images.length - 1;
+  };
+  const t = map.texels;
+  const occlusion = image("baked occlusion", true, (at) => [0, 0, 0].map(() => Math.sqrt(Math.max(0, t[at]))));
+  const bent = image("baked bent directions", false, (at) => [1, 2, 3].map((k) => t[at + k] * 0.5 + 0.5));
+  return { light: light ? { map: lightMap } : null, ao: { map: occlusion, bent } };
 }
 
 /** How many mip levels halving `width`×`height` down to 1×1 gives. */

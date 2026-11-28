@@ -72,7 +72,7 @@ export async function outside({ merge }: { merge: boolean }): Promise<Group> {
   const materials = merge ? new TableMaterials(manager, house) : new Materials(manager, house);
   const { params } = variant(0);
   const building = variant(0).exterior(materials, params);
-  const lawn = new Mesh(new PlaneGeometry(36, 36).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "lawn", color: "#6f7d4f", roughness: 1 }));
+  const lawn = new Mesh(new PlaneGeometry(36, 36).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "lawn", color: LAWN, roughness: 1 }));
   lawn.receiveShadow = true;
   // White paint over the grain of wood.
   const fence = picketFence(surface(materials, "wood_table_001", { color: "#ebe8e0", albedo: false, normalScale: 0.4 }), 14);
@@ -81,6 +81,9 @@ export async function outside({ merge }: { merge: boolean }): Promise<Group> {
   await materials.ready();
   return building;
 }
+
+/** The lawn's colour, a dry summer lawn's, which the sky's ground below the horizon takes too, the lawn running into it. */
+export const LAWN = "#737c5c";
 
 /** The house's materials with their weathering as `userData.weather`. */
 class TableMaterials extends Materials {

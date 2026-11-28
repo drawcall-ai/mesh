@@ -1,4 +1,4 @@
-import { Fn, attribute, float, frontFacing, select, texture, vec3, vec4 } from "three/tsl";
+import { Fn, attribute, frontFacing, select, texture, vec3, vec4 } from "three/tsl";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -49,6 +49,8 @@ export class MergedMesh extends Group {
   readonly occlusion: Node<"float"> | null;
   /** The baked irradiance of the source's lights at each fragment of the table's surfaces, where lights were baked. */
   readonly irradiance: Node<"vec3"> | null;
+  /** The baked bent direction at each fragment, in the merged mesh's space, where AO was baked (see `Baked`). */
+  private readonly bent: Node<"vec3"> | null;
   private readonly table: MaterialTable;
   /** The baked light, bound by its materials. */
   private readonly lightMap: DataTexture | null;
@@ -65,39 +67,31 @@ export class MergedMesh extends Group {
     const { baked } = merged;
     const lightMap = (this.lightMap = baked?.light?.map ? lightTextureOf(baked.light.map) : null);
     // What was baked at each fragment, of the side drawn: its vertices' values, or where they are -1 the baked maps'
-    // at their place in them, a double-sided batch's backs places of their own. Light first, then AO.
-    const channels = baked ? channelsOf(baked) : 0;
-    const bakedAt = <T extends "vec3" | "float">(mapped: (at: Node<"vec2">) => Node<T> | null, stored: (values: Node<"vec4">) => Node<T>, open: Node<T>) =>
+    // at their place in them, a double-sided batch's backs places of their own.
+    const bakedAt = <T extends "vec3" | "vec4">(type: T, name: string, mapped: (at: Node<"vec2">) => Node<T> | null, open: Node<T>) =>
       Fn((builder) => {
         const { geometry } = builder;
-        const sided = <V extends "vec2" | "float" | "vec3" | "vec4">(type: V, front: string, back: string) =>
+        const sided = <V extends "vec2" | "vec3" | "vec4">(type: V, front: string, back: string) =>
           geometry.hasAttribute(back) ? select(frontFacing, attribute<V>(front, type), attribute<V>(back, type)) : attribute<V>(front, type);
         const at = geometry.hasAttribute("bakedUv") ? sided("vec2", "bakedUv", "bakedBackUv") : null;
         const map = (at && mapped(at)) ?? open;
-        if (!geometry.hasAttribute("baked")) return map;
-        const values =
-          channels === 4
-            ? sided("vec4", "baked", "bakedBack")
-            : channels === 3
-              ? vec4(sided("vec3", "baked", "bakedBack"), 1)
-              : vec4(sided("float", "baked", "bakedBack"));
-        return at ? select(values.x.lessThan(0), map, stored(values)) : stored(values);
+        if (!geometry.hasAttribute(name)) return map;
+        const values = sided(type, name, `${name}Back`);
+        return at ? select(values.x.lessThan(0), map, values) : values;
       })();
-    this.irradiance = baked?.light
+    this.irradiance = baked?.light ? bakedAt("vec3", "bakedLight", (at) => lightMap && texture(lightMap, at).xyz, vec3(1)) : null;
+    const { map: aoMap = null, bent: bentMap = null } = baked?.ao ?? {};
+    // Occlusion, and the bent direction, which open surfaces have none of.
+    const sky = baked?.ao
       ? bakedAt(
-          (at) => lightMap && texture(lightMap, at).xyz,
-          (values) => values.xyz,
-          vec3(1),
+          "vec4",
+          "bakedSky",
+          (at) => (aoMap === null || bentMap === null ? null : vec4(this.table.sample(aoMap, at).x.pow(2), this.table.sample(bentMap, at).xyz.mul(2).sub(1))),
+          vec4(1, 0, 0, 0),
         )
       : null;
-    const aoMap = baked?.ao?.map ?? null;
-    this.occlusion = baked?.ao
-      ? bakedAt(
-          (at) => (aoMap === null ? null : this.table.sample(aoMap, at).x.pow(2)),
-          (values) => (channels === 4 ? values.w : values.x),
-          float(1),
-        )
-      : null;
+    this.occlusion = sky && sky.x;
+    this.bent = sky && sky.yzw;
     this.probes = merged.probes?.faces ? new ProbeSet({ ...merged.probes, faces: merged.probes.faces }) : null;
     const loader = new MaterialLoader();
     for (const batch of merged.batches) {
@@ -106,9 +100,10 @@ export class MergedMesh extends Group {
         // Batches baked over, the opaque ones, receive what was baked.
         const receives = batch.bakedUv !== null || batch.baked !== null;
         const mesh = new Mesh(
-          geometryOf(batch),
+          geometryOf(batch, baked),
           new MergedMaterial(this.table, material.state, batch.color !== null, {
             ao: receives ? this.occlusion : null,
+            bent: receives ? this.bent : null,
             light: receives ? this.irradiance : null,
             probes: this.probes?.lighting(batch.origin) ?? null,
           }),
@@ -127,7 +122,7 @@ export class MergedMesh extends Group {
         }
         this.add(mesh);
       } else {
-        const mesh = new Mesh(geometryOf(batch), loader.parse(material.kept));
+        const mesh = new Mesh(geometryOf(batch, null), loader.parse(material.kept));
         mesh.position.fromArray(batch.origin);
         mesh.castShadow = material.castShadow;
         mesh.receiveShadow = material.receiveShadow;
@@ -174,11 +169,11 @@ function depthFirst(state: Record<string, number | boolean>, triangles: number):
  * The geometry of `batch` as drawn, in the fewest bytes per vertex that keep what it draws: normals and tangents in a
  * byte per component.
  */
-function geometryOf(batch: DrawnBatch): BufferGeometry {
+function geometryOf(batch: DrawnBatch, baked: MergedData["baked"]): BufferGeometry {
   // Indices in two bytes where they fit.
   const index = batch.position.length / 3 <= 65536 ? Uint16Array.from(batch.index) : batch.index;
   const geometry = new BufferGeometry().setIndex(new BufferAttribute(index, 1));
-  const { position, normal, tangent, uv, color, materialId, bakedUv, bakedBackUv, baked, bakedBack } = batch;
+  const { position, normal, tangent, uv, color, materialId, bakedUv, bakedBackUv } = batch;
   const vertices = position.length / 3;
   geometry.setAttribute("position", new BufferAttribute(position, 3));
   // Four signed bytes a vertex, which normals as built are packed into.
@@ -196,10 +191,21 @@ function geometryOf(batch: DrawnBatch): BufferGeometry {
   if (materialId) geometry.setAttribute("materialId", new BufferAttribute(Uint32Array.from(materialId), 1));
   if (bakedUv) geometry.setAttribute("bakedUv", new BufferAttribute(bakedUv, 2, true));
   if (bakedBackUv) geometry.setAttribute("bakedBackUv", new BufferAttribute(bakedBackUv, 2, true));
-  // Floats: three r187 widens a Uint16Array of half floats to 32 bits, whatever its format says.
-  const values = (array: Float32Array) => new BufferAttribute(array, array.length / vertices);
-  if (baked) geometry.setAttribute("baked", values(baked));
-  if (bakedBack) geometry.setAttribute("bakedBack", values(bakedBack));
+  // The baked values, floats, as three r187 widens a Uint16Array of half floats to 32 bits whatever its format says:
+  // the light's and AO's apart, as an attribute holds four at most.
+  const channels = baked ? channelsOf(baked) : 0;
+  const split = (array: Float32Array | null, side: string) => {
+    if (!array || !baked) return;
+    const take = (name: string, first: number, size: number) => {
+      const out = new Float32Array(vertices * size);
+      for (let v = 0; v < vertices; v++) for (let k = 0; k < size; k++) out[size * v + k] = array[channels * v + first + k];
+      geometry.setAttribute(`${name}${side}`, new BufferAttribute(out, size));
+    };
+    if (baked.light) take("bakedLight", 0, 3);
+    if (baked.ao) take("bakedSky", baked.light ? 3 : 0, 4);
+  };
+  split(batch.baked, "");
+  split(batch.bakedBack, "Back");
   geometry.computeBoundingSphere();
   return geometry;
 }

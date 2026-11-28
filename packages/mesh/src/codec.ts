@@ -2,6 +2,7 @@ import {
   VERTEX_ARRAYS,
   channelsOf,
   rebatch,
+  type Baked,
   type BakedData,
   type BatchData,
   type DrawnBatch,
@@ -58,7 +59,7 @@ interface GeometryHeader {
   /** Each batch, its counts of vertices and indices, the centre of its bounds, and its arrays as files. */
   batches: (Omit<BatchData, ArrayName | "origin"> & { vertices: number; indices: number; centre: number[]; arrays: Partial<Record<ArrayName, number>> })[];
   /** What was baked, the light map as its size and file. */
-  baked: { light: { map: { width: number; height: number; file: number } | null } | null; ao: { map: number | null } | null } | null;
+  baked: { light: { map: { width: number; height: number; file: number } | null } | null; ao: Baked["ao"] } | null;
   /** The reflection probes, their cubemaps' levels as files, per probe and level. */
   probes: (Omit<Probes, "faces"> & { faces: { size: number; skip: number; lods: number; files: number[][] } }) | null;
 }

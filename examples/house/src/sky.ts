@@ -14,25 +14,25 @@ import {
   type Renderer,
 } from "three/webgpu";
 import { SKY } from "../public/suburban-house/finishes.ts";
+import { LAWN } from "./house.ts";
 
 // The house's day: one sky and sun at an hour, which light the outside as the scene's background, environment and
 // sun, and the rooms through their AO and windows, so that the rooms follow the hour with nothing of their own.
 
-/** The sun's irradiance, four times the sky's: a clear day's shadows, short of its real tenfold, which would wash out its patches on a room's floor. */
-const SUN = 4;
+/** The sun's irradiance, three times the sky's: a clear day's shadows, short of its real tenfold, which would wash out its patches on a room's floor. */
+const SUN = 3;
 /**
- * The sky's radiance, blue overhead and pale at the horizon, as shares of its irradiance over π, the horizon
- * warming as the sun sets; and the colour of the ground round the house, lawns, paths and walls, which the ground below
- * the horizon reflects: a lawn's green, greyed, which would tint every ceiling the ground lights through a window.
+ * The sky's radiance, deep blue overhead and pale at the horizon, as shares of its irradiance over π, the horizon
+ * warming as the sun sets; and the ground's colour below the horizon, the lawn's, which the garden's lawn runs into.
  */
 const [ZENITH, HORIZON, DUSK, GROUND] = [
-  new Color().setRGB(0.42, 0.58, 1),
-  new Color().setRGB(0.8, 0.87, 1),
+  new Color().setRGB(0.3, 0.48, 1),
+  new Color().setRGB(0.75, 0.84, 1),
   new Color().setRGB(1, 0.62, 0.42),
-  new Color("#6f7d4f").lerp(new Color("#767676"), 0.7),
+  new Color(LAWN),
 ];
-/** The sky's irradiance on a clear night, a share of the day's. */
-const NIGHT = 0.002;
+/** The sky's irradiance on a clear night, a share of the day's: moonlight's. */
+const NIGHT = 0.0001;
 
 /** The sky's radiance along `direction`, of colours `zenith`, `horizon` and `ground`: the zenith's paling to the horizon's, and the ground's below a soft horizon. */
 function radiance(direction: Node<"vec3">, zenith: Node<"color">, horizon: Node<"color">, ground: Node<"color">): Node<"vec3"> {
@@ -99,7 +99,7 @@ export class Daylight {
       .multiplyScalar(this.sky / Math.PI);
     this.zenith.value.copy(zenith);
     this.horizon.value.copy(horizon);
-    // The ground lit by the sky, which runs from the horizon to the zenith, a fifth of one and four fifths of the other,
+    // The lawn lit by the sky, which runs from the horizon to the zenith, a fifth of one and four fifths of the other,
     // and by the sun at its height.
     this.ground.value
       .copy(horizon.multiplyScalar(0.2 * Math.PI).add(zenith.multiplyScalar(0.8 * Math.PI)))

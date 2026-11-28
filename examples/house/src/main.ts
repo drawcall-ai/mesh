@@ -48,13 +48,14 @@ type Place = keyof typeof places;
 let place: Place = "outside";
 /**
  * A camera's exposure for the light where it stands, as an eye adapts to it, metered so that a sunlit white wall shows
- * just short of white outside, and a room a little brighter for its light: outside the sky's and the sun's, down to a
- * dusk's; inside the share of the sky's that reaches a room's walls through its windows, as their AO gives it, and the
- * lamps'. The original's rooms take the whole sky, as nothing shades them.
+ * just short of white outside, and a room as a photographer exposes it, its windows short of white: outside the sky's
+ * and the sun's, down to that of a night lit by windows; inside the share of the sky's that reaches a room's walls
+ * through its windows, as their AO gives it, and the lamps'. The original's rooms take the whole sky, as nothing shades
+ * them.
  */
-const [OUTSIDE, INSIDE, DUSK, ROOM, LAMPS] = [4.2, 1.9, 0.4, 0.05, 0.004];
+const [OUTSIDE, INSIDE, NIGHT, ROOM, LAMPS] = [4.2, 1.2, 0.01, 0.05, 0.004];
 const exposureOf = (daylight: Daylight, at: Place, merged: boolean) =>
-  at === "outside" ? OUTSIDE / Math.max(DUSK, daylight.outside) : INSIDE / ((merged ? ROOM : 1) * daylight.sky + LAMPS);
+  at === "outside" ? OUTSIDE / Math.max(NIGHT, daylight.outside) : INSIDE / ((merged ? ROOM : 1) * daylight.sky + LAMPS);
 
 try {
   const renderer = new WebGPURenderer({ canvas, antialias: true, device: await bindlessDevice(), trackTimestamp: true });
@@ -72,12 +73,10 @@ try {
   const [house, inside] = await Promise.all([
     new CachedMeshLoader().loadAsync({
       source: async () => (await import("./house.ts")).outside({ merge: true }),
-      // The garden's surroundings are in the scene's environment, which the lawn's horizon shows: AO only where parts meet.
-      bake: { ao: { radius: 1 } },
+      bake: { ao: true },
     }),
     new CachedMeshLoader().loadAsync({
       source: async () => (await import("./house.ts")).rooms({ merge: true }),
-      // The sky reaches the rooms through their windows alone.
       bake: { ao: true },
     }),
   ]);

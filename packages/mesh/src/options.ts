@@ -13,13 +13,11 @@ export interface BakeOptions {
    */
   density?: number;
   /**
-   * Bake ambient occlusion, the share of the sky's light that reaches each surface, directly or off the others, which
-   * multiplies the scene's environment and ambient and hemisphere lights: `true`, every occluder blocking the sky
-   * however far, as a room's walls do but for its windows; or `{ radius }` in metres, beyond which occluders count as
-   * part of the scene's environment, for an outside whose environment already holds its surroundings, such as the
-   * ground, and darkens only where parts meet.
+   * Bake ambient occlusion, the share of the sky's light that reaches each surface, directly or off the others, and the
+   * way it comes from, which multiplies the scene's environment and ambient and hemisphere lights: daylight through a
+   * room's windows, and contact shadows outside. Defaults to false.
    */
-  ao?: boolean | { radius?: number };
+  ao?: boolean;
   /** The size of reflection probes' cubemap faces in texels, a power of two from 16 to 256. Defaults to 128. */
   resolution?: number;
 }
@@ -31,10 +29,8 @@ export function resolveOptions(bake: BakeOptions = {}): Baking {
   positive("bake.density", density, "texels per metre");
   if (!(Number.isInteger(Math.log2(resolution)) && resolution >= 16 && resolution <= 256))
     throw new Error(`@drawcall/mesh: bake.resolution must be a power of two from 16 to 256, got ${JSON.stringify(resolution)}`);
-  if (typeof ao === "boolean") return { unit, density, ao: ao ? { radius: null } : null, resolution };
-  const { radius = null } = optionsOf("bake.ao", ao, ["radius"]);
-  if (radius !== null) positive("bake.ao.radius", radius, "metres");
-  return { unit, density, ao: { radius }, resolution };
+  if (typeof ao !== "boolean") throw new Error(`@drawcall/mesh: bake.ao must be true or false, got ${JSON.stringify(ao)}`);
+  return { unit, density, ao, resolution };
 }
 
 /** Fails on a `value` of `name` that is not a positive, finite number of `what`. */
@@ -46,7 +42,7 @@ function positive(name: string, value: unknown, what: string): asserts value is 
 /** The options `value` of `name` gives, failing on anything but an object of `names`, such as a misspelt option. */
 function optionsOf<T extends object>(name: string, value: T, names: string[]): Partial<T> {
   if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new Error(`@drawcall/mesh: ${name} must be ${name === "bake" ? "" : "true, false or "}an object of options, got ${JSON.stringify(value)}`);
+    throw new Error(`@drawcall/mesh: ${name} must be an object of options, got ${JSON.stringify(value)}`);
   const unknown = Object.keys(value).find((key) => !names.includes(key));
   if (unknown) throw new Error(`@drawcall/mesh: ${name} has no option "${unknown}"; it takes ${names.join(", ")}`);
   return value;
