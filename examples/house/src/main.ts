@@ -8,7 +8,6 @@ import {
   MeshBasicNodeMaterial,
   NoToneMapping,
   PCFShadowMap,
-  PMREMGenerator,
   PerspectiveCamera,
   PointLight,
   RenderTarget,
@@ -19,7 +18,6 @@ import {
   type Object3D,
 } from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { floorPlan } from "../public/suburban-house/floorplan.ts";
 import { house as variant } from "../public/suburban-house/model.ts";
 import { Daylight } from "./daylight.ts";
@@ -45,7 +43,7 @@ const plan = floorPlan(variant(0).params);
 const living = plan.rooms.find((room) => room.kind === "living")?.box;
 if (!living) throw new Error("the house has no living room");
 const places = {
-  outside: { position: [20.62, 18.17, 29.56], target: [0.08, 5.14, 0.23], fov: 30 },
+  outside: { position: [21, 7.5, 30], target: [0, 4.2, 0], fov: 35 },
   inside: { position: [living.x1 - 0.35, living.y0 + 1.45, living.z0 + 0.35], target: [living.x0 + 0.8, living.y0 + 0.9, living.z1], fov: 70 },
 };
 type Place = keyof typeof places;
@@ -59,7 +57,6 @@ try {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
-  scene.environment = new PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 
   // The outside with AO; the rooms, the inside faces of the walls and windows, with the sky's light and the lamps.
   let started = performance.now();
@@ -90,7 +87,7 @@ try {
   original.traverse((node) => node instanceof PointLight && lamps.push(node));
   const lampIntensity = lamps[0]?.intensity ?? 0;
   scene.add(original, merged);
-  const daylight = new Daylight(scene, inside, lampIntensity);
+  const daylight = new Daylight(renderer, scene, inside, lampIntensity);
   const { exposures } = daylight;
   /** The lamps at `share` of their brightness, baked or live. */
   const dim = (share: number) => {

@@ -18,6 +18,7 @@ import {
   MeshStandardMaterial,
   MeshStandardNodeMaterial,
   SkinnedMesh,
+  SphereGeometry,
   Vector3,
   WebGPURenderer,
   type BufferGeometry,
@@ -153,6 +154,29 @@ test("reflects the rooms the last reflect gives, its materials compiling again",
   expect(new Set(keys).size).toBe(3);
   expect(() => merged.reflect([])).toThrow(/at least one room/);
   expect(() => merged.reflect([{ box: [0, 0, 0, 1, 1, 1], position: [2, 0, 0] }])).toThrow(/position must be \[x, y, z\] in its box/);
+  merged.dispose();
+});
+
+test("draws its colour and the depth drawn first from positions invariant across their pipelines", async () => {
+  const merged = await merge(new Group().add(new Mesh(new SphereGeometry(1, 32, 16), new MeshStandardMaterial())));
+  const [mesh] = merged.children;
+  // Its depth, drawn first.
+  expect(mesh.children).toHaveLength(1);
+  const device = deviceOf(renderer);
+  const create = device.createShaderModule.bind(device);
+  const vertex: string[] = [];
+  device.createShaderModule = (descriptor) => {
+    if (descriptor.code.includes("@vertex")) vertex.push(descriptor.code);
+    return create(descriptor);
+  };
+  try {
+    await renderer.compileAsync(new Scene().add(merged), new PerspectiveCamera());
+  } finally {
+    device.createShaderModule = create;
+  }
+  // The merged material's and its depth material's.
+  expect(vertex.length).toBeGreaterThanOrEqual(2);
+  for (const code of vertex) expect(code).toMatch(/@invariant @builtin\( position \)/);
   merged.dispose();
 });
 

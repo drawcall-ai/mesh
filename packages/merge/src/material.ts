@@ -218,6 +218,11 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
     return this.interior ? new InteriorLighting() : super.setupLightingModel();
   }
 
+  override setup(builder: NodeBuilder): void {
+    invariant(builder);
+    super.setup(builder);
+  }
+
   /** A merged material belongs to its merged mesh's table. */
   override clone(): this {
     throw new Error("@drawcall/mesh: a merged material cannot be cloned; add nodes to it instead");
@@ -299,4 +304,21 @@ export class DepthMaterial extends MeshBasicNodeMaterial {
     read("colorNode", () => (source.alphaTestNode ? source.colorNode : null));
     read("opacityNode", () => (source.alphaTestNode ? source.opacityNode : null));
   }
+
+  override setup(builder: NodeBuilder): void {
+    invariant(builder);
+    super.setup(builder);
+  }
+}
+
+/**
+ * Make the position `builder` builds invariant: a draw's colour is tested against the depth its `DepthMaterial` drew
+ * first, and only positions invariant in both pipelines are the same to the bit, which without it some GPUs compute a
+ * hair apart, the colour flickering out where its depth falls behind.
+ */
+function invariant(builder: NodeBuilder): void {
+  // three reads the flag from the builder's context, which its types leave untyped.
+  const context: unknown = builder.context;
+  if (typeof context !== "object" || context === null) throw new Error("@drawcall/mesh: three's node builder has no context");
+  Reflect.set(context, "invariant", true);
 }
