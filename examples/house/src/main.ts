@@ -9,7 +9,6 @@ import {
   NoToneMapping,
   PCFShadowMap,
   PerspectiveCamera,
-  PointLight,
   RenderTarget,
   Scene,
   Texture,
@@ -20,8 +19,8 @@ import {
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { floorPlan } from "../public/suburban-house/floorplan.ts";
 import { house as variant } from "../public/suburban-house/model.ts";
-import { Daylight } from "./daylight.ts";
 import { outside, rooms, weather } from "./house.ts";
+import { LIGHT, lightScene } from "./sky.ts";
 
 const $ = (id: string) => {
   const element = document.getElementById(id);
@@ -48,6 +47,16 @@ const places = {
 };
 type Place = keyof typeof places;
 let place: Place = "outside";
+/**
+ * The exposure of a camera from each place, for the light where it stands, as a photographer meters it: outside so that
+ * a sunlit white wall shows just short of white, and inside a little brighter for its light, as an eye adapted to a
+ * room sees it. The original's rooms take the whole sky, as nothing shades them.
+ */
+const [OUTSIDE, INSIDE] = [4.2, 1.9];
+const exposures = {
+  outside: { merged: OUTSIDE / LIGHT.outside, original: OUTSIDE / LIGHT.outside },
+  inside: { merged: INSIDE / LIGHT.inside, original: INSIDE / LIGHT.open },
+};
 
 try {
   const renderer = new WebGPURenderer({ canvas, antialias: true, device: await bindlessDevice(), trackTimestamp: true });
@@ -58,43 +67,26 @@ try {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
 
-  // The outside with AO; the rooms, the inside faces of the walls and windows, with the sky's light and the lamps.
+  // The outside with AO, lit by the scene's sky; the rooms, the inside faces of the walls and windows, with their
+  // lamps and the sky through their windows baked into a light map, and a reflection probe each.
   let started = performance.now();
   const [house, inside] = await Promise.all([
     new CachedMeshLoader().loadAsync({
       source: async () => (await import("./house.ts")).outside({ merge: true }),
-      bake: { outside: true },
+      bake: { ao: true },
     }),
     new CachedMeshLoader().loadAsync({
       source: async () => (await import("./house.ts")).rooms({ merge: true }),
-      bake: { inside: true },
     }),
   ]);
   const mergedMs = performance.now() - started;
-  // Each room reflects itself, captured at eye height away from its lamp, which hangs over the room's centre.
-  const reflections = inside.reflect(
-    plan.rooms.map(({ box }) => ({
-      box: [box.x0, box.y0, box.z0, box.x1, box.y1, box.z1],
-      position: [box.x0 + 0.25 * (box.x1 - box.x0), Math.min(box.y0 + 1.5, box.y1 - 0.3), box.z0 + 0.25 * (box.z1 - box.z0)],
-    })),
-  );
   const merged = new Group().add(house, inside);
   started = performance.now();
   // The scene as it was, for comparison: its lamps live lights, without shadows.
   const original = new Group().add(...(await Promise.all([outside({ merge: false }), rooms({ merge: false })])));
   const originalMs = performance.now() - started;
-  const lamps: PointLight[] = [];
-  original.traverse((node) => node instanceof PointLight && lamps.push(node));
-  const lampIntensity = lamps[0]?.intensity ?? 0;
   scene.add(original, merged);
-  const daylight = new Daylight(renderer, scene, inside, lampIntensity);
-  const { exposures } = daylight;
-  /** The lamps at `share` of their brightness, baked or live. */
-  const dim = (share: number) => {
-    daylight.setLamps(share);
-    for (const lamp of lamps) [lamp.intensity, lamp.visible] = [lampIntensity * share, share > 0];
-    reflections.update();
-  };
+  lightScene(scene, renderer);
 
   // The house's weathering, shaded again per material from the strength its table kept, for the materials that have it.
   const strength = uniformArray<"float">(
@@ -108,18 +100,19 @@ try {
     });
     return vec4(tint, 1);
   })();
-  // Each merged draw, with a material showing what was baked alone: AO outside, the sky light inside, which is far
-  // dimmer, as linear light, which the screen brightens.
+  // Each merged draw, with a material showing what was baked alone: AO outside, and inside the light map, as a white
+  // wall would show it, at the inside's exposure.
   const draws: { mesh: Mesh; material: MergedMaterial; baked: MeshBasicNodeMaterial }[] = [];
+  const { occlusion } = house;
+  const { irradiance } = inside;
+  if (!occlusion || !irradiance) throw new Error("the house loaded without baking");
   for (const load of [house, inside] satisfies MergedMesh[]) {
-    const { occlusion } = load;
-    if (!occlusion) throw new Error("the house loaded without baking");
     load.traverse((mesh) => {
       if (!(mesh instanceof Mesh && mesh.material instanceof MergedMaterial)) return;
       const material = mesh.material;
       if (load === house) material.colorNode = material.colorNode.mul(grime);
       const baked = new MeshBasicNodeMaterial({ side: material.side });
-      baked.colorNode = vec4(vec3(load === inside ? occlusion : occlusion.pow(2.2)), material.colorNode.w);
+      baked.colorNode = vec4(load === inside ? irradiance.mul(exposures.inside.merged / Math.PI) : vec3(occlusion.pow(2.2)), material.colorNode.w);
       baked.alphaTestNode = material.alphaTestNode;
       draws.push({ mesh, material, baked });
     });
@@ -153,9 +146,8 @@ try {
   new ResizeObserver(resize).observe(canvas);
   resize();
 
-  // Before and after, by day with the lamps on, from each place: three renders a shadow map once per frame and camera,
-  // so each frame draws through a camera of its own; draws are counted on a steady frame, after the first and after
-  // the reflections are captured.
+  // Before and after, from each place: three renders a shadow map once per frame and camera, so each frame draws
+  // through a camera of its own; draws are counted on a steady frame, after the first.
   const target = new RenderTarget(canvas.width, canvas.height, { type: HalfFloatType, samples: 4 });
   const frame = () => {
     renderer.setRenderTarget(target);
@@ -214,13 +206,10 @@ try {
     await renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1);
     return performance.now() - start;
   };
-  daylight.setHour(11);
-  reflections.update();
-  dim(1);
   go("outside");
   const original0 = await firstFrame("original");
-  // The textures three holds beyond the bindless ones, counted from here: the inside's light map, and the reflections'
-  // cubemaps and their PMREMs.
+  // The textures three holds beyond the bindless ones, counted from here: the inside's light map, and its reflection
+  // probes' cubemaps.
   const held = renderer.info.memory.texturesSize;
   const first = { original: original0, merged: await firstFrame("merged") };
   const results = await measure();
@@ -291,22 +280,6 @@ try {
   choose("camera", "camera", (value) => {
     if (value === "outside" || value === "inside") go(value);
   })("outside");
-  const slider = (id: string, apply: (value: number) => string) => {
-    const input = $(id);
-    if (!(input instanceof HTMLInputElement)) throw new Error(`#${id} is not an input`);
-    const update = () => ($(`${id}-value`).textContent = apply(Number(input.value)));
-    input.addEventListener("input", update);
-    update();
-  };
-  slider("hour", (hour) => {
-    daylight.setHour(hour);
-    reflections.update();
-    return `${Math.floor(hour)}:${String(Math.round((hour % 1) * 60)).padStart(2, "0")}`;
-  });
-  slider("lamps", (share) => {
-    dim(share);
-    return share ? `${Math.round(share * 100)} %` : "off";
-  });
   renderer.setAnimationLoop(() => {
     controls.update();
     show();

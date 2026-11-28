@@ -17,10 +17,8 @@ export interface MeshRequest {
    */
   source: (context: { manager: LoadingManager }) => Object3D | Promise<Object3D>;
   /**
-   * Bake light over the merged mesh, into a baked map and its vertices: `outside`, ambient occlusion, which its
-   * materials apply to indirect light; or `inside`, for a building's inside loaded apart from its outside, the sky's
-   * light through its openings and its lamps' light, which can then reflect its rooms. Materials kept as they are, and
-   * transparent ones, receive none.
+   * How to bake what the source holds: its point, spot, hemisphere and ambient lights into a light map, its reflection
+   * probes into cubemaps, and AO where asked. Materials kept as they are, and transparent ones, receive none.
    */
   bake?: BakeOptions;
 }
@@ -31,11 +29,11 @@ export interface CachedMeshLoaderOptions {
 }
 
 /**
- * Merges a static scene into as few draws as its materials allow, optionally with baked light, AO outside or an
- * inside's sky light and lamps, stored in @drawcall/cache keyed by the source function and the bake options: its
- * geometry, and its textures as image files, which each page block-compresses on its GPU, BC7 or ASTC 4x4. The cache
- * plugin warms each literal `new CachedMeshLoader().loadAsync({ ... })` in Node, so browsers read the merged mesh
- * without running the source; a browser that misses merges it for itself.
+ * Merges a static scene into as few draws as its materials allow, with what it bakes, light, AO and reflection probes,
+ * stored in @drawcall/cache keyed by the source function and the bake options: its geometry and what was baked, and its
+ * textures as image files, which each page block-compresses on its GPU, BC7 or ASTC 4x4. The cache plugin warms each
+ * literal `new CachedMeshLoader().loadAsync({ ... })` in Node, so browsers read the merged mesh without running the
+ * source; a browser that misses merges it for itself.
  */
 export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** Where the loader runs. */
@@ -73,12 +71,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   }
 
   /** The merged mesh as the cache holds it, or merged, stored, then compressed by `encoder` on `device`. */
-  private async loadMerged(
-    source: MeshRequest["source"],
-    baking: Baking | null,
-    device: Promise<GPUDevice>,
-    encoder: Promise<BlockEncoder>,
-  ): Promise<MergedMesh> {
+  private async loadMerged(source: MeshRequest["source"], baking: Baking, device: Promise<GPUDevice>, encoder: Promise<BlockEncoder>): Promise<MergedMesh> {
     const { session, encodeFile, decodeFile } = this.platform;
     const geometryEntry = this.entry({ source, baking, part: "geometry" });
     const texturesEntry = this.entry({ source, baking, part: "textures" });
@@ -108,15 +101,32 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     const textures = read?.filter((texture) => texture !== undefined);
     // A cache missing the mesh's geometry or some of its textures merges it again.
     if (stored && textures && textures.length === read?.length) return new MergedMesh({ ...stored, format: (await encoder).format, textures });
-    const { build } = await import("@drawcall/merge/build");
-    const baked = await session((renderer) =>
+    const { build, capture } = await import("@drawcall/merge/build");
+    const built = await session((renderer) =>
       scoped(deviceOf(renderer), async () => {
         const object = await source({ manager: this.manager });
-        if (!baking) return build(object, renderer);
-        const { bake } = await import("@drawcall/bake");
-        return build(object, renderer, (input) => bake(input, deviceOf(renderer), baking));
+        return build(object, renderer, async (input) => {
+          if (!(input.lights.length || input.sky || baking.ao)) return null;
+          const { bake } = await import("@drawcall/bake");
+          return bake(input, deviceOf(renderer), baking);
+        });
       }),
     );
+    const blocks = await encoder;
+    const encoded = await scoped(await device, () => Promise.all(built.images.map((image) => blocks.encode(image))));
+    // The reflection probes captured as the merged mesh stands, lit by what was baked.
+    const { probes } = built;
+    const baked = probes
+      ? {
+          ...built,
+          probes: {
+            ...probes,
+            faces: await session((renderer) =>
+              scoped(deviceOf(renderer), () => capture({ ...built, format: blocks.format, textures: encoded }, renderer, baking.resolution)),
+            ),
+          },
+        }
+      : built;
     const save = async () => {
       // Browsers store no entries: their cache only warns, once, that the mesh was merged here.
       if (!encodeFile) return geometryEntry.save(new Uint8Array(0));
@@ -132,15 +142,14 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
         }),
       );
     };
-    const blocks = await encoder;
-    const [encoded] = await Promise.all([scoped(await device, () => Promise.all(baked.images.map((image) => blocks.encode(image)))), save()]);
+    await save();
     return new MergedMesh({ ...baked, format: blocks.format, textures: encoded });
   }
 
   /** The entry of what `dependencies` derive, by name. Bump the version when the build, the bake or a stored layout changes. */
   private entry(dependencies: Record<string, Value>): CacheEntry {
     return new CacheEntry({
-      version: "@drawcall/mesh@16",
+      version: "@drawcall/mesh@17",
       basePath: this.options.basePath,
       dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, { value }])),
     });

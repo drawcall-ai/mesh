@@ -24,19 +24,24 @@ export interface MergedData {
   textures: TextureData[];
   batches: DrawnBatch[];
   baked: Baked | null;
+  /** The reflection probes, and their baked cubemaps once captured. */
+  probes: Probes | null;
 }
 
 /**
- * What was baked over a merged mesh, which batches take from the baked map at their `bakedUv` or at their vertices as
- * `baked`: outside, ambient occlusion, from 0 (occluded) to 1 (open), in a table texture, by its index into `textures`;
- * inside, light, in an HDR map of its own (see `LightMap`). The map is null where every batch takes its values at its vertices.
+ * What was baked over a merged mesh, which batches take from the baked maps at their `bakedUv` or at their vertices
+ * as `baked`: the source's lights, as irradiance, red, green and blue, then ambient occlusion, from 0 (occluded) to 1
+ * (open), each where it was baked. AO is a grey table texture, by its index into `textures`, light an HDR map of its
+ * own (see `LightMap`); either map is null where every batch takes its values at its vertices.
  */
-export type Baked = { kind: "ao"; map: number | null } | { kind: "light"; map: LightMap | null };
+export interface Baked {
+  light: { map: LightMap | null } | null;
+  ao: { map: number | null } | null;
+}
 
 /**
- * An inside's baked light, `width`×`height` in rows from v = 0, as RGBA half floats: the sky light reaching each point
- * under a sky of unit irradiance, then the lamps' irradiance, red, green and blue, in three's units of a light's
- * colour times its intensity.
+ * Baked light, `width`×`height` in rows from v = 0, as RGBA half floats: the irradiance of the source's lights, red,
+ * green and blue, in three's units of a light's colour times its intensity, and 1.
  */
 export interface LightMap {
   width: number;
@@ -45,14 +50,35 @@ export interface LightMap {
 }
 
 /**
+ * Reflection probes: per probe its box, [min x, y, z, max x, y, z], and where it captures from, [x, y, z], in world
+ * space; the sky their captures show through the openings, if any; and once captured, every probe's cubemap prefiltered by roughness as three's PMREMGenerator does, `size`
+ * texels square at its first level stored, which is level `skip` of the prefiltered chain of `lods + 1` levels, and
+ * per probe and stored level its six faces in WebGPU's order, RGBA half floats.
+ */
+export interface Probes {
+  boxes: number[][];
+  positions: number[][];
+  sky: Sky | null;
+  faces: { size: number; skip: number; lods: number; levels: Uint16Array<ArrayBuffer>[][] } | null;
+}
+
+/**
  * What a bake reads besides the batches: per batch the share of each triangle that alpha testing keeps, or null for
- * one of whole triangles; per material ID its mean diffuse colour, linear, which light bounces off; and the lights.
+ * one of whole triangles; per material ID its mean diffuse colour, linear, which light bounces off; the lamps; and the
+ * sky, the sum of the source's hemisphere and ambient lights, if any.
  */
 export interface BakeInput {
   batches: BatchData[];
   coverage: (Float32Array | null)[];
   albedo: [number, number, number][];
   lights: LightData[];
+  sky: Sky | null;
+}
+
+/** A sky as a bake traces it: the irradiance above and below the horizon, three's colour times intensity. */
+export interface Sky {
+  above: number[];
+  below: number[];
 }
 
 /** A point or spot light in world space, as a bake traces it: three's colour times intensity, distance and decay. */
@@ -69,11 +95,13 @@ export interface LightData {
 }
 
 /**
- * What a bake makes besides the batches: AO or light, as `Baked` describes, per channel, and the map of the batches
- * with `bakedUv`, `width`×`height`, its sides multiples of 4, as block compression needs, or null for none.
+ * What a bake makes besides the batches: light and AO, as `Baked` describes, and the map of the batches with
+ * `bakedUv`, `width`×`height`, its sides multiples of 4, as block compression needs, or null for none: per texel the
+ * light's three channels and AO's one, of those baked.
  */
 export interface BakedMap {
-  kind: Baked["kind"];
+  light: boolean;
+  ao: boolean;
   map: {
     width: number;
     height: number;
@@ -82,8 +110,8 @@ export interface BakedMap {
   } | null;
 }
 
-/** The values per vertex and texel of what is baked: AO, or sky light and lamplight, red, green and blue. */
-export const channelsOf = (kind: Baked["kind"]): number => (kind === "ao" ? 1 : 4);
+/** The values per vertex and texel of what is baked: light's red, green and blue, then AO, of those baked. */
+export const channelsOf = ({ light, ao }: { light: unknown; ao: unknown }): number => (light ? 3 : 0) + (ao ? 1 : 0);
 
 /** One table row: a source material with the shadow flags of the meshes that used it. */
 export interface MaterialData {

@@ -9,25 +9,30 @@ import {
   type Object3D,
   type WebGPURenderer,
 } from "three/webgpu";
-import type { BakeInput, Baked, BakedMap, BakedData, BatchData, TextureImage } from "../data.ts";
+import { channelsOf, type BakeInput, type Baked, type BakedMap, type BakedData, type BatchData, type LightMap, type TextureImage } from "../data.ts";
 import { draw } from "./draw.ts";
 import { albedoOf, coverageOf } from "./coverage.ts";
 import { BatchBuilder } from "./batch.ts";
 import { TableBuilder, inTable, json, stateOf } from "./table.ts";
 import { partsOf } from "./parts.ts";
 
-/** Bakes over merged batches into a map and their vertices, returning them unwrapped into the map or with their values. */
-export type Bake = (input: BakeInput) => Promise<{ batches: BatchData[]; baked: BakedMap }>;
+export { capture } from "./capture.ts";
+
+/**
+ * Bakes over merged batches into a map and their vertices, returning them unwrapped into the map or with their values,
+ * or null where there is nothing to bake.
+ */
+export type Bake = (input: BakeInput) => Promise<{ batches: BatchData[]; baked: BakedMap } | null>;
 
 /**
  * Merge `object`'s meshes into batches in world space: one per pipeline state of the table's materials, which hold
- * their factors and textures in the table, and one per material kept as it is; with `bake`, also a baked map.
- * `renderer` bakes the table's textures, which a `BlockEncoder` then compresses for the GPU that draws them.
+ * their factors and textures in the table, and one per material kept as it is; with `bake`, also baked maps of its
+ * lights and AO. Its reflection probes are placed, for `capture` to capture. `renderer` bakes the table's textures,
+ * which a `BlockEncoder` then compresses for the GPU that draws them.
  */
 export async function build(object: Object3D, renderer: WebGPURenderer, bake?: Bake): Promise<BakedData> {
-  const { parts, lights } = partsOf(object);
-  if (lights.length && !bake)
-    throw new Error(`@drawcall/mesh: the source has ${lights.length} point or spot lights, which bake only as an inside's lamps, with bake: { inside: true }`);
+  const { parts, lights, sky, probes } = partsOf(object);
+  if ((lights.length || sky) && !bake) throw new Error("@drawcall/mesh: the source has lights, which only a bake takes");
   if (!parts.length) throw new Error("@drawcall/mesh: the source has no visible meshes");
   const table = new TableBuilder();
   const batches = new Map<string, BatchBuilder>();
@@ -71,25 +76,50 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
         coverage: built.map((batch) => coverageOf(batch, table.materials, images)),
         albedo: albedoOf(table.materials, images),
         lights,
+        sky,
       })
     : null;
-  return { materials: table.materials, batches: baked?.batches ?? built, baked: baked && stored(baked.baked, images), images };
+  return {
+    materials: table.materials,
+    batches: baked?.batches ?? built,
+    baked: baked && stored(baked.baked, images),
+    probes: probes.boxes.length ? { ...probes, faces: null } : null,
+    images,
+  };
 }
 
 /**
- * What was baked as merged data keeps it: AO as a grey table texture added to `images`, which compresses to a byte or
- * half a byte a texel, and light as half floats, as dim light needs.
+ * What was baked as merged data keeps it: light as half floats, as dim light needs, and AO as a grey table texture
+ * added to `images`, which compresses to a byte or half a byte a texel.
  */
-function stored({ kind, map }: BakedMap, images: TextureImage[]): Baked {
-  if (kind === "light") return { kind, map: map && { width: map.width, height: map.height, texels: Uint16Array.from(map.texels, DataUtils.toHalfFloat) } };
-  if (!map) return { kind, map: null };
-  const { width, height, texels } = map;
+function stored({ light, ao, map }: BakedMap, images: TextureImage[]): Baked {
+  const channels = channelsOf({ light, ao });
+  const texels = (k: number) => map && Float32Array.from({ length: map.width * map.height }, (_, i) => map.texels[channels * i + k]);
+  let lightMap: LightMap | null = null;
+  if (light && map) {
+    const half = new Uint16Array(map.width * map.height * 4).fill(DataUtils.toHalfFloat(1));
+    for (let i = 0; i < map.width * map.height; i++)
+      for (let k = 0; k < 3; k++) half[4 * i + k] = DataUtils.toHalfFloat(Math.min(65504, map.texels[channels * i + k]));
+    lightMap = { width: map.width, height: map.height, texels: half };
+  }
+  const occlusion = ao ? texels(channels - 1) : null;
+  if (!map || !occlusion) return { light: light ? { map: lightMap } : null, ao: ao ? { map: null } : null };
   const sampler = { wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter, anisotropy: 1 };
   // RGBA, as the encoders take it, grey; they average its mip levels.
-  const pixels = new Uint8Array(texels.length * 4).fill(255);
-  for (let i = 0; i < texels.length; i++) pixels[4 * i] = pixels[4 * i + 1] = pixels[4 * i + 2] = Math.round(Math.min(1, Math.max(0, texels[i])) * 255);
-  images.push({ name: "baked", srgb: false, width, height, channels: 1, sampler, levels: fullChain(width, height), opaque: true, pixels });
-  return { kind, map: images.length - 1 };
+  const pixels = new Uint8Array(occlusion.length * 4).fill(255);
+  for (let i = 0; i < occlusion.length; i++) pixels[4 * i] = pixels[4 * i + 1] = pixels[4 * i + 2] = Math.round(Math.min(1, Math.max(0, occlusion[i])) * 255);
+  images.push({
+    name: "baked",
+    srgb: false,
+    width: map.width,
+    height: map.height,
+    channels: 1,
+    sampler,
+    levels: fullChain(map.width, map.height),
+    opaque: true,
+    pixels,
+  });
+  return { light: light ? { map: lightMap } : null, ao: { map: images.length - 1 } };
 }
 
 /** How many mip levels halving `width`×`height` down to 1×1 gives. */

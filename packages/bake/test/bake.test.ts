@@ -1,6 +1,6 @@
 import { bake as bakeWith } from "@drawcall/bake";
 import type { Baking } from "@drawcall/bake/options";
-import type { BakedMap, BatchData } from "@drawcall/merge";
+import type { BakeInput, BakedMap, BatchData } from "@drawcall/merge";
 import { BoxGeometry, BufferGeometry, DoubleSide, Float32BufferAttribute, FrontSide, PlaneGeometry, SphereGeometry } from "three";
 import { expect, test } from "vitest";
 
@@ -55,15 +55,18 @@ const adapter = await navigator.gpu.requestAdapter();
 if (!adapter) throw new Error("no WebGPU adapter");
 const device = await adapter.requestDevice();
 device.addEventListener("uncapturederror", (e) => console.log("GPUERR", (e as GPUUncapturedErrorEvent).error.message));
-/** Outside, AO within a metre at 50 texels a metre, in a scene in metres. */
-const OUTSIDE: Baking = { unit: 1, density: 50, outside: { radius: 1 } };
-/** `batches` of white materials baked as `baking` says. */
-const bake = (
+/** AO within a metre at 50 texels a metre, in a scene in metres. */
+const OUTSIDE: Baking = { unit: 1, density: 50, ao: { radius: 1 }, resolution: 128 };
+/** `batches` of white materials baked as `baking` says, with the lamps and sky given. */
+const bake = async (
   batches: BatchData[],
   baking: Baking = OUTSIDE,
-  { grey = 1, coverage = batches.map((): Float32Array | null => null), lights = [] as BakeLights } = {},
-) => bakeWith({ batches, coverage, albedo: [0, 1, 2].map((): [number, number, number] => [grey, grey, grey]), lights }, device, baking);
-type BakeLights = Parameters<typeof bakeWith>[0]["lights"];
+  { grey = 1, coverage = batches.map((): Float32Array | null => null), lights = [] as BakeInput["lights"], sky = null as BakeInput["sky"] } = {},
+) => {
+  const baked = await bakeWith({ batches, coverage, albedo: [0, 1, 2].map((): [number, number, number] => [grey, grey, grey]), lights, sky }, device, baking);
+  if (!baked) throw new Error("nothing was baked");
+  return baked;
+};
 
 /** Channel `channel` of `baked`'s map at the normalized place (u, v), the texel there. */
 const texelAt = ({ map }: BakedMap, u: number, v: number, channel: number) => {
@@ -215,13 +218,15 @@ const room = (...inside: BatchData[]) => [
   ...[0, Math.PI / 2, Math.PI, -Math.PI / 2].map((turn) => batchOf(new PlaneGeometry(6, 3).translate(0, 1.5, -3).rotateY(turn), 1)),
   ...inside,
 ];
-/** Inside, at the default density. */
-const INSIDE: Baking = { unit: 1, density: 25, inside: true };
+/** Light alone, at the default density. */
+const INSIDE: Baking = { unit: 1, density: 25, ao: null, resolution: 128 };
+/** A sky of unit irradiance all round. */
+const SKY = { above: [1, 1, 1], below: [1, 1, 1] };
 
-test("gives an inside the sky light reaching it through its openings, directly and off its surfaces, however far they are", async () => {
+test("gives a room the sky light reaching it through its openings, directly and off its surfaces, however far they are", async () => {
   /** The sky light at the floor's points (x, z) of `batches` baked inside, 10 cm a texel, or as `baking` says. */
   const sky = async (batches: BatchData[], points: number[][], grey = 0.5, baking: Baking = { ...INSIDE, density: 10 }) => {
-    const { batches: baked, baked: map } = await bake(batches, baking, { grey });
+    const { batches: baked, baked: map } = await bake(batches, baking, { grey, sky: SKY });
     return points.map(([x, z]) => valueAtPoint(map, baked[0], x, z));
   };
   // Under the skylight more than the cosine-weighted share of the sky a 2 m square shows 3 m up, about 0.12, as light
@@ -240,20 +245,40 @@ test("gives an inside the sky light reaching it through its openings, directly a
   const [glazed] = await sky(room(batchOf(new PlaneGeometry(2, 2).rotateX(Math.PI / 2).translate(0, 2.9, 0), 2, true)), [[0, 0]]);
   expect(Math.abs(glazed - centre)).toBeLessThan(0.03);
   // Outside, AO reaches a radius alone: nothing within it, the floor's centre is open.
-  expect((await sky(room(), [[0, 0]], 0.5, OUTSIDE))[0]).toBeGreaterThan(0.95);
+  const ao = await bake(room(), OUTSIDE, { grey: 0.5 });
+  expect(valueAtPoint(ao.baked, ao.batches[0], 0, 0)).toBeGreaterThan(0.95);
 });
 
-test("bakes an inside's lamps into its light, direct light falling off and shadowed, and bounced", async () => {
+test("bakes lamps into the light, direct light falling off and shadowed, and bounced", async () => {
   // A 2 W/sr point light 1 m over a floor, and a box between it and the floor 1.5 m to its right.
   const floor = batchOf(new PlaneGeometry(4, 4).rotateX(-Math.PI / 2), 0);
   const box = batchOf(new BoxGeometry(0.2, 0.2, 0.2).translate(0.75, 0.5, 0), 1);
   const light = { position: [0, 1, 0], color: [2, 2, 2], distance: 0, decay: 2, direction: [0, 0, 0], cone: [-2, -1], size: null };
   const { batches, baked } = await bake([floor, box], INSIDE, { grey: 0.5, lights: [light] });
-  // The lamplight's red, after the sky light.
-  const lit = (x: number, z: number) => valueAtPoint(baked, batches[0], x, z, 0, 1);
+  // The lamplight's red.
+  const lit = (x: number, z: number) => valueAtPoint(baked, batches[0], x, z, 0, 0);
   // Straight under the light 2 W/sr at 1 m; 1.5 m to its left, at √3.25 m and slanting, about 0.34.
   expect(lit(0, 0)).toBeCloseTo(2, 0);
   expect(Math.abs(lit(-1.5, 0) - 0.34)).toBeLessThan(0.02);
   // In the box's shadow, only what the box's sides bounce.
   expect(lit(1.5, 0)).toBeLessThan(0.02);
+});
+
+test("lights an open surface by its sky as three's hemisphere light does, beside its AO", async () => {
+  // A black floor, and a black wall standing on it, which bounce nothing, under a sky red above the horizon and blue
+  // below.
+  const floor = batchOf(new PlaneGeometry(4, 4).rotateX(-Math.PI / 2), 0);
+  const wall = batchOf(new PlaneGeometry(4, 2).translate(0, 1, 0), 1);
+  const { batches, baked } = await bake([floor, wall], { ...INSIDE, ao: { radius: 0.5 } }, { grey: 0, sky: { above: [1, 0, 0], below: [0, 0, 1] } });
+  expect(baked).toMatchObject({ light: true, ao: true });
+  // Away from the wall the floor sees the sky above alone, less what the wall hides, and is open; at the wall's foot
+  // it is occluded.
+  expect(valueAtPoint(baked, batches[0], 1.9, 1.9, 0, 0)).toBeGreaterThan(0.85);
+  expect(valueAtPoint(baked, batches[0], 1.9, 1.9, 0, 0)).toBeLessThan(1);
+  expect(valueAtPoint(baked, batches[0], 1.9, 1.9, 0, 2)).toBeCloseTo(0, 1);
+  expect(valueAtPoint(baked, batches[0], 1.9, 1.9, 0, 3)).toBeCloseTo(1, 1);
+  expect(valueAtPoint(baked, batches[0], 0, 0.05, 0, 3)).toBeLessThan(0.7);
+  // The wall's top edge faces the horizon: half the sky above.
+  const top = vertices(batches[1]).filter(({ y }) => y > 1.9);
+  for (const { v } of top) expect(valueAt(baked, batches[1], v, 0, 0)).toBeCloseTo(0.5, 1);
 });

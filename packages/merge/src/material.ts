@@ -1,7 +1,6 @@
 import { bindless, type BindlessTextures } from "@drawcall/bindless";
-import { Fn, attribute, float, mix, normalMap, positionLocal, storage, uint, uv, vec2, vec3, vec4, vertexColor } from "three/tsl";
+import { Fn, attribute, diffuseContribution, float, mix, normalMap, positionLocal, select, storage, uint, uv, vec2, vec3, vec4 } from "three/tsl";
 import {
-  EnvironmentNode,
   MeshBasicNodeMaterial,
   Node,
   MeshPhysicalNodeMaterial,
@@ -13,7 +12,7 @@ import {
   type StorageBufferNode,
 } from "three/webgpu";
 import { SLOTS, type MaterialData, type Slot } from "./data.ts";
-import type { Reflections } from "./reflections.ts";
+import type { ProbeLighting } from "./probes.ts";
 
 /** Each vertex's index into the material table: the source material it was drawn with, for nodes of your own. */
 export const materialId: Node<"uint"> = attribute<"uint">("materialId", "uint");
@@ -137,6 +136,18 @@ export class MaterialTable {
 }
 
 /**
+ * What a table batch receives of what was baked over its merged mesh, each null where it has none: AO, which darkens
+ * indirect light as three's `aoMap` does; the baked light's irradiance, which adds to indirect diffuse light as three's
+ * `lightMap` does, its occlusion baked in; and the reflection probes, whose boxes' fragments they light in place of the
+ * scene's environment and ambient lights, their diffuse light the baked light's where there is one.
+ */
+export interface Received {
+  ao: Node<"float"> | null;
+  light: Node<"vec3"> | null;
+  probes: ProbeLighting | null;
+}
+
+/**
  * The table's materials drawn under one pipeline state: a physical node material whose every input the table gives,
  * with only the specular reflection of its physical features, which standard materials' rows set as a standard
  * material reflects. A `MergedMesh` makes it; add nodes of your own to it, such as to its `colorNode`. Shadow passes
@@ -151,8 +162,7 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
     table: MaterialTable,
     state: Record<string, number | boolean>,
     vertexColors: boolean,
-    occlusion: Node<"float"> | null,
-    private readonly interior: Interior | null = null,
+    private readonly received: Received = { ao: null, light: null, probes: null },
   ) {
     super();
     const { alphaTested, maps, ...values } = state;
@@ -171,27 +181,15 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
       // Shadow passes test alpha only through this, and three tests the map's alpha alone there.
       this.maskShadowNode = map.w.greaterThan(flags.x);
     }
-    const metalness = surface.x.mul(orm.z);
-    this.metalnessNode = metalness;
-    const emissive = light.xyz.mul(has("emissiveMap") ? table.texel("emissiveMap").xyz : vec3(1));
-    // The lamps' irradiance reflected diffusely, which three would otherwise darken by AO with the rest of indirect light:
-    // times the diffuse colour as three makes it, from the colour node as it is when the material compiles.
-    const { irradiance } = interior ?? {};
-    const diffuse = Fn(() => {
-      const color = vec3(this.colorNode.xyz).mul(vertexColors ? vertexColor().xyz : vec3(1));
-      return color
-        .mul(float(1).sub(metalness))
-        .mul(irradiance ?? vec3(0))
-        .div(Math.PI);
-    });
-    this.emissiveNode = interior ? emissive.mul(interior.emission).add(irradiance ? diffuse() : vec3(0)) : emissive;
+    this.metalnessNode = surface.x.mul(orm.z);
+    this.emissiveNode = light.xyz.mul(has("emissiveMap") ? table.texel("emissiveMap").xyz : vec3(1));
     this.roughnessNode = light.w.mul(orm.y);
     this.iorNode = flags.w;
     this.specularColorNode = specular.xyz;
     this.specularIntensityNode = specular.w;
     // three applies the occlusion node to indirect light only.
     const mapped = mix(float(1), orm.x, surface.y);
-    this.aoNode = occlusion ? mapped.mul(occlusion) : mapped;
+    this.aoNode = received.ao ? mapped.mul(received.ao) : mapped;
     if (has("normalMap")) this.normalNode = normalMap(table.texel("normalMap").xyz, surface.zw);
     // Materials that cast no shadow collapse to a point in shadow passes; those that receive none ignore shadows.
     this.castShadowPositionNode = positionLocal.mul(flags.y);
@@ -202,20 +200,9 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
     };
   }
 
-  /** An interior reflects its rooms alone, as its mesh's reflections give them when it compiles, rather than the scene's environment. */
-  override setupEnvironment(builder: NodeBuilder): EnvironmentNode | null {
-    if (!this.interior) return super.setupEnvironment(builder);
-    const reflections = this.interior.reflections();
-    return reflections && new RoomLight(reflections.radiance);
-  }
-
-  /** A new set of reflections compiles the material again. */
-  override customProgramCacheKey(): string {
-    return `${super.customProgramCacheKey()} ${this.interior?.reflections()?.id ?? ""}`;
-  }
-
   override setupLightingModel(): PhysicalLightingModel {
-    return this.interior ? new InteriorLighting() : super.setupLightingModel();
+    const { light, probes } = this.received;
+    return light || probes ? new BakedLighting(light, probes) : super.setupLightingModel();
   }
 
   override setup(builder: NodeBuilder): void {
@@ -227,14 +214,6 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
   override clone(): this {
     throw new Error("@drawcall/mesh: a merged material cannot be cloned; add nodes to it instead");
   }
-}
-
-/** What an interior's materials add: its lamps' irradiance, where they have it, and the rooms they reflect, once given. */
-export interface Interior {
-  irradiance: Node<"vec3"> | null;
-  reflections: () => Reflections | null;
-  /** How bright its emissive materials, its lamps' shades, glow, which dim with the lamps. */
-  emission: Node<"float">;
 }
 
 /** Whether `value` is a node of `type` as `builder` builds it. */
@@ -250,26 +229,29 @@ function contextNode<T extends "vec3" | "float">(builder: NodeBuilder, type: T, 
   return value;
 }
 
-/** The room an interior reflects, as three's environment would light it, without the irradiance an environment adds. */
-class RoomLight extends EnvironmentNode {
-  constructor(private readonly radiance: Node<"vec3">) {
-    super(radiance);
-  }
-
-  override setup(builder: NodeBuilder): null {
-    const radiance = contextNode(builder, "vec3", "radiance");
-    radiance.assign(radiance.add(this.radiance));
-    return null;
-  }
-}
-
 /**
- * Lighting inside, where the light from outside arrives baked, as the sky light the emissive node adds: the scene's
- * ambient lights, such as a HemisphereLight, light only the outside, and the reflected room keeps its own light.
+ * Physical lighting with what was baked: inside a probe's box, the probe's radiance and irradiance in place of the
+ * scene's environment and ambient lights, its irradiance left out where baked light gives diffuse light; then the
+ * baked light, after AO, which its occlusion is baked into, reflected diffusely.
  */
-class InteriorLighting extends PhysicalLightingModel {
-  override ambientOcclusion(builder: NodeBuilder): void {
-    contextNode(builder, "vec3", "reflectedLight", "indirectDiffuse").assign(vec3(0));
+class BakedLighting extends PhysicalLightingModel {
+  constructor(
+    private readonly light: Node<"vec3"> | null,
+    private readonly probes: ProbeLighting | null,
+  ) {
+    super();
+  }
+
+  override indirect(builder: NodeBuilder): void {
+    const { light, probes } = this;
+    if (probes) {
+      const [radiance, environment, ambient] = ["radiance", "iblIrradiance", "irradiance"].map((name) => contextNode(builder, "vec3", name));
+      radiance.assign(select(probes.inside, probes.radiance, radiance));
+      environment.assign(select(probes.inside, light ? vec3(0) : probes.irradiance, environment));
+      ambient.assign(select(probes.inside, vec3(0), ambient));
+    }
+    super.indirect(builder);
+    if (light) contextNode(builder, "vec3", "reflectedLight", "indirectDiffuse").addAssign(light.mul(diffuseContribution).div(Math.PI));
   }
 }
 

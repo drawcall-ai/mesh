@@ -2,21 +2,20 @@ import { expect, test } from "vitest";
 import { resolveOptions, type BakeOptions } from "../src/options.ts";
 
 test("resolves the bake option to what keys the cache, failing on options that do not apply by name", () => {
-  expect(resolveOptions(undefined)).toBeNull();
   // Options that bake the same key the same entries.
-  expect(resolveOptions({ outside: true })).toEqual(resolveOptions({ unit: 1, outside: { radius: 1, density: 25 } }));
-  expect(resolveOptions({ unit: 0.01, inside: true })).toEqual({ unit: 0.01, density: 25, inside: true });
-  expect(resolveOptions({ inside: { density: 40 } })).toEqual({ unit: 1, density: 40, inside: true });
+  expect(resolveOptions(undefined)).toEqual({ unit: 1, density: 25, ao: null, resolution: 128 });
+  expect(resolveOptions({ ao: true })).toEqual(resolveOptions({ unit: 1, density: 25, ao: { radius: 1 }, resolution: 128 }));
+  expect(resolveOptions({ ao: false, unit: 0.01 })).toEqual({ unit: 0.01, density: 25, ao: null, resolution: 128 });
+  expect(resolveOptions({ ao: { radius: 2 }, density: 40, resolution: 64 })).toEqual({ unit: 1, density: 40, ao: { radius: 2 }, resolution: 64 });
   // Options as an untyped caller may misspell or misplace them.
   const mistaken: [object, RegExp][] = [
-    [{}, /outside or inside, one of them/],
-    [{ outside: true, inside: true }, /outside or inside, one of them/],
-    [{ unit: 0, outside: true }, /bake\.unit must be a positive number of metres per scene unit/],
-    [{ outside: { radius: -1 } }, /bake\.outside\.radius must be a positive number of metres/],
-    [{ outside: { radios: 1 } }, /bake\.outside has no option "radios"/],
-    [{ inside: { radius: 1 } }, /bake\.inside has no option "radius"/],
-    [{ outside: false }, /bake\.outside must be true or an object of options, got false/],
-    [{ inside: { densty: 40 } }, /bake\.inside has no option "densty"/],
+    [{ unit: 0 }, /bake\.unit must be a positive number of metres per scene unit/],
+    [{ density: -1 }, /bake\.density must be a positive number of texels per metre/],
+    [{ ao: { radius: -1 } }, /bake\.ao\.radius must be a positive number of metres/],
+    [{ ao: { radios: 1 } }, /bake\.ao has no option "radios"/],
+    [{ ao: 1 }, /bake\.ao must be true, false or an object of options, got 1/],
+    [{ resolution: 100 }, /bake\.resolution must be a power of two from 16 to 256/],
+    [{ outside: true }, /bake has no option "outside"/],
   ];
   for (const [bake, error] of mistaken) expect(() => resolveOptions(bake as BakeOptions)).toThrow(error);
 });

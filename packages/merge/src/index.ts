@@ -1,6 +1,6 @@
 export { MergedMesh, type MaterialInfo } from "./mesh.ts";
 export { MergedMaterial, materialId } from "./material.ts";
-export { Reflections, type ReflectionCapture, type ReflectionOptions } from "./reflections.ts";
+export { ReflectionProbe } from "./probe.ts";
 export {
   blockFormatOf,
   channelsOf,
@@ -15,6 +15,8 @@ export {
   type DrawnBatch,
   type LightData,
   type LightMap,
+  type Probes,
+  type Sky,
   type BlockFormat,
   type MergedData,
   type TextureData,

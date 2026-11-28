@@ -1,7 +1,6 @@
-import { Fn, attribute, float, frontFacing, mix, select, texture, uniform, vec4 } from "three/tsl";
+import { Fn, attribute, float, frontFacing, select, texture, vec3, vec4 } from "three/tsl";
 import {
   BufferAttribute,
-  Color,
   BufferGeometry,
   InterleavedBuffer,
   InterleavedBufferAttribute,
@@ -10,7 +9,6 @@ import {
   DataTexture,
   Group,
   HalfFloatType,
-  type Object3D,
   LessEqualDepth,
   LinearFilter,
   MaterialLoader,
@@ -22,11 +20,10 @@ import {
   RGBA_BPTC_Format,
   SRGBColorSpace,
   type Node,
-  type UniformNode,
 } from "three/webgpu";
-import { DepthMaterial, MaterialTable, MergedMaterial, type Interior } from "./material.ts";
-import { Reflections, type ReflectionCapture, type ReflectionOptions } from "./reflections.ts";
-import { type BlockFormat, type DrawnBatch, type LightMap, type MergedData, type TextureData } from "./data.ts";
+import { DepthMaterial, MaterialTable, MergedMaterial } from "./material.ts";
+import { ProbeSet } from "./probes.ts";
+import { channelsOf, type BlockFormat, type DrawnBatch, type LightMap, type MergedData, type TextureData } from "./data.ts";
 
 /** The name and `userData` a source material had, by material ID. */
 export interface MaterialInfo {
@@ -36,7 +33,8 @@ export interface MaterialInfo {
 
 /**
  * A merged mesh: a group of a mesh per batch, each one draw. Table batches draw with a `MergedMaterial`, which reads
- * each vertex's material from the table by its `materialId`; an opaque one has a child that draws its depth first.
+ * each vertex's material from the table by its `materialId`, with what was baked over them; an opaque one has a child
+ * that draws its depth first.
  */
 export class MergedMesh extends Group {
   /**
@@ -44,28 +42,14 @@ export class MergedMesh extends Group {
    * used it, so a material can appear more than once.
    */
   readonly materials: MaterialInfo[];
-  /**
-   * What the bake left at each fragment of the table's surfaces, from 0 to 1, where the mesh was baked: outside, the
-   * ambient occlusion; inside, the share of the sky's light reaching it.
-   */
+  /** The baked AO at each fragment of the table's surfaces, from 0 (occluded) to 1 (open), where AO was baked. */
   readonly occlusion: Node<"float"> | null;
-  /** How much of outside `occlusion` the materials apply, from 0 (none) to 1 (all, the default). */
-  readonly aoIntensity: UniformNode<"float"> = uniform(1);
-  /**
-   * Inside, the irradiance of the open sky, which the baked share of it reaching each point scales, as three's
-   * HemisphereLight gives irradiance by its colour times its intensity. Set it from the light outside.
-   */
-  readonly skyLight: UniformNode<"color", Color> = uniform(new Color(1, 1, 1));
-  /** How bright the baked lamps of an inside shine, 1 as baked: 0 turns them off. */
-  readonly lampIntensity: UniformNode<"float"> = uniform(1);
-  /** The rooms an inside reflects, once `reflect` gave them: `update` captures them again. */
-  reflections: Reflections | null = null;
+  /** The baked irradiance of the source's lights at each fragment of the table's surfaces, where lights were baked. */
+  readonly irradiance: Node<"vec3"> | null;
   private readonly table: MaterialTable;
-  /** An inside's baked light, bound by its materials. */
+  /** The baked light, bound by its materials. */
   private readonly lightMap: DataTexture | null;
-  /** Whether it is a baked inside, and its first mesh, whose frames reflections capture after. */
-  private readonly interior: boolean;
-  private readonly first: Object3D | null;
+  private readonly probes: ProbeSet | null;
 
   /** Made by `CachedMeshLoader`. */
   constructor(merged: MergedData) {
@@ -76,24 +60,42 @@ export class MergedMesh extends Group {
     );
     this.materials = merged.materials.map(({ name, userData }) => ({ name, userData }));
     const { baked } = merged;
-    const lightMap = (this.lightMap = baked?.kind === "light" && baked.map ? lightTextureOf(baked.map) : null);
-    // What was baked at each fragment, of the side drawn: its vertices' values, or where they are -1 the baked map's at
-    // their place in it, a double-sided batch's backs places of their own. AO or sky light first, then lamplight.
-    const value = Fn((builder) => {
-      const { geometry } = builder;
-      const sided = <T extends "vec2" | "vec4">(type: T, front: string, back: string) =>
-        geometry.hasAttribute(back) ? select(frontFacing, attribute<T>(front, type), attribute<T>(back, type)) : attribute<T>(front, type);
-      const at = geometry.hasAttribute("bakedUv") ? sided("vec2", "bakedUv", "bakedBackUv") : null;
-      const map = at && (lightMap ? texture(lightMap, at) : baked?.kind === "ao" && baked.map !== null ? this.table.sample(baked.map, at) : null);
-      if (!geometry.hasAttribute("baked")) return map ?? vec4(1);
-      const values = sided("vec4", "baked", "bakedBack");
-      return map ? select(values.x.lessThan(0), map, values) : values;
-    })();
-    this.occlusion = baked && value.x;
-    const irradiance = baked?.kind === "light" ? this.skyLight.mul(value.x).add(value.yzw.mul(this.lampIntensity)) : null;
-    const applied = baked?.kind === "ao" ? mix(float(1), value.x, this.aoIntensity) : null;
-    const interior: Interior | null = irradiance ? { irradiance, reflections: () => this.reflections, emission: this.lampIntensity } : null;
-    this.interior = interior !== null;
+    const lightMap = (this.lightMap = baked?.light?.map ? lightTextureOf(baked.light.map) : null);
+    // What was baked at each fragment, of the side drawn: its vertices' values, or where they are -1 the baked maps'
+    // at their place in them, a double-sided batch's backs places of their own. Light first, then AO.
+    const channels = baked ? channelsOf(baked) : 0;
+    const bakedAt = <T extends "vec3" | "float">(mapped: (at: Node<"vec2">) => Node<T> | null, stored: (values: Node<"vec4">) => Node<T>, open: Node<T>) =>
+      Fn((builder) => {
+        const { geometry } = builder;
+        const sided = <V extends "vec2" | "float" | "vec3" | "vec4">(type: V, front: string, back: string) =>
+          geometry.hasAttribute(back) ? select(frontFacing, attribute<V>(front, type), attribute<V>(back, type)) : attribute<V>(front, type);
+        const at = geometry.hasAttribute("bakedUv") ? sided("vec2", "bakedUv", "bakedBackUv") : null;
+        const map = (at && mapped(at)) ?? open;
+        if (!geometry.hasAttribute("baked")) return map;
+        const values =
+          channels === 4
+            ? sided("vec4", "baked", "bakedBack")
+            : channels === 3
+              ? vec4(sided("vec3", "baked", "bakedBack"), 1)
+              : vec4(sided("float", "baked", "bakedBack"));
+        return at ? select(values.x.lessThan(0), map, stored(values)) : stored(values);
+      })();
+    this.irradiance = baked?.light
+      ? bakedAt(
+          (at) => lightMap && texture(lightMap, at).xyz,
+          (values) => values.xyz,
+          vec3(1),
+        )
+      : null;
+    const aoMap = baked?.ao?.map ?? null;
+    this.occlusion = baked?.ao
+      ? bakedAt(
+          (at) => (aoMap === null ? null : this.table.sample(aoMap, at).x),
+          (values) => (channels === 4 ? values.w : values.x),
+          float(1),
+        )
+      : null;
+    this.probes = merged.probes?.faces ? new ProbeSet({ ...merged.probes, faces: merged.probes.faces }) : null;
     const loader = new MaterialLoader();
     for (const batch of merged.batches) {
       const { material } = batch;
@@ -102,13 +104,11 @@ export class MergedMesh extends Group {
         const receives = batch.bakedUv !== null || batch.baked !== null;
         const mesh = new Mesh(
           geometryOf(batch),
-          new MergedMaterial(
-            this.table,
-            material.state,
-            batch.color !== null,
-            receives ? applied : null,
-            receives ? interior : interior && { ...interior, irradiance: null },
-          ),
+          new MergedMaterial(this.table, material.state, batch.color !== null, {
+            ao: receives ? this.occlusion : null,
+            light: receives ? this.irradiance : null,
+            probes: this.probes?.lighting(batch.origin) ?? null,
+          }),
         );
         mesh.position.fromArray(batch.origin);
         // The draw casts and receives where any of its materials does; the material table does the rest per material.
@@ -131,24 +131,6 @@ export class MergedMesh extends Group {
         this.add(mesh);
       }
     }
-    const [first] = this.children;
-    this.first = first ?? null;
-  }
-
-  /**
-   * Reflect the rooms of a baked inside, rather than the scene's environment, which is the outside: a cubemap captured
-   * in each room's box, at its centre or where it says, one a frame from the next frame it draws in, each fragment reflecting the box that
-   * holds it, or the nearest, projected onto that box so that reflections line up with its walls.
-   */
-  reflect(captures: ReflectionCapture[], options?: ReflectionOptions): Reflections {
-    if (!this.interior) throw new Error("@drawcall/mesh: only a mesh baked with bake: { inside } reflects its rooms");
-    this.reflections?.dispose();
-    const reflections = (this.reflections = new Reflections(this, captures, options));
-    if (this.first) reflections.watch(this.first);
-    this.traverse((node) => {
-      if (node instanceof Mesh && node.material instanceof MergedMaterial) node.material.needsUpdate = true;
-    });
-    return reflections;
   }
 
   /** A merged mesh cannot be copied: load it again for another. */
@@ -156,7 +138,7 @@ export class MergedMesh extends Group {
     throw new Error("@drawcall/mesh: a merged mesh cannot be cloned; load it again, or add the same one");
   }
 
-  /** Free the meshes' geometries and materials and the table's textures. */
+  /** Free the meshes' geometries and materials, the table's textures, the baked light and the probes. */
   dispose(): void {
     this.traverse((node) => {
       if (!(node instanceof Mesh)) return;
@@ -165,7 +147,7 @@ export class MergedMesh extends Group {
     });
     this.table.dispose();
     this.lightMap?.dispose();
-    this.reflections?.dispose();
+    this.probes?.dispose();
   }
 }
 
@@ -219,7 +201,7 @@ function geometryOf(batch: DrawnBatch): BufferGeometry {
   return geometry;
 }
 
-/** An inside's baked light as a texture its materials bind, filtered without mip levels: the rooms are seen up close. */
+/** The baked light as a texture its materials bind, filtered without mip levels: light is seen up close. */
 function lightTextureOf({ width, height, texels }: LightMap): DataTexture {
   const texture = new DataTexture(texels, width, height, RGBAFormat, HalfFloatType);
   Object.assign(texture, { wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, magFilter: LinearFilter, minFilter: LinearFilter, generateMipmaps: false });

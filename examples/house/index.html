@@ -199,8 +199,8 @@
           <p class="lede">
             The Drawcall Market's suburban house, a mesh per material with Poly Haven PBR textures, in a garden of scanned models: a tree and shrubs with
             alpha-tested leaves, a car, furniture, a gnome and plants, and a picket fence. Its outside and its rooms merge apart into a draw per pipeline state:
-            outside with ambient occlusion baked into an AO map, inside with the sky's light through the windows and its ceiling lamps baked into a lightmap,
-            reflecting its own room. Drag to orbit.
+            outside with ambient occlusion baked into an AO map, lit by the scene's sky; inside with the sky's light through the windows and its ceiling lamps
+            baked into a lightmap, and a reflection probe baked in each room. Everything is baked when the page is built. Drag to orbit.
           </p>
         </header>
         <div class="group">
@@ -217,12 +217,6 @@
             <button data-camera="outside">Outside</button>
             <button data-camera="inside">Living room</button>
           </div>
-        </div>
-        <div class="group">
-          <label class="label" for="hour">Time of day <output id="hour-value"></output></label>
-          <input type="range" id="hour" min="5" max="22" step="0.25" value="11" />
-          <label class="label" for="lamps">Lamps <output id="lamps-value"></output></label>
-          <input type="range" id="lamps" min="0" max="2" step="0.05" value="0" />
         </div>
         <div class="group">
           <div class="label">Before and after</div>
@@ -250,7 +244,8 @@
             </li>
             <li>
               Inside, the sky's light through the windows, direct and bounced, is baked into an HDR lightmap with the lamps' light, direct with soft shadows and
-              bounced, which a slider dims; the sun shines in with its shadow map.
+              bounced; the sun shines in with its shadow map. Each room's reflection probe is a cubemap of the lit room, captured and prefiltered at bake time,
+              which the room's surfaces reflect instead of the outside sky.
             </li>
           </ol>
         </div>
