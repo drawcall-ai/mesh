@@ -1,0 +1,98 @@
+import type { MergedMesh } from "@drawcall/mesh";
+import { Color, DirectionalLight, HemisphereLight, type Scene } from "three/webgpu";
+import { SKY } from "./house.ts";
+
+/** Sine of `angle` degrees: the height of a sun that far above the horizon. */
+const degrees = (angle: number) => Math.sin((angle * Math.PI) / 180);
+/** Civil twilight: the sun 6° below the horizon. */
+const TWILIGHT = degrees(6);
+/** About 0.7 lux of moonlight, of the noon sky's 10 000. */
+const MOONLIGHT = 0.00007;
+/** The sky's and the sun's light at noon, which the exposure outside renders as it is: the sun near the sky. */
+const NOON = { sky: SKY, sun: 0.9 * SKY };
+/**
+ * The light on a room's walls: about 5 % of the sky's irradiance gets in through the windows, and a lamp gives its
+ * candela over the square of the 2 m to them. The exposure renders `WELL_LIT` as a well-lit room.
+ */
+const [SKY_SHARE, LAMP_DISTANCE, WELL_LIT] = [0.052, 2, 1.875];
+/**
+ * The sky's light by day, and by night, moonlit, blue at about the same luminance, which the sky's intensity dims; and
+ * the ground's, dark blue by night.
+ */
+const [SKY_COLOR, MOON_COLOR] = [new Color("#dbe6f5"), new Color().setRGB(0.58, 0.78, 1.3)];
+const [GROUND_COLOR, NIGHT_GROUND] = [new Color("#5b5140"), new Color("#1a2238")];
+
+/**
+ * The house's sun and sky through the day, the light its inside bakes the sky's share of and its lamps', and the
+ * exposures an eye adapts to them, outside and inside, for the merged scene and the original, whose rooms take the
+ * whole sky, as nothing shades them.
+ */
+export class Daylight {
+  readonly sun = new DirectionalLight();
+  readonly sky = new HemisphereLight(SKY_COLOR, GROUND_COLOR);
+  readonly exposures = { outside: { merged: 1, original: 1 }, inside: { merged: 1, original: 1 } };
+  private height = 1;
+  private lampShare = 1;
+
+  constructor(
+    private readonly scene: Scene,
+    private readonly inside: MergedMesh,
+    /** A lamp's intensity in full. */
+    private readonly lamp: number,
+  ) {
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(4096, 4096);
+    Object.assign(this.sun.shadow.camera, { left: -19, right: 19, top: 19, bottom: -19, near: 1, far: 70 });
+    scene.add(this.sun, this.sky);
+  }
+
+  /**
+   * The sun and sky at `hour`, rising in the east at 6 and setting in the west at 21: the sky dims as the sun sinks, to
+   * 4 % at sunset, then through civil twilight a hundred times more, to moonlight.
+   */
+  setHour(hour: number): void {
+    const { sun, sky, scene } = this;
+    const turn = ((hour - 6) / 15) * Math.PI;
+    const height = (this.height = Math.sin(turn));
+    const up = Math.max(0, height);
+    // Its shadows from at least 9.5° up, which the shadow camera frames.
+    sun.position.set(-Math.cos(turn) * 22, 4 + up * 24, 9 + up * 4);
+    // A low sun turns orange and fades over its last 5°, its disc setting about 0.8° below the horizon, as the air bends
+    // its light. The sky round it warms just above the horizon, but not its light, which keeps shadows cool, and turns
+    // to moonlight once the sun is 6° below the horizon, blue all the way.
+    sun.color.copy(new Color("#ffb070").lerp(new Color("white"), Math.min(1, up * 2.5)));
+    const setting = Math.min(1, Math.max(0, (height - degrees(-0.8)) / (degrees(5) - degrees(-0.8))));
+    sun.intensity = NOON.sun * setting * setting * (3 - 2 * setting);
+    const warm = Math.max(0, 1 - Math.abs(height - degrees(3.5)) / degrees(3.5));
+    const night = Math.min(1, Math.max(0, -height / TWILIGHT));
+    sky.color.copy(SKY_COLOR).lerp(MOON_COLOR, night);
+    sky.groundColor.copy(GROUND_COLOR).lerp(NIGHT_GROUND, night);
+    const day = Math.max(MOONLIGHT, height > 0 ? Math.min(1, 0.04 + 1.5 * height) : 0.04 * 100 ** (height / TWILIGHT));
+    sky.intensity = NOON.sky * day;
+    scene.environmentIntensity = 0.8 * day;
+    // The sky as bright as its light, which the exposure at night would otherwise blow out.
+    scene.background = new Color("#c9d6e3").lerp(new Color("#e8b48c"), warm).lerp(MOON_COLOR, night).multiplyScalar(day);
+    this.inside.skyLight.value.copy(sky.color).multiplyScalar(sky.intensity);
+    this.adapt();
+  }
+
+  /** The baked lamps at `share` of their brightness. */
+  setLamps(share: number): void {
+    this.inside.lampIntensity.value = this.lampShare = share;
+    this.adapt();
+  }
+
+  /**
+   * The exposures, adapted to the light where the eye stands from what they are at noon, part of the way, as auto
+   * exposure does, so that dusk and night look darker.
+   */
+  private adapt(): void {
+    const { sky, sun, exposures } = this;
+    const lit = (this.lampShare * this.lamp) / LAMP_DISTANCE ** 2;
+    const adapted = (light: number, atNoon: number, exposure = WELL_LIT / atNoon) => exposure * (atNoon / light) ** 0.7;
+    exposures.inside.merged = adapted(sky.intensity * SKY_SHARE + lit, NOON.sky * SKY_SHARE);
+    exposures.inside.original = adapted(sky.intensity + lit, NOON.sky);
+    // Outside, the light on the ground: the sky's, and the sun's by its height.
+    exposures.outside.merged = exposures.outside.original = adapted(sky.intensity + sun.intensity * Math.max(0, this.height), NOON.sky + NOON.sun, 1);
+  }
+}

@@ -2,11 +2,8 @@ import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice, materialId,
 import { Fn, If, uniformArray, vec3, vec4 } from "three/tsl";
 import {
   ACESFilmicToneMapping,
-  Color,
-  DirectionalLight,
   Group,
   HalfFloatType,
-  HemisphereLight,
   Mesh,
   MeshBasicNodeMaterial,
   NoToneMapping,
@@ -25,7 +22,8 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { floorPlan } from "../public/suburban-house/floorplan.ts";
 import { house as variant } from "../public/suburban-house/model.ts";
-import { SKY, outside, rooms, weather } from "./house.ts";
+import { Daylight } from "./daylight.ts";
+import { outside, rooms, weather } from "./house.ts";
 
 const $ = (id: string) => {
   const element = document.getElementById(id);
@@ -50,23 +48,8 @@ const places = {
   outside: { position: [20.62, 18.17, 29.56], target: [0.08, 5.14, 0.23], fov: 30 },
   inside: { position: [living.x1 - 0.35, living.y0 + 1.45, living.z0 + 0.35], target: [living.x0 + 0.8, living.y0 + 0.9, living.z1], fov: 70 },
 };
-/** The exposure of each place for the merged and the original scene, as the light there sets it. */
-const exposures = { outside: { merged: 1, original: 1 }, inside: { merged: 1, original: 1 } };
 type Place = keyof typeof places;
 let place: Place = "outside";
-
-const sun = new DirectionalLight();
-sun.castShadow = true;
-sun.shadow.mapSize.set(4096, 4096);
-Object.assign(sun.shadow.camera, { left: -19, right: 19, top: 19, bottom: -19, near: 1, far: 70 });
-/**
- * The sky's light by day, and by night, moonlit, blue at about the same luminance, which the sky's intensity dims; and
- * the ground's, dark blue by night.
- */
-const [skyColor, moonColor] = [new Color("#dbe6f5"), new Color().setRGB(0.58, 0.78, 1.3)];
-const [groundColor, nightGround] = [new Color("#5b5140"), new Color("#1a2238")];
-const sky = new HemisphereLight(skyColor, groundColor);
-scene.add(sun, sky);
 
 try {
   const renderer = new WebGPURenderer({ canvas, antialias: true, device: await bindlessDevice(), trackTimestamp: true });
@@ -107,66 +90,12 @@ try {
   original.traverse((node) => node instanceof PointLight && lamps.push(node));
   const lampIntensity = lamps[0]?.intensity ?? 0;
   scene.add(original, merged);
-  let lampShare = 1;
-  // The light on a room's walls: about 5 % of the sky's irradiance gets in through the windows, and a lamp gives its
-  // candela over the square of the 2 m to them. The exposure renders this much light as a well-lit room.
-  const [skyShare, lampDistance, wellLit] = [0.052, 2, 1.875];
-  // The sky's and the sun's light at noon, which the exposure outside renders as it is: the sun near the sky.
-  const noon = { sky: SKY, sun: 0.9 * SKY };
-  /**
-   * The exposures, adapted to the light where the eye stands from what they are at noon, part of the way, as auto
-   * exposure does, so that dusk and night look darker, and indoors at most as for a room under its lamp. The original's rooms
-   * take the whole sky, as nothing shades them.
-   */
-  let sunHeight = 1;
-  const adapt = () => {
-    const [lamp, lit] = [lampIntensity / lampDistance ** 2, (lampShare * lampIntensity) / lampDistance ** 2];
-    const adapted = (light: number, atNoon: number, exposure = wellLit / atNoon) => exposure * (atNoon / light) ** 0.7;
-    exposures.inside.merged = adapted(Math.max(sky.intensity * skyShare + lit, lamp), noon.sky * skyShare);
-    exposures.inside.original = adapted(Math.max(sky.intensity + lit, lamp), noon.sky);
-    // Outside, the light on the ground: the sky's, and the sun's by its height.
-    exposures.outside.merged = exposures.outside.original = adapted(sky.intensity + sun.intensity * Math.max(0, sunHeight), noon.sky + noon.sun, 1);
-  };
-
-  /**
-   * The sun and sky at `hour`, rising in the east at 6 and setting in the west at 21, and the inside's sky light: the
-   * sky dims as the sun sinks, to 4 % at sunset, then through civil twilight, the sun 6° below the horizon, a hundred
-   * times more, to a moonlit night's lux or so.
-   */
-  const daylight = (hour: number) => {
-    const turn = ((hour - 6) / 15) * Math.PI;
-    const height = (sunHeight = Math.sin(turn));
-    const up = Math.max(0, height);
-    const degrees = (angle: number) => Math.sin((angle * Math.PI) / 180);
-    // Its shadows from at least 9.5° up, which the shadow camera frames.
-    sun.position.set(-Math.cos(turn) * 22, 4 + up * 24, 9 + up * 4);
-    // A low sun turns orange and fades over its last 5°, its disc setting about 0.8° below the horizon, as the air bends
-    // its light. The sky round it warms just above the horizon, but not its light, which keeps shadows cool, and turns
-    // to moonlight once the sun is 6° below the horizon, blue all the way.
-    sun.color.copy(new Color("#ffb070").lerp(new Color("white"), Math.min(1, up * 2.5)));
-    const setting = Math.min(1, Math.max(0, (height - degrees(-0.8)) / (degrees(5) - degrees(-0.8))));
-    sun.intensity = noon.sun * setting * setting * (3 - 2 * setting);
-    const twilight = degrees(6);
-    const warm = Math.max(0, 1 - Math.abs(height - degrees(3.5)) / degrees(3.5));
-    const night = Math.min(1, Math.max(0, -height / twilight));
-    sky.color.copy(skyColor).lerp(moonColor, night);
-    sky.groundColor.copy(groundColor).lerp(nightGround, night);
-    // About 0.7 lux of moonlight, of the noon sky's 10 000.
-    const moonlight = 0.00007;
-    const day = Math.max(moonlight, height > 0 ? Math.min(1, 0.04 + 1.5 * height) : 0.04 * 100 ** (height / twilight));
-    sky.intensity = noon.sky * day;
-    scene.environmentIntensity = 0.8 * day;
-    // The sky as bright as its light, which the exposure indoors at night would otherwise blow out.
-    scene.background = new Color("#c9d6e3").lerp(new Color("#e8b48c"), warm).lerp(moonColor, night).multiplyScalar(day);
-    inside.skyLight.value.copy(sky.color).multiplyScalar(sky.intensity);
-    adapt();
-    reflections.update();
-  };
+  const daylight = new Daylight(scene, inside, lampIntensity);
+  const { exposures } = daylight;
   /** The lamps at `share` of their brightness, baked or live. */
   const dim = (share: number) => {
-    inside.lampIntensity.value = lampShare = share;
+    daylight.setLamps(share);
     for (const lamp of lamps) [lamp.intensity, lamp.visible] = [lampIntensity * share, share > 0];
-    adapt();
     reflections.update();
   };
 
@@ -288,7 +217,8 @@ try {
     await renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1);
     return performance.now() - start;
   };
-  daylight(11);
+  daylight.setHour(11);
+  reflections.update();
   dim(1);
   go("outside");
   const original0 = await firstFrame("original");
@@ -372,7 +302,8 @@ try {
     update();
   };
   slider("hour", (hour) => {
-    daylight(hour);
+    daylight.setHour(hour);
+    reflections.update();
     return `${Math.floor(hour)}:${String(Math.round((hour % 1) * 60)).padStart(2, "0")}`;
   });
   slider("lamps", (share) => {
