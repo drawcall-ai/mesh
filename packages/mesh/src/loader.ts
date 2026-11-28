@@ -17,8 +17,8 @@ export interface MeshRequest {
    */
   source: (context: { manager: LoadingManager }) => Object3D | Promise<Object3D>;
   /**
-   * How to bake what the source holds: its point, spot, hemisphere and ambient lights into a light map, its reflection
-   * probes into cubemaps, and AO where asked. Materials kept as they are, and transparent ones, receive none.
+   * How to bake what the source holds: its point and spot lights into a light map, its reflection probes into
+   * cubemaps, and AO where asked. Materials kept as they are, and transparent ones, receive none.
    */
   bake?: BakeOptions;
 }
@@ -106,7 +106,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
       scoped(deviceOf(renderer), async () => {
         const object = await source({ manager: this.manager });
         return build(object, renderer, async (input) => {
-          if (!(input.lights.length || input.sky || baking.ao)) return null;
+          if (!(input.lights.length || baking.ao)) return null;
           const { bake } = await import("@drawcall/bake");
           return bake(input, deviceOf(renderer), baking);
         });
@@ -149,7 +149,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** The entry of what `dependencies` derive, by name. Bump the version when the build, the bake or a stored layout changes. */
   private entry(dependencies: Record<string, Value>): CacheEntry {
     return new CacheEntry({
-      version: "@drawcall/mesh@17",
+      version: "@drawcall/mesh@18",
       basePath: this.options.basePath,
       dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, { value }])),
     });

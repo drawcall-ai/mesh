@@ -141,7 +141,6 @@ export async function encodeGeometry({ materials, batches, baked, probes }: Geom
       ? {
           boxes: probes.boxes,
           positions: probes.positions,
-          sky: probes.sky,
           faces: {
             size: probes.faces.size,
             skip: probes.faces.skip,
@@ -151,7 +150,7 @@ export async function encodeGeometry({ materials, batches, baked, probes }: Geom
                 Promise.all(
                   chain.map(async (texels, level) => {
                     const side = Math.max(1, (probes.faces?.size ?? 1) >> level);
-                    return add(await encodeHalves(texels, side, side * 6, encodeFile));
+                    return add(await encodeHalves(texels, side, side * 12, encodeFile));
                   }),
                 ),
               ),
@@ -214,7 +213,6 @@ export async function decodeGeometry(stored: Uint8Array, decodeFile: DecodeFile)
     probes: probes && {
       boxes: probes.boxes,
       positions: probes.positions,
-      sky: probes.sky,
       faces: {
         size: probes.faces.size,
         skip: probes.faces.skip,

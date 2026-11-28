@@ -16,7 +16,6 @@ export {
   type LightData,
   type LightMap,
   type Probes,
-  type Sky,
   type BlockFormat,
   type MergedData,
   type TextureData,

@@ -31,8 +31,8 @@ export type Bake = (input: BakeInput) => Promise<{ batches: BatchData[]; baked: 
  * which a `BlockEncoder` then compresses for the GPU that draws them.
  */
 export async function build(object: Object3D, renderer: WebGPURenderer, bake?: Bake): Promise<BakedData> {
-  const { parts, lights, sky, probes } = partsOf(object);
-  if ((lights.length || sky) && !bake) throw new Error("@drawcall/mesh: the source has lights, which only a bake takes");
+  const { parts, lights, probes } = partsOf(object);
+  if (lights.length && !bake) throw new Error("@drawcall/mesh: the source has lights, which only a bake takes");
   if (!parts.length) throw new Error("@drawcall/mesh: the source has no visible meshes");
   const table = new TableBuilder();
   const batches = new Map<string, BatchBuilder>();
@@ -76,7 +76,6 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
         coverage: built.map((batch) => coverageOf(batch, table.materials, images)),
         albedo: albedoOf(table.materials, images),
         lights,
-        sky,
       })
     : null;
   return {
@@ -90,7 +89,7 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
 
 /**
  * What was baked as merged data keeps it: light as half floats, as dim light needs, and AO as a grey table texture
- * added to `images`, which compresses to a byte or half a byte a texel.
+ * of its square root added to `images`, which compresses to a byte or half a byte a texel.
  */
 function stored({ light, ao, map }: BakedMap, images: TextureImage[]): Baked {
   const channels = channelsOf({ light, ao });
@@ -107,7 +106,8 @@ function stored({ light, ao, map }: BakedMap, images: TextureImage[]): Baked {
   const sampler = { wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter, anisotropy: 1 };
   // RGBA, as the encoders take it, grey; they average its mip levels.
   const pixels = new Uint8Array(occlusion.length * 4).fill(255);
-  for (let i = 0; i < occlusion.length; i++) pixels[4 * i] = pixels[4 * i + 1] = pixels[4 * i + 2] = Math.round(Math.min(1, Math.max(0, occlusion[i])) * 255);
+  for (let i = 0; i < occlusion.length; i++)
+    pixels[4 * i] = pixels[4 * i + 1] = pixels[4 * i + 2] = Math.round(Math.sqrt(Math.min(1, Math.max(0, occlusion[i]))) * 255);
   images.push({
     name: "baked",
     srgb: false,

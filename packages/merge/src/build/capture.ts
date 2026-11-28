@@ -1,24 +1,27 @@
 import { deviceOf } from "@drawcall/bindless";
-import { normalize, positionWorldDirection, select, vec3 } from "three/tsl";
-import { CubeCamera, CubeRenderTarget, HalfFloatType, PMREMGenerator, Scene, type Texture, type WebGPURenderer } from "three/webgpu";
+import { AmbientLight, Color, CubeCamera, CubeRenderTarget, HalfFloatType, PMREMGenerator, Scene, type Texture, type WebGPURenderer } from "three/webgpu";
 import type { MergedData, Probes } from "../data.ts";
 import { MergedMesh } from "../mesh.ts";
 
 /**
- * Capture `merged`'s reflection probes with `renderer`: each a cubemap of `resolution` texels a face, of the merged
- * mesh as its baked light lights it, its openings showing its sky, the source's hemisphere and ambient lights, as
- * radiance, each prefiltered by roughness as three's PMREMGenerator does, its levels from `resolution` down read back.
+ * Capture `merged`'s reflection probes with `renderer`, each as two cubemaps of `resolution` texels a face, which its
+ * materials add, the second times the scene's light: the merged mesh lit by its baked light alone, with what glows,
+ * and lit by a uniform sky of irradiance 1 through its AO, its openings showing that sky; each prefiltered by
+ * roughness as three's PMREMGenerator does, its levels from `resolution` down read back.
  */
 export async function capture(merged: MergedData, renderer: WebGPURenderer, resolution: number): Promise<NonNullable<Probes["faces"]>> {
-  const { probes } = merged;
+  const { probes, baked } = merged;
   if (!probes) throw new Error("@drawcall/mesh: a merged mesh without reflection probes has nothing to capture");
-  const mesh = new MergedMesh({ ...merged, probes: null });
-  const scene = new Scene().add(mesh);
-  const { sky } = probes;
-  if (sky) {
-    const [above, below] = [sky.above, sky.below].map((irradiance) => vec3(...irradiance.map((v) => v / Math.PI)));
-    scene.backgroundNode = select(normalize(positionWorldDirection).y.greaterThanEqual(0), above, below);
-  }
+  const lamps = new MergedMesh({ ...merged, baked: baked && { ...baked, ao: null }, probes: null });
+  const sky = new MergedMesh({
+    ...merged,
+    materials: merged.materials.map((material) => ({ ...material, emissive: [0, 0, 0] })),
+    baked: baked && { ...baked, light: null },
+    probes: null,
+  });
+  // three's ambient light gives irradiance, which the materials' AO dims; the sky's radiance is its irradiance over π.
+  const scenes = [new Scene().add(lamps), new Scene().add(sky, new AmbientLight("white", 1))];
+  scenes[1].background = new Color().setScalar(1 / Math.PI);
   const target = new CubeRenderTarget(resolution, { type: HalfFloatType });
   const generator = new PMREMGenerator(renderer);
   const levels: Uint16Array<ArrayBuffer>[][] = [];
@@ -30,24 +33,37 @@ export async function capture(merged: MergedData, renderer: WebGPURenderer, reso
       const across = Math.hypot(box[3] - box[0], box[4] - box[1], box[5] - box[2]);
       const camera = new CubeCamera(across / 200, across * 200, target);
       camera.position.fromArray(position);
-      camera.update(renderer, scene);
-      const prefiltered = generator.fromCubemap(target.texture);
-      try {
-        const lods = prefiltered.texture.mipmaps.length - 1;
-        // The levels larger than the capture hold nothing it has not.
-        const skip = Math.log2(prefiltered.width / resolution);
-        shape = { skip, lods };
-        levels.push(await readLevels(renderer, prefiltered.texture, skip, lods));
-      } finally {
-        prefiltered.dispose();
+      const captures: Uint16Array<ArrayBuffer>[][] = [];
+      for (const scene of scenes) {
+        camera.update(renderer, scene);
+        const prefiltered = generator.fromCubemap(target.texture);
+        try {
+          const lods = prefiltered.texture.mipmaps.length - 1;
+          // The levels larger than the capture hold nothing it has not.
+          const skip = Math.log2(prefiltered.width / resolution);
+          shape = { skip, lods };
+          captures.push(await readLevels(renderer, prefiltered.texture, skip, lods));
+        } finally {
+          prefiltered.dispose();
+        }
       }
+      levels.push(captures[0].map((faces, level) => concatenated(faces, captures[1][level])));
     }
   } finally {
     generator.dispose();
     target.dispose();
-    mesh.dispose();
+    lamps.dispose();
+    sky.dispose();
   }
   return { size: resolution, ...shape, levels };
+}
+
+/** `a` followed by `b`. */
+function concatenated(a: Uint16Array<ArrayBuffer>, b: Uint16Array<ArrayBuffer>): Uint16Array<ArrayBuffer> {
+  const out = new Uint16Array(a.length + b.length);
+  out.set(a);
+  out.set(b, a.length);
+  return out;
 }
 
 /** Levels `first` to `last` of cube `texture`'s GPU texture, each its six faces as RGBA half floats. */

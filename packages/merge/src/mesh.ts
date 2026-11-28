@@ -42,7 +42,10 @@ export class MergedMesh extends Group {
    * used it, so a material can appear more than once.
    */
   readonly materials: MaterialInfo[];
-  /** The baked AO at each fragment of the table's surfaces, from 0 (occluded) to 1 (open), where AO was baked. */
+  /**
+   * The baked AO at each fragment of the table's surfaces, where AO was baked: the share of a uniform sky's irradiance
+   * reaching it, from 0 to 1 (open), which dims the scene's environment and ambient light.
+   */
   readonly occlusion: Node<"float"> | null;
   /** The baked irradiance of the source's lights at each fragment of the table's surfaces, where lights were baked. */
   readonly irradiance: Node<"vec3"> | null;
@@ -90,7 +93,7 @@ export class MergedMesh extends Group {
     const aoMap = baked?.ao?.map ?? null;
     this.occlusion = baked?.ao
       ? bakedAt(
-          (at) => (aoMap === null ? null : this.table.sample(aoMap, at).x),
+          (at) => (aoMap === null ? null : this.table.sample(aoMap, at).x.pow(2)),
           (values) => (channels === 4 ? values.w : values.x),
           float(1),
         )

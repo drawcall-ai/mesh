@@ -21,7 +21,6 @@ import { Materials, surface } from "../public/suburban-house/materials.ts";
 import { SKY } from "../public/suburban-house/finishes.ts";
 import { picketFence } from "./fence.ts";
 import { garden } from "./garden.ts";
-import { skyLight } from "./sky.ts";
 
 // The Drawcall Market's suburban house, built from its source: a mesh per material, with Poly Haven textures, in a
 // garden of imported models. Its outside and its rooms load apart: faces seen from inside, the walls' inner faces and
@@ -39,8 +38,8 @@ function folders() {
 
 /**
  * House variant 0's rooms with their textures loaded, the rooms' models, and a lamp in each room's ceiling light: a
- * warm point light inside its shade. To `merge`, also what bakes with them: the sky they see through their windows, and
- * a reflection probe in each room, at eye height away from its lamp, which hangs over the room's centre.
+ * warm point light inside its shade. To `merge`, also a reflection probe in each room, at eye height away from its
+ * lamp, which hangs over the room's centre.
  */
 export async function rooms({ merge }: { merge: boolean }): Promise<Group> {
   const { manager, house, models } = folders();
@@ -59,7 +58,6 @@ export async function rooms({ merge }: { merge: boolean }): Promise<Group> {
     probe.position.set(box.x0 + 0.25 * (box.x1 - box.x0), Math.min(box.y0 + 1.5, box.y1 - 0.3), box.z0 + 0.25 * (box.z1 - box.z0));
     group.add(probe);
   }
-  if (merge) group.add(skyLight());
   await materials.ready();
   return group;
 }

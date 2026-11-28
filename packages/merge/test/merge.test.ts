@@ -3,6 +3,7 @@ import { MergedMaterial, MergedMesh, ReflectionProbe, blockFormatOf, type Baked 
 import { build, capture } from "@drawcall/merge/build";
 import { color, float } from "three/tsl";
 import {
+  AmbientLight,
   BatchedMesh,
   Box3,
   BoxGeometry,
@@ -16,6 +17,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   PerspectiveCamera,
+  PointLight,
   RenderTarget,
   Scene,
   MeshPhysicalMaterial,
@@ -165,6 +167,17 @@ test("lights the surfaces in a reflection probe's box by its baked cubemap, and 
   expect(Math.max(g, b)).toBeLessThan(r / 8);
   // The floor outside, without an environment, reflects nothing.
   expect(Math.max(...(await look(4)).slice(0, 3))).toBeLessThan(8);
+  // The room's open side, as the floor reflects it low, shows the scene's sky as bright as the scene's light.
+  const side = async (light: number) => {
+    camera.position.set(0, 0.3, 0.9);
+    camera.lookAt(0, 0, -0.5);
+    renderer.setRenderTarget(target);
+    renderer.render(new Scene().add(merged, new AmbientLight("white", light)), camera);
+    renderer.setRenderTarget(null);
+    return renderer.readRenderTargetPixelsAsync(target, 8, 8, 1, 1);
+  };
+  expect((await side(0))[1]).toBeLessThan(8);
+  expect((await side(1))[1]).toBeGreaterThan(30);
   target.dispose();
   merged.dispose();
 });
@@ -182,8 +195,10 @@ test("binds one texture for every reflection probe's cubemap, more than a shader
 
 test("refuses lights it cannot bake and probes outside their boxes", async () => {
   const box = () => new Mesh(new BoxGeometry(), new MeshStandardMaterial());
-  await expect(build(new Group().add(box(), new DirectionalLight()), renderer)).rejects.toThrow(/add the sun, other lights and cameras beside/);
-  await expect(build(new Group().add(box(), new HemisphereLight()), renderer)).rejects.toThrow(/has lights, which only a bake takes/);
+  await expect(build(new Group().add(box(), new DirectionalLight()), renderer)).rejects.toThrow(/add the sun, hemisphere, ambient and other lights/);
+  // The scene's own sky lights a merged mesh, through its AO.
+  await expect(build(new Group().add(box(), new HemisphereLight()), renderer)).rejects.toThrow(/HemisphereLight; only point and spot lights bake/);
+  await expect(build(new Group().add(box(), new PointLight()), renderer)).rejects.toThrow(/has lights, which only a bake takes/);
   const probe = new ReflectionProbe(new Box3(new Vector3(0, 0, 0), new Vector3(1, 1, 1)));
   probe.position.set(2, 0, 0);
   await expect(build(new Group().add(box(), probe), renderer)).rejects.toThrow(/stands outside its box/);

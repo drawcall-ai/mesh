@@ -7,7 +7,6 @@ import {
   BoxGeometry,
   DataTexture,
   Group,
-  HemisphereLight,
   Mesh,
   MeshStandardMaterial,
   PlaneGeometry,
@@ -83,7 +82,7 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   const unrun = () => {
     throw new Error("the stored mesh was built again");
   };
-  const read = await new CachedMeshLoader().loadAsync({ source: inline(unrun, "ao"), bake: { unit: 1, density: 25, ao: { radius: 1 }, resolution: 128 } });
+  const read = await new CachedMeshLoader().loadAsync({ source: inline(unrun, "ao"), bake: { unit: 1, density: 25, ao: {}, resolution: 128 } });
   expect(await saved()).toEqual(entries);
   expect(shape(read)).toEqual(shape(baked));
   const total = (merged: MergedMesh) => merged.children.reduce((sum, child) => sum + (child instanceof Mesh ? triangles(child.geometry) : 0), 0);
@@ -99,12 +98,12 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
 });
 
 test("bakes the source's lights into a light map and its reflection probes into cubemaps, and reads them back", async () => {
-  /** The scene lit by a lamp and a sky, with a probe over the box. */
+  /** The scene lit by a lamp, with a probe over the box. */
   const lit = () => {
     const lamp = new PointLight("white", 2, 0, 2);
     lamp.position.set(1, 1.5, 0);
     const probe = new ReflectionProbe(new Box3(new Vector3(-2, 0, -2), new Vector3(2, 2, 2)));
-    return scene().add(lamp, new HemisphereLight("skyblue", "olive", 1), probe);
+    return scene().add(lamp, probe);
   };
   const before = (await saved()).length;
   const baked = await new CachedMeshLoader().loadAsync({ source: inline(lit, "lit"), bake: { resolution: 32 } });

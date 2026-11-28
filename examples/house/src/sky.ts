@@ -1,100 +1,113 @@
-import { color, mix, normalWorld, positionWorldDirection } from "three/tsl";
+import { mix, normalWorld, positionWorldDirection, uniform } from "three/tsl";
 import {
   BackSide,
   Color,
   DirectionalLight,
-  HemisphereLight,
   MathUtils,
   Mesh,
   MeshBasicNodeMaterial,
   PMREMGenerator,
+  type RenderTarget,
   Scene,
   SphereGeometry,
-  Vector3,
   type Node,
   type Renderer,
 } from "three/webgpu";
 import { SKY } from "../public/suburban-house/finishes.ts";
 
-// The house's afternoon: one sky and sun, which light the outside as the scene's background, environment and sun, and
-// which the rooms bake, the sky through their windows as a hemisphere light. Both read the same light from here.
+// The house's day: one sky and sun at an hour, which light the outside as the scene's background, environment and
+// sun, and the rooms through their AO and windows, so that the rooms follow the hour with nothing of their own.
 
-/** The hour, the sun rising in the east at 6 and setting in the west at 21. */
-const HOUR = 16;
 /** The sun's irradiance, four times the sky's: a clear day's shadows, short of its real tenfold, which would wash out its patches on a room's floor. */
 const SUN = 4;
 /**
- * The sky's radiance, deep blue overhead and pale at the horizon, as shares of its irradiance over π; and the lawn's
- * colour, which the ground below the horizon reflects.
+ * The sky's radiance, blue overhead and pale at the horizon, as shares of its irradiance over π, the horizon
+ * warming as the sun sets; and the colour of the ground round the house, lawns, paths and walls, which the ground below
+ * the horizon reflects: a lawn's green, greyed, which would tint every ceiling the ground lights through a window.
  */
-const [ZENITH, HORIZON, LAWN] = [new Color().setRGB(0.3, 0.48, 1), new Color().setRGB(0.75, 0.84, 1), new Color("#6f7d4f")];
+const [ZENITH, HORIZON, DUSK, GROUND] = [
+  new Color().setRGB(0.42, 0.58, 1),
+  new Color().setRGB(0.8, 0.87, 1),
+  new Color().setRGB(1, 0.62, 0.42),
+  new Color("#6f7d4f").lerp(new Color("#767676"), 0.7),
+];
+/** The sky's irradiance on a clear night, a share of the day's. */
+const NIGHT = 0.002;
 
-const turn = ((HOUR - 6) / 15) * Math.PI;
-const height = Math.sin(turn);
-/** Where the sun shines from, its shadows framed by the shadow camera from at least 9.5° up. */
-const SUN_AT = new Vector3(-Math.cos(turn) * 22, 4 + height * 24, 9 + height * 4);
-/** The sun's colour, orange low in the sky, and its intensity, which fades over its last 5° as it sets. */
-const SUN_COLOR = new Color("#ffb070").lerp(new Color("white"), Math.min(1, height * 2.5));
-const SUN_INTENSITY = SUN * SKY * MathUtils.smoothstep(height, Math.sin(MathUtils.degToRad(-0.8)), Math.sin(MathUtils.degToRad(5)));
-/** The sky's irradiance on the ground, which dims as the sun sinks. */
-const SKY_IRRADIANCE = SKY * Math.min(1, 0.04 + 1.5 * Math.max(0, height));
-/**
- * The radiance overhead, at the horizon, and of the ground below it: the lawn lit by the sky, which runs from the
- * horizon to the zenith, a fifth of one and four fifths of the other, and by the sun at its height.
- */
-const zenith = ZENITH.clone().multiplyScalar(SKY_IRRADIANCE / Math.PI);
-const horizon = HORIZON.clone().multiplyScalar(SKY_IRRADIANCE / Math.PI);
-const ground = HORIZON.clone()
-  .multiplyScalar(0.2)
-  .add(ZENITH.clone().multiplyScalar(0.8))
-  .multiplyScalar(SKY_IRRADIANCE)
-  .add(SUN_COLOR.clone().multiplyScalar(SUN_INTENSITY * Math.max(0, height)))
-  .multiply(LAWN)
-  .multiplyScalar(1 / Math.PI);
-
-/**
- * The light where a camera stands: on the ground outside, the sky's and the sun's; on a room's walls, about 5 % of the
- * sky's through its windows; and in a room open to the whole sky, as the original's rooms are, nothing shading them.
- */
-export const LIGHT = { outside: SKY_IRRADIANCE + SUN_INTENSITY * Math.max(0, height), inside: 0.052 * SKY_IRRADIANCE, open: SKY_IRRADIANCE };
-
-/**
- * The sky as the rooms bake it through their windows, which see it mostly near the horizon: its horizon's irradiance
- * above, and below the lawn's, grey, as the paths, walls and fences round a house reflect it too, and a lawn's green
- * would tint every ceiling.
- */
-export function skyLight(): HemisphereLight {
-  const lawn = ground.clone().multiplyScalar(Math.PI);
-  const grey = lawn.r * 0.2126 + lawn.g * 0.7152 + lawn.b * 0.0722;
-  return new HemisphereLight(horizon.clone().multiplyScalar(Math.PI), new Color().setRGB(grey, grey, grey), 1);
-}
-
-/** The sky's radiance along `direction`: the zenith's paling to the horizon's, and the ground's below a soft horizon. */
-function radiance(direction: Node<"vec3">): Node<"vec3"> {
+/** The sky's radiance along `direction`, of colours `zenith`, `horizon` and `ground`: the zenith's paling to the horizon's, and the ground's below a soft horizon. */
+function radiance(direction: Node<"vec3">, zenith: Node<"color">, horizon: Node<"color">, ground: Node<"color">): Node<"vec3"> {
   const y = direction.normalize().y;
-  return mix(color(ground), mix(color(horizon), color(zenith), y.max(0).sqrt()), y.mul(30).add(0.5).clamp());
+  return mix(ground, mix(horizon, zenith, y.max(0).sqrt()), y.mul(30).add(0.5).clamp());
 }
 
 /**
- * Light `scene` outside: the sky as its background and, prefiltered, its environment, so that what lights a surface is
- * what it reflects, and the sun, whose shadow map covers the garden. Returns the sun.
+ * The sky and sun of `scene` at an hour, the sun rising in the east at 6 and setting in the west at 21: the sky as its
+ * background and, prefiltered, its environment, so that what lights a surface is what it reflects, and the sun, whose
+ * shadow map covers the garden.
  */
-export function lightScene(scene: Scene, renderer: Renderer): DirectionalLight {
-  const sun = new DirectionalLight(SUN_COLOR, SUN_INTENSITY);
-  sun.position.copy(SUN_AT);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(4096, 4096);
-  Object.assign(sun.shadow.camera, { left: -19, right: 19, top: 19, bottom: -19, near: 1, far: 70 });
-  // Its map's texels are about a centimetre across: depth tested two of them out along the normal, a surface does not
-  // shadow itself in stripes, which crawl as the camera moves.
-  sun.shadow.normalBias = 0.02;
-  scene.add(sun);
-  scene.backgroundNode = radiance(positionWorldDirection);
-  const dome = new MeshBasicNodeMaterial({ side: BackSide });
-  dome.colorNode = radiance(normalWorld.negate());
-  const sky = new Scene().add(new Mesh(new SphereGeometry(10, 32, 16), dome));
-  const pmrem = new PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(sky, 0, 0.1, 100).texture;
-  pmrem.dispose();
-  return sun;
+export class Daylight {
+  readonly sun = new DirectionalLight();
+  /** The sky's irradiance on open ground, which dims as the sun sinks. */
+  sky = 0;
+  /** The irradiance on open ground, the sky's and the sun's. */
+  outside = 0;
+  private readonly zenith = uniform(new Color());
+  private readonly horizon = uniform(new Color());
+  private readonly ground = uniform(new Color());
+  private readonly dome: Scene;
+  private readonly pmrem: PMREMGenerator;
+  /** The prefiltered sky, which each hour renders again. */
+  private environment: RenderTarget | null = null;
+
+  constructor(
+    private readonly scene: Scene,
+    renderer: Renderer,
+  ) {
+    const { sun } = this;
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(4096, 4096);
+    Object.assign(sun.shadow.camera, { left: -19, right: 19, top: 19, bottom: -19, near: 1, far: 70 });
+    // Its map's texels are about a centimetre across: depth tested two of them out along the normal, a surface does not
+    // shadow itself in stripes, which crawl as the camera moves.
+    sun.shadow.normalBias = 0.02;
+    scene.add(sun);
+    scene.backgroundNode = radiance(positionWorldDirection, this.zenith, this.horizon, this.ground);
+    const dome = new MeshBasicNodeMaterial({ side: BackSide });
+    dome.colorNode = radiance(normalWorld.negate(), this.zenith, this.horizon, this.ground);
+    this.dome = new Scene().add(new Mesh(new SphereGeometry(10, 32, 16), dome));
+    this.pmrem = new PMREMGenerator(renderer);
+  }
+
+  /** Light the scene at `hour`. */
+  set(hour: number): void {
+    const turn = ((hour - 6) / 15) * Math.PI;
+    const height = Math.sin(turn);
+    // Its shadows framed by the shadow camera from at least 9.5° up.
+    this.sun.position.set(-Math.cos(turn) * 22, 4 + Math.max(0, height) * 24, 9 + Math.max(0, height) * 4);
+    // Orange low in the sky, fading over its last 5° as it sets.
+    this.sun.color.set("#ffb070").lerp(new Color("white"), MathUtils.clamp(height * 2.5, 0, 1));
+    const sun = SUN * SKY * MathUtils.smoothstep(height, Math.sin(MathUtils.degToRad(-0.8)), Math.sin(MathUtils.degToRad(5)));
+    this.sun.intensity = sun;
+    this.sun.visible = sun > 0;
+    // Dimming with the sun, and after it sets through twilight to night, 12° down.
+    const day = height > 0 ? Math.min(1, 0.04 + 1.5 * height) : 0.04 * MathUtils.smoothstep(height, Math.sin(MathUtils.degToRad(-12)), 0);
+    this.sky = SKY * Math.max(NIGHT, day);
+    this.outside = this.sky + sun * Math.max(0, height);
+    const zenith = ZENITH.clone().multiplyScalar(this.sky / Math.PI);
+    const horizon = HORIZON.clone()
+      .lerp(DUSK, MathUtils.clamp(1 - height * 4, 0, 1) * MathUtils.smoothstep(height, Math.sin(MathUtils.degToRad(-8)), 0))
+      .multiplyScalar(this.sky / Math.PI);
+    this.zenith.value.copy(zenith);
+    this.horizon.value.copy(horizon);
+    // The ground lit by the sky, which runs from the horizon to the zenith, a fifth of one and four fifths of the other,
+    // and by the sun at its height.
+    this.ground.value
+      .copy(horizon.multiplyScalar(0.2 * Math.PI).add(zenith.multiplyScalar(0.8 * Math.PI)))
+      .add(this.sun.color.clone().multiplyScalar(sun * Math.max(0, height)))
+      .multiply(GROUND)
+      .multiplyScalar(1 / Math.PI);
+    this.environment?.dispose();
+    this.environment = this.pmrem.fromScene(this.dome, 0, 0.1, 100);
+    this.scene.environment = this.environment.texture;
+  }
 }

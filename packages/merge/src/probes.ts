@@ -23,14 +23,16 @@ import type { Probes } from "./data.ts";
 /** Probes with their cubemaps. */
 export type CapturedProbes = Probes & { faces: NonNullable<Probes["faces"]> };
 
-/** How a fragment takes the probes' light. */
+/**
+ * How a fragment takes the probes' light: the radiance its probe reflects at it, along its reflection as three bends it
+ * toward the normal with roughness, that of the baked light and that of a sky of irradiance 1, which scales by the
+ * scene's.
+ */
 export interface ProbeLighting {
   /** Whether the fragment lies in a probe's box. */
   inside: Node<"bool">;
-  /** The radiance its probe reflects at it, along its reflection as three bends it toward the normal with roughness. */
-  radiance: Node<"vec3">;
-  /** The irradiance its probe gives it by its normal, as three's environment gives it. */
-  irradiance: Node<"vec3">;
+  lamps: Node<"vec3">;
+  sky: Node<"vec3">;
 }
 
 /**
@@ -41,9 +43,8 @@ const MARGIN = 0.02;
 
 /**
  * The baked reflection probes of a merged mesh, as its materials light by them: each fragment inside a probe's box
- * takes the probe's prefiltered cubemap as its environment, reflected along its view projected onto the box, so that
- * reflections line up with its walls, and its irradiance from the roughest level. Every probe's faces are one texture
- * array, six layers a probe, so that a shader binds one texture and sampler however many probes there are, within the
+ * reflects the probe's prefiltered cubemaps, along its view projected onto the box, so that reflections line up with
+ * its walls. Every probe's faces are one texture array, twelve layers a probe, so that a shader binds one texture and sampler however many probes there are, within the
  * 16 a device without resource tables allows. Positions and directions are in the merged mesh's space, as baked, so
  * that the mesh may move as a whole.
  */
@@ -85,15 +86,11 @@ export class ProbeSet {
     // The prefiltered level three reads for the roughness, of those stored.
     const r = roughness.clamp();
     const level = float(faces.lods).mul(r).mul(float(2).sub(r)).sub(faces.skip).max(0);
-    return {
-      inside,
-      radiance: this.sample(probe, seen, level),
-      irradiance: this.sample(probe, merged(normalView), float(faces.lods - faces.skip)).mul(Math.PI),
-    };
+    return { inside, lamps: this.sample(probe, 0, seen, level), sky: this.sample(probe, 6, seen, level) };
   }
 
-  /** Probe `probe`'s faces along `direction`, at mip level `level`. */
-  private sample(probe: Node<"int">, direction: Node<"vec3">, level: Node<"float">): Node<"vec3"> {
+  /** The six faces from layer `first` of probe `probe`'s, along `direction`, at mip level `level`. */
+  private sample(probe: Node<"int">, first: number, direction: Node<"vec3">, level: Node<"float">): Node<"vec3"> {
     return Fn((builder) => {
       this.upload(deviceOf(builder.renderer));
       // three's cubemaps mirror x on WebGPU.
@@ -114,7 +111,7 @@ export class ProbeSet {
           face.assign(d.z.greaterThan(0).select(4, 5));
           st.assign(vec2(d.x.mul(d.z.sign()), d.y.negate()).div(a.z));
         });
-      return this.faces.sample(st.mul(0.5).add(0.5)).depth(probe.toFloat().max(0).mul(6).add(face)).level(level).rgb;
+      return this.faces.sample(st.mul(0.5).add(0.5)).depth(probe.toFloat().max(0).mul(12).add(first).add(face)).level(level).rgb;
     })();
   }
 
@@ -125,7 +122,7 @@ export class ProbeSet {
     const gpu = (this.gpu = device.createTexture({
       label: "@drawcall/mesh reflection probes",
       format: "rgba16float",
-      size: { width: size, height: size, depthOrArrayLayers: 6 * levels.length },
+      size: { width: size, height: size, depthOrArrayLayers: 12 * levels.length },
       mipLevelCount: levels[0].length,
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     }));
@@ -133,10 +130,10 @@ export class ProbeSet {
       chain.forEach((data, level) => {
         const side = Math.max(1, size >> level);
         device.queue.writeTexture(
-          { texture: gpu, mipLevel: level, origin: { x: 0, y: 0, z: 6 * p } },
+          { texture: gpu, mipLevel: level, origin: { x: 0, y: 0, z: 12 * p } },
           data,
           { bytesPerRow: side * 8, rowsPerImage: side },
-          { width: side, height: side, depthOrArrayLayers: 6 },
+          { width: side, height: side, depthOrArrayLayers: 12 },
         );
       }),
     );

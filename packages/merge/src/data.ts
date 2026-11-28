@@ -30,9 +30,11 @@ export interface MergedData {
 
 /**
  * What was baked over a merged mesh, which batches take from the baked maps at their `bakedUv` or at their vertices
- * as `baked`: the source's lights, as irradiance, red, green and blue, then ambient occlusion, from 0 (occluded) to 1
- * (open), each where it was baked. AO is a grey table texture, by its index into `textures`, light an HDR map of its
- * own (see `LightMap`); either map is null where every batch takes its values at its vertices.
+ * as `baked`: the source's lights, as irradiance, red, green and blue, then AO, the share of a uniform sky's irradiance
+ * that reaches a point, directly or off the surfaces, from 0 to 1 (open), each where it was baked. AO is a grey table
+ * texture, by its index into `textures`, holding its square root, which spends the byte's precision on the few
+ * percent a room gets through its windows; light is an HDR map of its own (see `LightMap`). Either map is null where
+ * every batch takes its values at its vertices.
  */
 export interface Baked {
   light: { map: LightMap | null } | null;
@@ -51,34 +53,26 @@ export interface LightMap {
 
 /**
  * Reflection probes: per probe its box, [min x, y, z, max x, y, z], and where it captures from, [x, y, z], in world
- * space; the sky their captures show through the openings, if any; and once captured, every probe's cubemap prefiltered by roughness as three's PMREMGenerator does, `size`
- * texels square at its first level stored, which is level `skip` of the prefiltered chain of `lods + 1` levels, and
- * per probe and stored level its six faces in WebGPU's order, RGBA half floats.
+ * space; and once captured, every probe's two cubemaps, prefiltered by roughness as three's PMREMGenerator does, `size`
+ * texels square at its first level stored, which is level `skip` of the prefiltered chain of `lods + 1` levels: per
+ * probe and stored level twelve faces in WebGPU's order, RGBA half floats, six of the merged mesh lit by its baked
+ * light alone, then six of it lit by a uniform sky of irradiance 1 through its AO, its openings showing that sky.
  */
 export interface Probes {
   boxes: number[][];
   positions: number[][];
-  sky: Sky | null;
   faces: { size: number; skip: number; lods: number; levels: Uint16Array<ArrayBuffer>[][] } | null;
 }
 
 /**
  * What a bake reads besides the batches: per batch the share of each triangle that alpha testing keeps, or null for
- * one of whole triangles; per material ID its mean diffuse colour, linear, which light bounces off; the lamps; and the
- * sky, the sum of the source's hemisphere and ambient lights, if any.
+ * one of whole triangles; per material ID its mean diffuse colour, linear, which light bounces off; and the lamps.
  */
 export interface BakeInput {
   batches: BatchData[];
   coverage: (Float32Array | null)[];
   albedo: [number, number, number][];
   lights: LightData[];
-  sky: Sky | null;
-}
-
-/** A sky as a bake traces it: the irradiance above and below the horizon, three's colour times intensity. */
-export interface Sky {
-  above: number[];
-  below: number[];
 }
 
 /** A point or spot light in world space, as a bake traces it: three's colour times intensity, distance and decay. */

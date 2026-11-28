@@ -1,5 +1,5 @@
 import { bvhOf, type BVH } from "./bvh.ts";
-import type { LightData, Sky } from "@drawcall/merge";
+import type { LightData } from "@drawcall/merge";
 import type { Occluders } from "./occluders.ts";
 
 /** Rays per point, cosine-weighted over the hemisphere around its normal, by default. */
@@ -15,22 +15,21 @@ const WORKGROUP = 64;
 const SHADOWS = 16;
 
 const SHADER = /* wgsl */ `
-struct Params { first: u32, count: u32, radius: f32, offset: f32, lights: u32, near: f32, rays: u32, ao: f32, above: vec4f, below: vec4f }
+struct Params { first: u32, count: u32, radius: f32, offset: f32, lights: u32, near: f32, rays: u32, ao: f32, contact: f32 }
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> bounds: array<f32>;
 @group(0) @binding(2) var<storage, read> links: array<u32>;
 @group(0) @binding(3) var<storage, read> triangles: array<f32>;
 @group(0) @binding(4) var<storage, read> points: array<f32>;
-// Per point three vec4s: the lamps' direct irradiance and AO, -1 inside a solid; the irradiance bounced off what the
-// rays meet; and the sky's direct irradiance.
+// Per point three vec4s, as AT describes, -1 in place of the open share inside a solid.
 @group(0) @binding(5) var<storage, read_write> traced: array<vec4f>;
 // Per triangle in leaf order its diffuse colour and its coverage; per light four vec4s: position and distance, colour
 // and decay, the way a spot light points and its outer cone's cosine (-2 for a point light), its inner cone's and
 // its size.
 @group(0) @binding(6) var<storage, read> shades: array<vec4f>;
 @group(0) @binding(7) var<storage, read> lights: array<vec4f>;
-// Per triangle in leaf order and side, front then back, the irradiance it gathered.
+// Per triangle in leaf order and side, front then back, the lamps' irradiance it gathered and its sky's.
 @group(0) @binding(8) var<storage, read> gathered: array<vec4f>;
 
 fn vertex(t: u32, c: u32) -> vec3f {
@@ -155,17 +154,19 @@ fn ray(r: u32) -> vec3f {
   return vec3f(sqrt(u) * cos(angle), sqrt(u) * sin(angle), sqrt(1.0 - u));
 }
 
-// What the ray along direction from origin meets within the radius: nothing (0), the sky, a surface (1), with the
-// diffuse share of the light it gathered on the side met, or the inside of a solid (2); and how far.
-struct Met { kind: u32, light: vec3f, distance: f32 }
+// What the ray along direction from origin meets within the radius: nothing (0), a surface (1), with the diffuse
+// share of the lamps' and the sky's light it gathered on the side met, or the inside of a solid (2); and how far.
+struct Met { kind: u32, light: vec3f, sky: f32, distance: f32 }
 
 fn met(origin: vec3f, direction: vec3f, key: vec2u) -> Met {
   let hit = nearest(origin, direction, params.radius, key);
-  if (hit.x > params.radius) { return Met(0u, vec3f(0.0), hit.x); }
-  if (hit.y > 0.0) { return Met(2u, vec3f(0.0), hit.x); }
+  if (hit.x > params.radius) { return Met(0u, vec3f(0.0), 0.0, hit.x); }
+  if (hit.y > 0.0) { return Met(2u, vec3f(0.0), 0.0, hit.x); }
   let t = bitcast<u32>(hit.z);
   let face = cross(vertex(t, 1u) - vertex(t, 0u), vertex(t, 2u) - vertex(t, 0u));
-  return Met(1u, gathered[2u * t + select(0u, 1u, dot(face, direction) > 0.0)].rgb * shades[t].rgb, hit.x);
+  let light = gathered[2u * t + select(0u, 1u, dot(face, direction) > 0.0)];
+  let shade = shades[t].rgb;
+  return Met(1u, light.rgb * shade, light.w * (shade.r + shade.g + shade.b) / 3.0, hit.x);
 }
 
 @compute @workgroup_size(${WORKGROUP})
@@ -173,6 +174,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.count) { return; }
   let i = params.first + id.x;
   let normal = vec3f(points[6u * i + 3u], points[6u * i + 4u], points[6u * i + 5u]);
+  // A point without a normal, such as a degenerate triangle's, which no ray meets, traces nothing: its rays' directions
+  // would be NaN, which some GPUs let into every box of the BVH.
+  if (dot(normal, normal) < 0.25) {
+    traced[3u * i] = vec4f(0.0, 0.0, 0.0, -1.0);
+    traced[3u * i + 1u] = vec4f(0.0);
+    traced[3u * i + 2u] = vec4f(0.0);
+    return;
+  }
   let origin = vec3f(points[6u * i], points[6u * i + 1u], points[6u * i + 2u]) + params.offset * normal;
   let helper = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(normal.x) < 0.9);
   // The directions turned about the normal by an angle of the point's position, so that neighbouring points cast
@@ -183,38 +192,47 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let y = cross(normal, x);
   let tangent = cos(angle) * x + sin(angle) * y;
   let frame = mat3x3f(tangent, cross(normal, tangent), normal);
+  // The sky's radiance is 1 / pi all round, so that each cosine-weighted ray leaving brings 1 / rays of its
+  // irradiance, and each meeting a surface what that surface reflects of the sky's light it gathered. Rays past the
+  // AO radius count as leaving: what lies beyond it is the scene's environment.
   var open = 0.0;
+  var far = 0.0;
+  var near = 0.0;
   var back = 0.0;
   var bounced = vec3f(0.0);
-  var sky = vec3f(0.0);
   for (var r = 0u; r < params.rays; r++) {
     let direction = normalize(frame * ray(r));
     let m = met(origin, direction, vec2u(i, r));
-    // The sky's radiance is its irradiance over pi, above the horizon or below it, so that the cosine-weighted share
-    // of rays open to it gives its irradiance, as three's hemisphere light gives it to an open surface.
-    sky += select(vec3f(0.0), select(params.below.rgb, params.above.rgb, direction.y >= 0.0), m.kind == 0u);
-    open += select(0.0, 1.0, m.kind != 2u && m.distance > params.ao);
+    let sky = select(m.sky, 1.0, m.kind == 0u || (m.kind == 1u && m.distance > params.ao));
+    let past = m.kind != 2u && m.distance > params.contact;
+    open += select(0.0, 1.0, past);
+    far += select(0.0, sky, past);
+    near += select(sky, 0.0, past);
     back += select(0.0, 1.0, m.kind == 2u);
     bounced += m.light;
   }
   let rays = f32(params.rays);
   traced[3u * i] = vec4f(direct(origin, normal, vec2u(i, 0u), params.near), select(open / rays, -1.0, back / rays >= ${HIDDEN}));
-  traced[3u * i + 1u] = vec4f(bounced / rays, 0.0);
-  traced[3u * i + 2u] = vec4f(sky / rays, 0.0);
+  traced[3u * i + 1u] = vec4f(bounced / rays, far / rays);
+  traced[3u * i + 2u] = vec4f(near / rays, 0.0, 0.0, 0.0);
 }
 `;
 
 /**
- * Per point of a trace, what reaches it: the lamps' direct irradiance, red, green and blue, in three's units of a
- * light's colour times its intensity, and AO, the share of the cosine-weighted hemisphere no occluder blocks within the
- * AO radius, NaN for a side inside a solid, as most of its rays meet back faces first; then the irradiance bounced off
- * the occluders' diffuse colours, as many times as `gather` gathered it, and 0; then the sky's direct irradiance, and 0.
+ * Per point of a trace, what reaches it, at these offsets of its TRACED values: the lamps' direct irradiance, red,
+ * green and blue, in three's units of a light's colour times its intensity, then the share of its cosine-weighted rays
+ * that meet nothing nearer than the contact distance, NaN for a side inside a solid, as most of its rays meet back
+ * faces first; the lamps' irradiance bounced off the occluders' diffuse colours, as many times as `gather` gathered it,
+ * then the irradiance of a uniform sky of irradiance 1 those open rays bring, leaving or bounced off what they meet;
+ * and the sky's irradiance the other rays bring, bounced off what they meet nearer.
  */
+export const AT = { direct: 0, open: 3, bounced: 4, far: 7, near: 8 } as const;
+/** Values per point of a trace (see AT). */
 export const TRACED = 12;
 
 /**
  * Traces among occluding triangles on a WebGPU device, from points over the hemisphere around each one's normal, within
- * a radius, everything that reaches them at once (see TRACED). Until `destroy`.
+ * a radius, everything that reaches them at once (see AT). Until `destroy`.
  */
 export class Tracer {
   private readonly pipeline: GPUComputePipeline;
@@ -229,12 +247,13 @@ export class Tracer {
     { triangles, coverage, albedo }: Occluders,
     /** How far rays reach, beyond which they meet the sky. */
     private readonly radius: number,
-    /** How far occluders darken a point's AO. */
+    /** How far occluders block the sky, beyond which they count as the scene's environment. */
     private readonly ao: number,
+    /** How near occluders cast contact shadows, which trace apart from farther light, to blur less (see AT). */
+    private readonly contact: number,
     /** How far off its surface a point traces, so as not to meet its own surface. */
     private readonly offset: number,
     private readonly lights: LightData[] = [],
-    private readonly sky: Sky | null = null,
     /** How far across a lamp is that has no size of its own, which softens its shadows. */
     lamp = 0,
     /** Rays per point. */
@@ -290,10 +309,14 @@ export class Tracer {
       const last = round === bounces - 1 && round > 0;
       for (let i = 0; i < 2 * count; i++) {
         const reflectance = Math.min(0.9, this.reflectance[i >> 1]);
-        const open = traced[TRACED * i + 3];
-        for (let k = 0; k < 3; k++) {
+        const at = TRACED * i;
+        for (let k = 0; k < 4; k++) {
           // A side inside a solid gathers nothing.
-          const value = Number.isNaN(open) ? 0 : traced[TRACED * i + k] + traced[TRACED * i + 4 + k] + traced[TRACED * i + 8 + k];
+          const value = Number.isNaN(traced[at + AT.open])
+            ? 0
+            : k < 3
+              ? traced[at + AT.direct + k] + traced[at + AT.bounced + k]
+              : traced[at + AT.far] + traced[at + AT.near];
           const rest = last ? ((value - gathered[4 * i + k]) * reflectance) / (1 - reflectance) : 0;
           gathered[4 * i + k] = value + rest;
         }
@@ -304,14 +327,14 @@ export class Tracer {
 
   /**
    * Per point of `points`, a point of a surface and its unit normal (x, y, z, nx, ny, nz each), traced off the surface
-   * along it, what reaches it (see TRACED), lamps nearer than `near` counted from `near`.
+   * along it, what reaches it (see AT), lamps nearer than `near` counted from `near`.
    */
   async trace(points: Float32Array, near = 0): Promise<Float32Array> {
     const count = points.length / 6;
     const out = new Float32Array(count * TRACED);
     for (let first = 0; first < count; first += CALL)
       out.set(await this.traceCall(points.slice(first * 6, Math.min(count, first + CALL) * 6), near), first * TRACED);
-    for (let i = 3; i < out.length; i += TRACED) if (out[i] < 0) out[i] = NaN;
+    for (let i = AT.open; i < out.length; i += TRACED) if (out[i] < 0) out[i] = NaN;
     return out;
   }
 
@@ -344,8 +367,7 @@ export class Tracer {
         new Uint32Array(values, 16, 1).set([this.lights.length]);
         new Float32Array(values, 20, 1).set([near]);
         new Uint32Array(values, 24, 1).set([this.rays]);
-        new Float32Array(values, 28, 1).set([this.ao]);
-        new Float32Array(values, 32, 8).set([...(this.sky?.above ?? [0, 0, 0]), 0, ...(this.sky?.below ?? [0, 0, 0]), 0]);
+        new Float32Array(values, 28, 2).set([this.ao, this.contact]);
         device.queue.writeBuffer(params, 0, values);
         const encoder = device.createCommandEncoder();
         const pass = encoder.beginComputePass();

@@ -10,14 +10,12 @@ import {
   Sprite,
   type BufferGeometry,
   type Material,
-  AmbientLight,
-  HemisphereLight,
   PointLight,
   SpotLight,
   Vector3,
   type Object3D,
 } from "three/webgpu";
-import type { LightData, Probes, Sky } from "../data.ts";
+import type { LightData, Probes } from "../data.ts";
 import type { ReflectionProbe } from "../probe.ts";
 
 /** One drawn range of a source mesh: a geometry group, or the whole geometry, with its material and placement. */
@@ -39,24 +37,22 @@ export interface Part {
  */
 const INSTANCED = 1_000_000;
 
-/** What a source holds: its visible meshes as parts, and what bakes, its lights, its sky and its reflection probes. */
+/** What a source holds: its visible meshes as parts, and what bakes, its lamps and its reflection probes. */
 export interface Source {
   parts: Part[];
   lights: LightData[];
-  sky: Sky | null;
   probes: Omit<Probes, "faces">;
 }
 
 /**
  * The visible meshes of `object` as parts in world space, instanced meshes giving a part per instance and range; its
- * point and spot lights, its hemisphere and ambient lights summed into one sky, and its reflection probes, to bake.
+ * point and spot lights and its reflection probes, to bake.
  */
 export function partsOf(object: Object3D): Source {
   object.updateMatrixWorld(true);
   const parts: Part[] = [];
   const lights: LightData[] = [];
-  const probes: Pick<Probes, "boxes" | "positions"> = { boxes: [], positions: [] };
-  let sky: Sky | null = null;
+  const probes: Omit<Probes, "faces"> = { boxes: [], positions: [] };
   let instanced = 0;
   object.traverseVisible((node) => {
     const name = node.name || node.type;
@@ -64,13 +60,6 @@ export function partsOf(object: Object3D): Source {
       throw new Error(`@drawcall/mesh: "${name}" is a ${node.type}; only meshes merge`);
     if (node instanceof LOD) throw new Error(`@drawcall/mesh: "${name}" is a LOD, whose levels would all merge; add the level to draw`);
     if (node instanceof PointLight || node instanceof SpotLight) return void lights.push(lightOf(node));
-    if (node instanceof HemisphereLight || node instanceof AmbientLight) {
-      const [above, below] = [node.color, node instanceof HemisphereLight ? node.groundColor : node.color].map((color) =>
-        color.clone().multiplyScalar(node.intensity).toArray(),
-      );
-      sky = { above: above.map((v, k) => v + (sky?.above[k] ?? 0)), below: below.map((v, k) => v + (sky?.below[k] ?? 0)) };
-      return;
-    }
     if (isProbe(node)) {
       if (node.box.isEmpty()) throw new Error(`@drawcall/mesh: reflection probe "${name}" has an empty box`);
       const parent = node.parent?.matrixWorld ?? new Matrix4();
@@ -83,7 +72,7 @@ export function partsOf(object: Object3D): Source {
     }
     if ("isLight" in node || "isCamera" in node)
       throw new Error(
-        `@drawcall/mesh: "${name}" is a ${node.type}; only point, spot, hemisphere and ambient lights bake: add the sun, other lights and cameras beside the merged mesh`,
+        `@drawcall/mesh: "${name}" is a ${node.type}; only point and spot lights bake: add the sun, hemisphere, ambient and other lights, and cameras beside the merged mesh, whose AO dims the scene's ambient and hemisphere lights and environment`,
       );
     if (!(node instanceof Mesh)) return;
     if (node instanceof SkinnedMesh || node.morphTargetInfluences?.length)
@@ -126,7 +115,7 @@ export function partsOf(object: Object3D): Source {
     console.warn(
       `@drawcall/mesh: instanced meshes expand to ${Math.round(instanced).toLocaleString("en-US")} triangles in the merged mesh; keep large sets of instances as instanced meshes beside it`,
     );
-  return { parts, lights, sky, probes: { ...probes, sky } };
+  return { parts, lights, probes };
 }
 
 /** `light` in world space, as a bake traces it, its size, if any, its `userData.size`. */

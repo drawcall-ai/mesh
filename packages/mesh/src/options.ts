@@ -1,8 +1,8 @@
 import type { Baking } from "@drawcall/bake/options";
 
 /**
- * How a load bakes, every option optional. The source's point, spot, hemisphere and ambient lights always bake into a
- * light map, and its reflection probes into cubemaps; `ao` adds ambient occlusion.
+ * How a load bakes, every option optional. The source's point and spot lights always bake into a light map, and its
+ * reflection probes into cubemaps; `ao` adds ambient occlusion.
  */
 export interface BakeOptions {
   /** Metres per scene unit, which every distance and density below is in. Defaults to 1. */
@@ -13,9 +13,11 @@ export interface BakeOptions {
    */
   density?: number;
   /**
-   * Bake ambient occlusion, which darkens the scene's environment and ambient light where parts meet: `true`, or how
-   * far occluders darken a surface, `radius` metres, 1 by default; wider reaches farther, for softer, wider contact
-   * shadows.
+   * Bake ambient occlusion, the share of the sky's light that reaches each surface, directly or off the others, which
+   * multiplies the scene's environment and ambient and hemisphere lights: `true`, every occluder blocking the sky
+   * however far, as a room's walls do but for its windows; or `{ radius }` in metres, beyond which occluders count as
+   * part of the scene's environment, for an outside whose environment already holds its surroundings, such as the
+   * ground, and darkens only where parts meet.
    */
   ao?: boolean | { radius?: number };
   /** The size of reflection probes' cubemap faces in texels, a power of two from 16 to 256. Defaults to 128. */
@@ -29,9 +31,9 @@ export function resolveOptions(bake: BakeOptions = {}): Baking {
   positive("bake.density", density, "texels per metre");
   if (!(Number.isInteger(Math.log2(resolution)) && resolution >= 16 && resolution <= 256))
     throw new Error(`@drawcall/mesh: bake.resolution must be a power of two from 16 to 256, got ${JSON.stringify(resolution)}`);
-  if (typeof ao === "boolean") return { unit, density, ao: ao ? { radius: 1 } : null, resolution };
-  const { radius = 1 } = optionsOf("bake.ao", ao, ["radius"]);
-  positive("bake.ao.radius", radius, "metres");
+  if (typeof ao === "boolean") return { unit, density, ao: ao ? { radius: null } : null, resolution };
+  const { radius = null } = optionsOf("bake.ao", ao, ["radius"]);
+  if (radius !== null) positive("bake.ao.radius", radius, "metres");
   return { unit, density, ao: { radius }, resolution };
 }
 

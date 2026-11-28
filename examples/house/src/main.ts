@@ -1,12 +1,11 @@
 import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice, materialId, type MergedMesh } from "@drawcall/mesh";
-import { Fn, If, uniformArray, vec3, vec4 } from "three/tsl";
+import { Fn, If, uniform, uniformArray, vec3, vec4 } from "three/tsl";
 import {
   ACESFilmicToneMapping,
   Group,
   HalfFloatType,
   Mesh,
   MeshBasicNodeMaterial,
-  NoToneMapping,
   PCFShadowMap,
   PerspectiveCamera,
   RenderTarget,
@@ -20,7 +19,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { floorPlan } from "../public/suburban-house/floorplan.ts";
 import { house as variant } from "../public/suburban-house/model.ts";
 import { outside, rooms, weather } from "./house.ts";
-import { LIGHT, lightScene } from "./sky.ts";
+import { Daylight } from "./sky.ts";
 
 const $ = (id: string) => {
   const element = document.getElementById(id);
@@ -48,15 +47,14 @@ const places = {
 type Place = keyof typeof places;
 let place: Place = "outside";
 /**
- * The exposure of a camera from each place, for the light where it stands, as a photographer meters it: outside so that
- * a sunlit white wall shows just short of white, and inside a little brighter for its light, as an eye adapted to a
- * room sees it. The original's rooms take the whole sky, as nothing shades them.
+ * A camera's exposure for the light where it stands, as an eye adapts to it, metered so that a sunlit white wall shows
+ * just short of white outside, and a room a little brighter for its light: outside the sky's and the sun's, down to a
+ * dusk's; inside the share of the sky's that reaches a room's walls through its windows, as their AO gives it, and the
+ * lamps'. The original's rooms take the whole sky, as nothing shades them.
  */
-const [OUTSIDE, INSIDE] = [4.2, 1.9];
-const exposures = {
-  outside: { merged: OUTSIDE / LIGHT.outside, original: OUTSIDE / LIGHT.outside },
-  inside: { merged: INSIDE / LIGHT.inside, original: INSIDE / LIGHT.open },
-};
+const [OUTSIDE, INSIDE, DUSK, ROOM, LAMPS] = [4.2, 1.9, 0.4, 0.05, 0.004];
+const exposureOf = (daylight: Daylight, at: Place, merged: boolean) =>
+  at === "outside" ? OUTSIDE / Math.max(DUSK, daylight.outside) : INSIDE / ((merged ? ROOM : 1) * daylight.sky + LAMPS);
 
 try {
   const renderer = new WebGPURenderer({ canvas, antialias: true, device: await bindlessDevice(), trackTimestamp: true });
@@ -64,19 +62,23 @@ try {
   // Before a merged material first compiles, which would make them with the default options.
   const textures = bindless(renderer);
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.toneMapping = ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
 
-  // The outside with AO, lit by the scene's sky; the rooms, the inside faces of the walls and windows, with their
-  // lamps and the sky through their windows baked into a light map, and a reflection probe each.
+  // The outside, and the rooms, the inside faces of the walls and windows, both lit by the scene's sky through their AO;
+  // the rooms with their lamps baked into a light map, and a reflection probe each.
   let started = performance.now();
   const [house, inside] = await Promise.all([
     new CachedMeshLoader().loadAsync({
       source: async () => (await import("./house.ts")).outside({ merge: true }),
-      bake: { ao: true },
+      // The garden's surroundings are in the scene's environment, which the lawn's horizon shows: AO only where parts meet.
+      bake: { ao: { radius: 1 } },
     }),
     new CachedMeshLoader().loadAsync({
       source: async () => (await import("./house.ts")).rooms({ merge: true }),
+      // The sky reaches the rooms through their windows alone.
+      bake: { ao: true },
     }),
   ]);
   const mergedMs = performance.now() - started;
@@ -86,7 +88,10 @@ try {
   const original = new Group().add(...(await Promise.all([outside({ merge: false }), rooms({ merge: false })])));
   const originalMs = performance.now() - started;
   scene.add(original, merged);
-  lightScene(scene, renderer);
+  const daylight = new Daylight(scene, renderer);
+  daylight.set(16);
+  /** The sky's irradiance, which the baked view lights its AO by. */
+  const sky = uniform(daylight.sky);
 
   // The house's weathering, shaded again per material from the strength its table kept, for the materials that have it.
   const strength = uniformArray<"float">(
@@ -100,19 +105,20 @@ try {
     });
     return vec4(tint, 1);
   })();
-  // Each merged draw, with a material showing what was baked alone: AO outside, and inside the light map, as a white
-  // wall would show it, at the inside's exposure.
+  // Each merged draw, with a material showing what was baked alone, as a light grey surface shows it: the lamps' light
+  // and the sky's through the AO.
   const draws: { mesh: Mesh; material: MergedMaterial; baked: MeshBasicNodeMaterial }[] = [];
-  const { occlusion } = house;
   const { irradiance } = inside;
-  if (!occlusion || !irradiance) throw new Error("the house loaded without baking");
+  if (!house.occlusion || !inside.occlusion || !irradiance) throw new Error("the house loaded without baking");
   for (const load of [house, inside] satisfies MergedMesh[]) {
     load.traverse((mesh) => {
       if (!(mesh instanceof Mesh && mesh.material instanceof MergedMaterial)) return;
       const material = mesh.material;
       if (load === house) material.colorNode = material.colorNode.mul(grime);
       const baked = new MeshBasicNodeMaterial({ side: material.side });
-      baked.colorNode = vec4(load === inside ? irradiance.mul(exposures.inside.merged / Math.PI) : vec3(occlusion.pow(2.2)), material.colorNode.w);
+      const occlusion = load.occlusion ?? vec3(1);
+      const lamps = load === inside ? irradiance : vec3(0);
+      baked.colorNode = vec4(lamps.add(occlusion.mul(sky)).mul(0.6 / Math.PI), material.colorNode.w);
       baked.alphaTestNode = material.alphaTestNode;
       draws.push({ mesh, material, baked });
     });
@@ -124,9 +130,12 @@ try {
   const show = () => {
     original.visible = view === "original";
     merged.visible = !original.visible;
-    renderer.toneMapping = view === "baked" ? NoToneMapping : ACESFilmicToneMapping;
-    renderer.toneMappingExposure = view === "baked" ? 1 : exposures[place][view === "original" ? "original" : "merged"];
-    for (const { mesh, material, baked } of draws) mesh.material = view === "baked" ? baked : material;
+    renderer.toneMappingExposure = exposureOf(daylight, place, view !== "original");
+    for (const { mesh, material, baked } of draws) {
+      mesh.material = view === "baked" ? baked : material;
+      // The depth a merged material draws first, which the baked view's material would not match to the bit.
+      for (const depth of mesh.children) depth.visible = view !== "baked";
+    }
   };
   const go = (next: Place) => {
     place = next;
@@ -280,6 +289,16 @@ try {
   choose("camera", "camera", (value) => {
     if (value === "outside" || value === "inside") go(value);
   })("outside");
+  const hour = $("hour");
+  if (!(hour instanceof HTMLInputElement)) throw new Error("#hour is not an input");
+  const setHour = () => {
+    daylight.set(Number(hour.value));
+    sky.value = daylight.sky;
+    const minutes = Math.round(Number(hour.value) * 60);
+    $("hour-value").textContent = `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
+  };
+  hour.addEventListener("input", setHour);
+  setHour();
   renderer.setAnimationLoop(() => {
     controls.update();
     show();

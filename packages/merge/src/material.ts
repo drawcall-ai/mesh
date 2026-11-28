@@ -136,10 +136,10 @@ export class MaterialTable {
 }
 
 /**
- * What a table batch receives of what was baked over its merged mesh, each null where it has none: AO, which darkens
- * indirect light as three's `aoMap` does; the baked light's irradiance, which adds to indirect diffuse light as three's
- * `lightMap` does, its occlusion baked in; and the reflection probes, whose boxes' fragments they light in place of the
- * scene's environment and ambient lights, their diffuse light the baked light's where there is one.
+ * What a table batch receives of what was baked over its merged mesh, each null where it has none: AO, which dims the
+ * scene's environment and ambient light as three's `aoMap` does; the baked light's irradiance, which adds to indirect
+ * diffuse light as three's `lightMap` does, its occlusion baked in; and the reflection probes, which reflect in place of
+ * the scene's environment in their boxes.
  */
 export interface Received {
   ao: Node<"float"> | null;
@@ -230,9 +230,10 @@ function contextNode<T extends "vec3" | "float">(builder: NodeBuilder, type: T, 
 }
 
 /**
- * Physical lighting with what was baked: inside a probe's box, the probe's radiance and irradiance in place of the
- * scene's environment and ambient lights, its irradiance left out where baked light gives diffuse light; then the
- * baked light, after AO, which its occlusion is baked into, reflected diffusely.
+ * Physical lighting with what was baked: inside a probe's box, the probe's reflection in place of the scene's
+ * environment's, its sky's scaled by the scene's light at the fragment, the irradiance of its environment and ambient
+ * lights, so that it follows the scene's sky; then the baked light, after AO, which its occlusion is baked into,
+ * reflected diffusely.
  */
 class BakedLighting extends PhysicalLightingModel {
   constructor(
@@ -246,12 +247,21 @@ class BakedLighting extends PhysicalLightingModel {
     const { light, probes } = this;
     if (probes) {
       const [radiance, environment, ambient] = ["radiance", "iblIrradiance", "irradiance"].map((name) => contextNode(builder, "vec3", name));
-      radiance.assign(select(probes.inside, probes.radiance, radiance));
-      environment.assign(select(probes.inside, light ? vec3(0) : probes.irradiance, environment));
-      ambient.assign(select(probes.inside, vec3(0), ambient));
+      radiance.assign(select(probes.inside, probes.lamps.add(probes.sky.mul(environment.add(ambient))), radiance));
     }
     super.indirect(builder);
     if (light) contextNode(builder, "vec3", "reflectedLight", "indirectDiffuse").addAssign(light.mul(diffuseContribution).div(Math.PI));
+  }
+
+  /** AO, except on a probe's reflection, whose capture holds its occlusion already, as the light map does. */
+  override ambientOcclusion(builder: NodeBuilder): void {
+    const { probes } = this;
+    if (!probes) return super.ambientOcclusion(builder);
+    const specular = contextNode(builder, "vec3", "reflectedLight", "indirectSpecular");
+    const reflected = vec3(0).toVar();
+    reflected.assign(specular);
+    super.ambientOcclusion(builder);
+    specular.assign(select(probes.inside, reflected, specular));
   }
 }
 
