@@ -59,7 +59,9 @@ const sun = new DirectionalLight();
 sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
 Object.assign(sun.shadow.camera, { left: -19, right: 19, top: 19, bottom: -19, near: 1, far: 70 });
-const sky = new HemisphereLight("#dbe6f5", "#5b5140");
+/** The sky's light by day, and by night, moonlit. */
+const [skyColor, moonColor] = [new Color("#dbe6f5"), new Color("#4a5a80")];
+const sky = new HemisphereLight(skyColor, "#5b5140");
 scene.add(sun, sky);
 
 try {
@@ -130,16 +132,20 @@ try {
     const height = Math.sin(turn);
     const up = Math.max(0, height);
     sun.position.set(-Math.cos(turn) * 22, 4 + up * 24, 9 + up * 4);
+    // A low sun turns orange, as bright as at noon but for its last few degrees: the light on surfaces facing it falls
+    // with its height already. The sky round it warms near sunset, but not its light, which keeps shadows cool, and
+    // turns to moonlight once the sun is 6° below the horizon.
     sun.color.copy(new Color("#ffb070").lerp(new Color("white"), Math.min(1, up * 2.5)));
-    // A low sun warms the sky and its light.
-    const low = 1 - Math.min(1, up * 4);
-    sky.color.set("#dbe6f5").lerp(new Color("#f2c7a0"), 0.5 * low);
-    sun.intensity = noon.sun * Math.min(1, up * 2.5);
-    const day = Math.max(0.0002, height > 0 ? Math.min(1, 0.04 + 1.5 * height) : 0.04 * 100 ** (height / Math.sin(Math.PI / 30)));
+    sun.intensity = noon.sun * Math.min(1, up * 10);
+    const twilight = Math.sin(Math.PI / 30);
+    const warm = height >= 0 ? 1 - Math.min(1, height * 4) : Math.max(0, 1 + height / twilight);
+    const night = Math.min(1, Math.max(0, -height / twilight));
+    sky.color.copy(skyColor).lerp(moonColor, night);
+    const day = Math.max(0.0002, height > 0 ? Math.min(1, 0.04 + 1.5 * height) : 0.04 * 100 ** (height / twilight));
     sky.intensity = noon.sky * day;
     scene.environmentIntensity = 0.8 * day;
     // The sky as bright as its light, which the exposure indoors at night would otherwise blow out.
-    scene.background = new Color("#c9d6e3").lerp(new Color("#e8b48c"), low).multiplyScalar(day);
+    scene.background = new Color("#c9d6e3").lerp(new Color("#e8b48c"), warm).lerp(moonColor, night).multiplyScalar(day);
     inside.skyLight.value.copy(sky.color).multiplyScalar(sky.intensity);
     adapt();
     reflections.update();
