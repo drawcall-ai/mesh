@@ -3,16 +3,22 @@ import {
   Fn,
   attribute,
   context,
+  dFdx,
   diffuseColor,
   diffuseContribution,
   float,
   materialEnvIntensity,
   metalness,
+  mat3,
   mix,
-  modelWorldMatrix,
+  normalGeometry,
   normalMap,
+  normalViewGeometry,
   normalWorld,
+  cameraWorldMatrix,
+  positionGeometry,
   positionLocal,
+  positionView,
   select,
   specularColor,
   specularF90,
@@ -40,6 +46,22 @@ import type { ProbeLighting } from "./probes.ts";
 
 /** Each vertex's index into the material table: the source material it was drawn with, for nodes of your own. */
 export const materialId: Node<"uint"> = attribute<"uint">("materialId", "uint");
+
+/**
+ * The rotation from the merged mesh's space to view space at each fragment, however the mesh is placed: by its world
+ * matrix, or per instance, as by an `InstancedMesh` or a level of detail drawing copies of it, which its world matrix
+ * does not hold. The surface's normal and its tangent along the screen's x are the same vectors in both spaces, rotated,
+ * so their frames give the rotation; a placement that scales does so uniformly. Use it where nothing branches, as it
+ * reads derivatives.
+ */
+export const meshToView: Node<"mat3"> = Fn(() => {
+  const frame = (normal: Node<"vec3">, along: Node<"vec3">) => {
+    const n = normal.normalize();
+    const t = along.sub(n.mul(n.dot(along))).normalize();
+    return mat3(t, n, t.cross(n));
+  };
+  return frame(normalViewGeometry, dFdx(positionView)).mul(frame(normalGeometry, dFdx(positionGeometry)).transpose());
+})();
 
 /**
  * vec4s per material: colour and opacity; emission and roughness; metalness, occlusion intensity and normal scale;
@@ -181,7 +203,8 @@ export interface Received {
  * The table's materials drawn under one pipeline state: a physical node material whose every input the table gives,
  * with only the specular reflection of its physical features, which standard materials' rows set as a standard
  * material reflects. A `MergedMesh` makes it; add nodes of your own to it, such as to its `colorNode`. Shadow passes
- * place vertices by its `castShadowPositionNode`, which a `positionNode` of your own does not change.
+ * place vertices by its `castShadowPositionNode`, which a `positionNode` of your own does not change. A clone draws from
+ * the same table and baked maps, with the nodes it had when cloned.
  */
 export class MergedMaterial extends MeshPhysicalNodeMaterial {
   /** The table's colour times its map, with the map's alpha; vertex colours multiply after, and opacity is `opacityNode`. */
@@ -189,8 +212,8 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
 
   /** Made by a `MergedMesh`. */
   constructor(
-    table: MaterialTable,
-    state: Record<string, number | boolean>,
+    private readonly table: MaterialTable,
+    private readonly state: Record<string, number | boolean>,
     vertexColors: boolean,
     private readonly received: Received,
   ) {
@@ -246,11 +269,15 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
     super.setup(builder);
   }
 
-  /** A merged material belongs to its merged mesh's table. */
   override clone(): this {
-    throw new Error("@drawcall/mesh: a merged material cannot be cloned; add nodes to it instead");
+    const copy = new MergedMaterial(this.table, this.state, this.vertexColors, this.received).copy(this);
+    if (!sameClass(this, copy)) throw new Error("@drawcall/mesh: a subclass of MergedMaterial must clone itself");
+    return copy;
   }
 }
+
+/** Whether `value` is of exactly `like`'s class. */
+const sameClass = <T extends object>(like: T, value: object): value is T => Object.getPrototypeOf(value) === Object.getPrototypeOf(like);
 
 /** Whether `value` is a node of `type` as `builder` builds it. */
 function isNodeOf<T extends "vec2" | "vec3" | "float">(value: unknown, type: T, builder: NodeBuilder): value is Node<T> {
@@ -301,7 +328,7 @@ class SkyEnvironment extends EnvironmentNode {
     // as the directions the sky's light leaves by: the mean of its directions as long as theirs, `alike`, 2/3 for the
     // open hemisphere, cosine-weighted, as rough as three's irradiance at 1. A fit within 0.012 of that roughness.
     const alike = this.bent.length();
-    const direction = select(alike.greaterThan(1e-3), modelWorldMatrix.mul(vec4(this.bent, 0)).xyz.normalize(), normalWorld);
+    const direction = select(alike.greaterThan(1e-3), meshToView.mul(this.bent).transformDirection(cameraWorldMatrix), normalWorld);
     const spread = alike.oneMinus().mul(3).clamp();
     const level = spread.pow(1 / 3).div(float(1.6).sub(spread.pow(1.6).mul(0.6)));
     irradiance.addAssign(
@@ -355,37 +382,41 @@ class BakedLighting extends PhysicalLightingModel {
  * The depth a merged material draws, alone, which its draw draws first: one draw has no order three can sort front to
  * back, and with its depth drawn first it shades each pixel once. It reads the merged material's position, side, polygon
  * offset and what it discards by, `maskNode` and `alphaTestNode`, as they are at each compile, so that nodes added to
- * the merged material later move and cut out its depth alike. A discard elsewhere, such as in a colour node, it does
- * not see.
+ * the merged material later move and cut out its depth alike, until one of them is set on the depth material itself,
+ * as a copy of it, such as a clone, sets them all. A discard elsewhere, such as in a colour node, it does not see.
  */
 export class DepthMaterial extends MeshBasicNodeMaterial {
-  constructor(source: MergedMaterial) {
+  /** The changes to its own `version`, which follows the merged material's. */
+  private changes = 0;
+
+  constructor(private readonly source: MergedMaterial) {
     super();
     this.colorWrite = false;
-    const read = (name: keyof MergedMaterial, value: () => unknown) =>
+    const own = new Map<string, unknown>();
+    const read = (name: string, value: () => unknown) =>
       // Its own fields are set once by three's constructors, then read through to the merged material.
-      Object.defineProperty(this, name, { enumerable: true, get: value, set: () => {} });
-    for (const name of [
-      "positionNode",
-      "side",
-      "maskNode",
-      "alphaTestNode",
-      "vertexColors",
-      "polygonOffset",
-      "polygonOffsetFactor",
-      "polygonOffsetUnits",
-      "version",
-    ] as const)
+      Object.defineProperty(this, name, { enumerable: true, get: () => (own.has(name) ? own.get(name) : value()), set: (set: unknown) => void own.set(name, set) });
+    for (const name of ["positionNode", "side", "maskNode", "alphaTestNode", "vertexColors", "polygonOffset", "polygonOffsetFactor", "polygonOffsetUnits"] as const)
       read(name, () => source[name]);
     // Alpha testing reads the colour's alpha; without it, the colour, and any costly shading added to it, would only
     // be computed for nothing.
     read("colorNode", () => (source.alphaTestNode ? source.colorNode : null));
     read("opacityNode", () => (source.alphaTestNode ? source.opacityNode : null));
+    Object.defineProperty(this, "version", {
+      get: () => source.version + this.changes,
+      set: (version: number) => void (this.changes = version - source.version),
+    });
   }
 
   override setup(builder: NodeBuilder): void {
     invariant(builder);
     super.setup(builder);
+  }
+
+  override clone(): this {
+    const copy = new DepthMaterial(this.source).copy(this);
+    if (!sameClass(this, copy)) throw new Error("@drawcall/mesh: a subclass of DepthMaterial must clone itself");
+    return copy;
   }
 }
 

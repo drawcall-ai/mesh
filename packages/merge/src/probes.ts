@@ -5,20 +5,18 @@ import {
   bool,
   float,
   int,
-  cameraWorldMatrix,
   min,
-  modelWorldMatrixInverse,
   normalView,
-  positionLocal,
+  positionGeometry,
   positionViewDirection,
   roughness,
   texture,
   vec2,
   vec3,
-  vec4,
 } from "three/tsl";
 import { Box3, ExternalTexture, Object3D, type Node, type TextureNode } from "three/webgpu";
 import type { Probes } from "./data.ts";
+import { meshToView } from "./material.ts";
 
 /**
  * A reflection probe in a merge's source: a room's own environment, baked into a cubemap captured from the probe's
@@ -70,7 +68,7 @@ const MARGIN = 0.25;
  * reflects the probe's prefiltered cubemaps, along its view projected onto the box, so that reflections line up with
  * its walls. Every probe's faces are one texture array, twelve layers a probe, so that a shader binds one texture and
  * sampler however many probes there are, within the 16 a device without resource tables allows. Positions and
- * directions are in the merged mesh's space, as baked, so that the mesh may move as a whole.
+ * directions are in the merged mesh's space, as baked, so that the mesh may move as a whole or be drawn as copies.
  */
 export class ProbeSet {
   private readonly faces: TextureNode = texture(new ExternalTexture());
@@ -81,8 +79,9 @@ export class ProbeSet {
   /** How the probes light the fragments of a batch drawn from `origin`, the place its positions are relative to. */
   lighting(origin: number[]): ProbeLighting {
     const { boxes, positions, faces } = this.probes;
-    const position = positionLocal.add(vec3(...origin));
-    const merged = (direction: Node<"vec3">) => modelWorldMatrixInverse.mul(vec4(direction.transformDirection(cameraWorldMatrix), 0)).xyz.normalize();
+    // Where the fragment is in the merged mesh, from its geometry, which a placement of the mesh or of its copies leaves.
+    const position = positionGeometry.add(vec3(...origin));
+    const merged = (direction: Node<"vec3">) => meshToView.transpose().mul(direction).normalize();
     // The probe of the box nearest the fragment, if within its margin, or -1: a box that holds it is 0 away, and a
     // window between two rooms takes the nearer's.
     const probe = Fn(() => {

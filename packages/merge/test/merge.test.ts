@@ -9,6 +9,8 @@ import {
   BoxGeometry,
   DirectionalLight,
   HemisphereLight,
+  InstancedMesh,
+  Matrix4,
   PlaneGeometry,
   DoubleSide,
   Float32BufferAttribute,
@@ -183,6 +185,49 @@ test("lights the surfaces in a reflection probe's box by its baked cubemap, and 
   };
   expect((await side(0))[1]).toBeLessThan(8);
   expect((await side(1))[1]).toBeGreaterThan(30);
+  target.dispose();
+  merged.dispose();
+});
+
+test("reflects its probes in a clone and in instanced copies, placed and turned", async () => {
+  // A mirror floor in a room whose ceiling glows red.
+  const mirror = new MeshStandardMaterial({ metalness: 1, roughness: 0 });
+  const glow = new MeshStandardMaterial({ color: "black", emissive: "red" });
+  const room = new Group().add(
+    new Mesh(new PlaneGeometry(2, 2).rotateX(-Math.PI / 2), mirror),
+    new Mesh(new PlaneGeometry(2, 2).rotateX(Math.PI / 2).translate(0, 2, 0), glow),
+  );
+  const probe = new ReflectionProbe(new Box3(new Vector3(-1, 0, -1), new Vector3(1, 2, 1)));
+  probe.position.set(0.3, 1, 0.2);
+  const merged = await merge(room.add(probe));
+  // The clone turned a quarter, and the draw as copies of an InstancedMesh, the first turned a quarter at x = 10.
+  const clone = merged.clone();
+  clone.rotation.y = Math.PI / 2;
+  expect(clone.materials).toBe(merged.materials);
+  const [draw] = merged.children.filter((child) => child instanceof Mesh);
+  const copies = new InstancedMesh(draw.geometry, draw.material, 2);
+  const turned = new Matrix4().makeRotationY(Math.PI / 2).setPosition(10, 0, 0);
+  copies.setMatrixAt(0, turned.multiply(new Matrix4().makeTranslation(draw.position)));
+  copies.setMatrixAt(1, new Matrix4().makeTranslation(-10, 0, 0).multiply(new Matrix4().makeTranslation(draw.position)));
+  const target = new RenderTarget(16, 16);
+  const camera = new PerspectiveCamera(10, 1, 0.1, 100);
+  const look = async (object: Object3D, x: number) => {
+    camera.position.set(x + 0.2, 1.5, 0.3);
+    camera.lookAt(x, 0, 0);
+    renderer.setRenderTarget(target);
+    renderer.render(new Scene().add(object), camera);
+    renderer.setRenderTarget(null);
+    return renderer.readRenderTargetPixelsAsync(target, 8, 8, 1, 1);
+  };
+  for (const [object, x] of [
+    [clone, 0],
+    [copies, 10],
+    [copies, -10],
+  ] as const) {
+    const [r, g, b] = await look(object, x);
+    expect(r).toBeGreaterThan(100);
+    expect(Math.max(g, b)).toBeLessThan(r / 8);
+  }
   target.dispose();
   merged.dispose();
 });

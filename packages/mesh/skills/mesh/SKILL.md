@@ -96,4 +96,8 @@ const renderer = new WebGPURenderer({ device: await bindlessDevice() });
 await renderer.init();
 ```
 
-`bindless(renderer).byteLength` reports the texture memory they hold. On a device with resource tables, three's `BundleGroup` cannot draw. Dispose a merged mesh before its renderer.
+`bindless(renderer).byteLength` reports the texture memory they hold. On a device with resource tables, three's `BundleGroup` cannot draw. Dispose a merged mesh before its renderer; its clones share what it frees.
+
+## Draw copies
+
+A static scene repeated, such as a street of one house, loads once. `clone()` gives a copy that draws the same geometries, materials, textures and baked maps at its own place, a draw per batch of each copy. To draw every copy in the same few draws, instance it: each copy's AO, light and reflection probes follow its own placement, turned or moved, whether three's `InstancedMesh` draws a batch's geometry and material or a level of detail does. With @drawcall/lod, give the merged mesh as the finest level of a `Lod` of many copies, and lod's own levels, derived from the scene as authored, draw them further away, as its skill shows; those levels light with the scene alone, without what the merged mesh baked.

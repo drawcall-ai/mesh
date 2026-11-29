@@ -33,44 +33,39 @@ export interface MaterialInfo {
   userData: Record<string, unknown>;
 }
 
+/** What a merged mesh and its clones share. */
+interface Shared {
+  materials: MaterialInfo[];
+  occlusion: Node<"float"> | null;
+  irradiance: Node<"vec3"> | null;
+  table: MaterialTable;
+  /** The baked maps' light and occlusion, bound by its materials. */
+  maps: DataTexture[];
+  probes: ProbeSet | null;
+}
+
 /**
  * A merged mesh: a group of a mesh per batch, each one draw. Table batches draw with a `MergedMaterial`, which reads
  * each vertex's material from the table by its `materialId`, with what was baked over them; an opaque one has a child
- * that draws its depth first.
+ * that draws its depth first. A clone, as three clones a group, draws the same geometries, materials, table and baked
+ * maps, so that copies of a merged mesh, or a level of detail drawing it, cost nothing more; disposing one frees them
+ * for all.
  */
 export class MergedMesh extends Group {
-  /**
-   * The source materials of the table, by material ID: one row per material and the shadow flags of the meshes that
-   * used it, so a material can appear more than once.
-   */
-  readonly materials: MaterialInfo[];
-  /**
-   * The baked AO at each fragment of the table's surfaces, where AO was baked: the share of a uniform sky's irradiance
-   * reaching it, from 0 to 1 (open), which dims the scene's environment and ambient light.
-   */
-  readonly occlusion: Node<"float"> | null;
-  /** The baked irradiance of the source's lights at each fragment of the table's surfaces, where lights were baked. */
-  readonly irradiance: Node<"vec3"> | null;
-  /** The baked bent direction at each fragment, in the merged mesh's space, where AO was baked (see `Baked`). */
-  private readonly bent: Node<"vec3"> | null;
-  private readonly table: MaterialTable;
-  /** The baked maps' light and occlusion, bound by its materials. */
-  private readonly maps: DataTexture[];
-  private readonly probes: ProbeSet | null;
+  private shared: Shared | null = null;
 
-  /** Made by `CachedMeshLoader`. */
-  constructor(merged: MergedData) {
+  /** Made by `CachedMeshLoader`; without `merged`, empty, as three's `clone` makes one to copy into. */
+  constructor(merged?: MergedData) {
     super();
-    this.table = new MaterialTable(
+    if (!merged) return;
+    const table = new MaterialTable(
       merged.materials,
       merged.textures.map((texture) => textureOf(merged.format, texture)),
     );
-    this.materials = merged.materials.map(({ name, userData }) => ({ name, userData }));
     const { baked } = merged;
     const maps = baked?.maps;
     const lightMap = baked?.light && maps?.light ? mapTexture(maps.light, maps.width, maps.height, "light") : null;
     const occlusionMap = baked?.ao && maps?.occlusion ? mapTexture(maps.occlusion, maps.width, maps.height, "occlusion") : null;
-    this.maps = [lightMap, occlusionMap].filter((map) => map !== null);
     // What was baked at each fragment, of the side drawn: its vertices' values, or where they are -1 the baked maps'
     // at their place in them, a double-sided batch's backs places of their own.
     const bakedAt = <T extends "vec3" | "vec4">(type: T, name: string, mapped: (at: Node<"vec2">) => Node<T> | null, open: Node<T>) =>
@@ -84,20 +79,29 @@ export class MergedMesh extends Group {
         const values = sided(type, name, `${name}Back`);
         return at ? select(values.x.lessThan(0), map, values) : values;
       })();
-    this.irradiance = baked?.light ? bakedAt("vec3", "bakedLight", (at) => lightMap && texture(lightMap, at).xyz, vec3(1)) : null;
+    const irradiance = baked?.light ? bakedAt("vec3", "bakedLight", (at) => lightMap && texture(lightMap, at).xyz, vec3(1)) : null;
     const bentMap = maps?.bent ?? null;
     // Occlusion, and the bent direction, which open surfaces have none of.
     const sky = baked?.ao
       ? bakedAt(
           "vec4",
           "bakedSky",
-          (at) => (occlusionMap === null || bentMap === null ? null : vec4(texture(occlusionMap, at).x, this.table.sample(bentMap, at).xyz.mul(2).sub(1))),
+          (at) => (occlusionMap === null || bentMap === null ? null : vec4(texture(occlusionMap, at).x, table.sample(bentMap, at).xyz.mul(2).sub(1))),
           vec4(1, 0, 0, 0),
         )
       : null;
-    this.occlusion = sky && sky.x;
-    this.bent = sky && sky.yzw;
-    this.probes = merged.probes?.faces ? new ProbeSet({ ...merged.probes, faces: merged.probes.faces }) : null;
+    const occlusion = sky && sky.x;
+    // The baked bent direction at each fragment, in the merged mesh's space (see `Baked`).
+    const bent = sky && sky.yzw;
+    const probes = merged.probes?.faces ? new ProbeSet({ ...merged.probes, faces: merged.probes.faces }) : null;
+    this.shared = {
+      materials: merged.materials.map(({ name, userData }) => ({ name, userData })),
+      occlusion,
+      irradiance,
+      table,
+      maps: [lightMap, occlusionMap].filter((map) => map !== null),
+      probes,
+    };
     const loader = new MaterialLoader();
     for (const batch of merged.batches) {
       const { material } = batch;
@@ -106,11 +110,11 @@ export class MergedMesh extends Group {
         const receives = batch.bakedUv !== null || batch.baked !== null;
         const mesh = new Mesh(
           geometryOf(batch, baked),
-          new MergedMaterial(this.table, material.state, batch.color !== null, {
-            ao: receives ? this.occlusion : null,
-            bent: receives ? this.bent : null,
-            light: receives ? this.irradiance : null,
-            probes: this.probes?.lighting(batch.origin) ?? null,
+          new MergedMaterial(table, material.state, batch.color !== null, {
+            ao: receives ? occlusion : null,
+            bent: receives ? bent : null,
+            light: receives ? irradiance : null,
+            probes: probes?.lighting(batch.origin) ?? null,
           }),
         );
         mesh.position.fromArray(batch.origin);
@@ -136,21 +140,44 @@ export class MergedMesh extends Group {
     }
   }
 
-  /** A merged mesh cannot be copied: load it again for another. */
-  override clone(): this {
-    throw new Error("@drawcall/mesh: a merged mesh cannot be cloned; load it again, or add the same one");
+  /**
+   * The source materials of the table, by material ID: one row per material and the shadow flags of the meshes that
+   * used it, so a material can appear more than once.
+   */
+  get materials(): readonly MaterialInfo[] {
+    return this.shared?.materials ?? [];
   }
 
-  /** Free the meshes' geometries and materials, the table's textures, the baked maps and the probes. */
+  /**
+   * The baked AO at each fragment of the table's surfaces, where AO was baked: the share of a uniform sky's irradiance
+   * reaching it, from 0 to 1 (open), which dims the scene's environment and ambient light.
+   */
+  get occlusion(): Node<"float"> | null {
+    return this.shared?.occlusion ?? null;
+  }
+
+  /** The baked irradiance of the source's lights at each fragment of the table's surfaces, where lights were baked. */
+  get irradiance(): Node<"vec3"> | null {
+    return this.shared?.irradiance ?? null;
+  }
+
+  override copy(source: this, recursive?: boolean): this {
+    super.copy(source, recursive);
+    this.shared = source.shared;
+    return this;
+  }
+
+  /** Free the meshes' geometries and materials, the table's textures, the baked maps and the probes, its clones' too. */
   dispose(): void {
     this.traverse((node) => {
       if (!(node instanceof Mesh)) return;
       node.geometry.dispose();
       node.material.dispose();
     });
-    this.table.dispose();
-    for (const map of this.maps) map.dispose();
-    this.probes?.dispose();
+    if (!this.shared) return;
+    this.shared.table.dispose();
+    for (const map of this.shared.maps) map.dispose();
+    this.shared.probes?.dispose();
   }
 }
 
