@@ -1,11 +1,10 @@
 import { CacheEntry, type Value } from "@drawcall/cache";
-import type { Baking } from "@drawcall/bake/options";
+import { bakingOf, type BakeOptions, type Baking } from "@drawcall/bake/options";
 import { deviceOf } from "@drawcall/bindless";
 import { MergedMesh } from "@drawcall/merge";
 import { BlockEncoder } from "./blocks.ts";
 import { Loader, type LoadingManager, type Object3D } from "three/webgpu";
 import { decodeGeometry, decodeImage, decodeTextures, encodeGeometry, encodeImage, encodeTextures, fillOf } from "./codec.ts";
-import { resolveOptions, type BakeOptions } from "./options.ts";
 import { browser } from "./platform/browser.ts";
 import type { Platform } from "./platform/platform.ts";
 
@@ -56,7 +55,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
 
   /** The merged mesh. It draws with WebGPURenderer on WebGPU only. */
   override async loadAsync({ source, bake }: MeshRequest): Promise<MergedMesh> {
-    const baking = resolveOptions(bake);
+    const baking = bakingOf(bake);
     // The device that compresses the textures, and its pipelines, get ready while the entries download.
     const device = encodingDevice(this.platform);
     const encoder = device.then((gpu) => BlockEncoder.on(gpu));
@@ -115,7 +114,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     const encoded = await scoped(await device, () => Promise.all(built.images.map((image) => blocks.encode(image))));
     // The reflection probes captured as the merged mesh stands, lit by what was baked.
     const { probes } = built;
-    const baked = probes
+    const merged = probes
       ? {
           ...built,
           probes: {
@@ -126,23 +125,22 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
           },
         }
       : built;
-    const save = async () => {
-      // Browsers store no entries: their cache only warns, once, that the mesh was merged here.
-      if (!encodeFile) return geometryEntry.save(new Uint8Array(0));
-      await geometryEntry.save(await encodeGeometry(baked, encodeFile));
-      await texturesEntry.save(encodeTextures(baked.images));
+    // Browsers store no entries: their cache only warns, once, that the mesh was merged here.
+    if (!encodeFile) await geometryEntry.save(new Uint8Array(0));
+    else {
+      await geometryEntry.save(await encodeGeometry(merged, encodeFile));
+      await texturesEntry.save(encodeTextures(merged.images));
       // Which textures need entries is known only now; their entries depend on nothing the build reads.
       await Promise.all(
-        baked.images.map(async (image, index) => {
+        merged.images.map(async (image, index) => {
           if (fillOf(image.pixels)) return;
           const entry = textureEntry(index);
           await entry.load();
           await entry.save(await encodeImage(image, encodeFile));
         }),
       );
-    };
-    await save();
-    return new MergedMesh({ ...baked, format: blocks.format, textures: encoded });
+    }
+    return new MergedMesh({ ...merged, format: blocks.format, textures: encoded });
   }
 
   /** The entry of what `dependencies` derive, by name. Bump the version when the build, the bake or a stored layout changes. */

@@ -72,9 +72,8 @@ export interface Probes {
 /**
  * What a bake reads besides the batches: per batch the share of each triangle that alpha testing keeps, or null for
  * one of whole triangles; per material ID its mean diffuse colour, linear, which light bounces off, by a triangle's
- * vertex colours where it has them, and its mean
- * emitted radiance, linear, in three's units of an emissive colour times its intensity, which lights the others; and
- * the lamps.
+ * vertex colours where it has them, and its mean emitted radiance, linear, in three's units of an emissive colour times
+ * its intensity, which lights the others; and the lamps.
  */
 export interface BakeInput {
   batches: BatchData[];
@@ -102,7 +101,7 @@ export interface LightData {
  * `bakedUv`, `width`×`height`, its sides multiples of 4, as block compression needs, or null for none: per texel the
  * light's three channels and AO's four, occlusion and the bent direction, of those baked.
  */
-export interface BakedMap {
+export interface BakeOutput {
   light: boolean;
   ao: boolean;
   map: {
@@ -117,7 +116,7 @@ export interface BakedMap {
  * The values per vertex and texel of what is baked: light's red, green and blue, then AO's occlusion and bent
  * direction, of those baked.
  */
-export const channelsOf = ({ light, ao }: { light: unknown; ao: unknown }): number => (light ? 3 : 0) + (ao ? 4 : 0);
+export const channelsOf = ({ light, ao }: { light: boolean; ao: boolean }): number => (light ? 3 : 0) + (ao ? 4 : 0);
 
 /** One table row: a source material with the shadow flags of the meshes that used it. */
 export interface MaterialData {
@@ -182,7 +181,7 @@ export interface TextureImage extends Omit<TextureData, "levels"> {
 }
 
 /** A merged mesh as built, its textures as images that are block-compressed for the GPU that draws them. */
-export type BakedData = Omit<MergedData, "format" | "textures" | "batches"> & { batches: BatchData[]; images: TextureImage[] };
+export type BuiltData = Omit<MergedData, "format" | "textures" | "batches"> & { batches: BatchData[]; images: TextureImage[] };
 
 /**
  * What one draw draws with: the table, under pipeline state of its own, or a material kept as it was, as its JSON,

@@ -3,7 +3,7 @@ import {
   channelsOf,
   rebatch,
   type Baked,
-  type BakedData,
+  type BuiltData,
   type BakedMaps,
   type BatchData,
   type DrawnBatch,
@@ -23,7 +23,7 @@ import { DataUtils } from "three/webgpu";
 // baked maps and the reflection probes' cubemaps, are compressed already.
 
 /** A merged mesh's geometry and material table. */
-export type Geometry = Omit<BakedData, "images">;
+export type Geometry = Omit<BuiltData, "images">;
 
 /** How an image file is written: lossy colour, data channels lossy at a higher quality, or exactly. */
 export type ImageKind = "colour" | "data" | "exact";

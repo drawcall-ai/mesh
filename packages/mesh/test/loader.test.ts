@@ -34,6 +34,11 @@ const saved = async () => {
 
 /** The cache plugin tags each function a load passes inline with its identity; tests stand in for it. */
 const inline = <T extends object>(fn: T, id: string): T => Object.assign(fn, { [Symbol.for("@drawcall/cache.function")]: id });
+/** A source to load under the identity of one stored before: reading what was stored must not run it. */
+const unrun = (id: string) =>
+  inline(() => {
+    throw new Error("the stored mesh was built again");
+  }, id);
 
 /** A textured box on a ground, of two materials. */
 function scene(): Group {
@@ -62,11 +67,8 @@ test("stores a merged mesh's geometry, and each texture as image files, and read
   // The geometry, the list of textures and the brick's map; the plain ground and the textured brick draw apart.
   expect(entries).toHaveLength(before + 3);
   expect(built.children).toHaveLength(2);
-  // Under the same identity, the cache key; reading it must not run the source.
-  const unrun = () => {
-    throw new Error("the stored mesh was built again");
-  };
-  const read = await new CachedMeshLoader().loadAsync({ source: inline(unrun, "stored") });
+  // Under the same identity, the cache key.
+  const read = await new CachedMeshLoader().loadAsync({ source: unrun("stored") });
   expect(await saved()).toEqual(entries);
   expect(shape(read)).toEqual(shape(built));
 });
@@ -78,12 +80,9 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   const entries = await saved();
   // The geometry, which holds the occlusion map, the list of textures, the brick's map and the bent directions.
   expect(entries).toHaveLength(before + 4);
-  // The same bake under its options spelled out reads what it stored, without running the source.
-  const unrun = () => {
-    throw new Error("the stored mesh was built again");
-  };
+  // The same bake under its options spelled out reads what it stored.
   const read = await new CachedMeshLoader().loadAsync({
-    source: inline(unrun, "ao"),
+    source: unrun("ao"),
     bake: { unit: 1, density: 25, ao: true, emissive: false, resolution: 128 },
   });
   expect(await saved()).toEqual(entries);
@@ -113,10 +112,7 @@ test("bakes the source's lights into a light map and its reflection probes into 
   const entries = await saved();
   // The geometry, which holds the light map and the cubemaps, the list of textures and the brick's map.
   expect(entries).toHaveLength(before + 3);
-  const unrun = () => {
-    throw new Error("the stored mesh was built again");
-  };
-  const read = await new CachedMeshLoader().loadAsync({ source: inline(unrun, "lit"), bake: { resolution: 32 } });
+  const read = await new CachedMeshLoader().loadAsync({ source: unrun("lit"), bake: { resolution: 32 } });
   expect(await saved()).toEqual(entries);
   expect(shape(read)).toEqual(shape(baked));
   expect(read.irradiance).not.toBeNull();

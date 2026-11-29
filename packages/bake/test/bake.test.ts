@@ -1,6 +1,6 @@
 import { bake as bakeWith } from "@drawcall/bake";
 import type { Baking } from "@drawcall/bake/options";
-import type { BakeInput, BakedMap, BatchData } from "@drawcall/merge";
+import type { BakeInput, BakeOutput, BatchData } from "@drawcall/merge";
 import { BoxGeometry, BufferGeometry, DoubleSide, Float32BufferAttribute, FrontSide, PlaneGeometry, SphereGeometry } from "three";
 import { expect, test } from "vitest";
 
@@ -54,7 +54,7 @@ function joined(...geometries: BufferGeometry[]): BufferGeometry {
 const adapter = await navigator.gpu.requestAdapter();
 if (!adapter) throw new Error("no WebGPU adapter");
 const device = await adapter.requestDevice();
-device.addEventListener("uncapturederror", (e) => console.log("GPUERR", (e as GPUUncapturedErrorEvent).error.message));
+device.addEventListener("uncapturederror", (event) => console.log("GPUERR", event.error.message));
 /** AO at 50 texels a metre, in a scene in metres. */
 const AO: Baking = { unit: 1, density: 50, ao: true, emissive: false, resolution: 128 };
 /**
@@ -79,14 +79,14 @@ const bake = async (
 };
 
 /** Channel `channel` of `baked`'s map at the normalized place (u, v), the texel there. */
-const texelAt = ({ map }: BakedMap, u: number, v: number, channel: number) => {
+const texelAt = ({ map }: BakeOutput, u: number, v: number, channel: number) => {
   if (!map) throw new Error("nothing was baked into a map");
   const channels = map.texels.length / (map.width * map.height);
   return map.texels[channels * (Math.floor(v * map.height) * map.width + Math.floor(u * map.width)) + channel];
 };
 
 /** The value of channel `channel` of side `side` (0 the front, 1 the back) at vertex `v` of `batch`, of its vertex or its texel. */
-const valueAt = (baked: BakedMap, batch: BatchData, v: number, side = 0, channel = 0) => {
+const valueAt = (baked: BakeOutput, batch: BatchData, v: number, side = 0, channel = 0) => {
   const values = side ? batch.bakedBack : batch.baked;
   const value = values?.[(values.length / (batch.position.length / 3)) * v + channel] ?? -1;
   if (value >= 0) return value;
@@ -99,7 +99,7 @@ const vertices = (batch: BatchData) =>
   [...new Set(batch.index)].map((v) => ({ x: batch.position[3 * v], y: batch.position[3 * v + 1], z: batch.position[3 * v + 2], v }));
 
 /** Channel `channel` of side `side` of the map at the point (x, z) of a horizontal `batch`. */
-const valueAtPoint = (baked: BakedMap, batch: BatchData, x: number, z: number, side = 0, channel = 0) => {
+const valueAtPoint = (baked: BakeOutput, batch: BatchData, x: number, z: number, side = 0, channel = 0) => {
   const { position: p, index } = batch;
   const bakedUv = (side ? batch.bakedBackUv : null) ?? batch.bakedUv;
   if (!bakedUv) throw new Error("the batch is not in the map");

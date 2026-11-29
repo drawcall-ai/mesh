@@ -16,8 +16,9 @@ export interface Occluders {
 
 /**
  * The triangles of `batches`, each with the share of its batch's `coverage`, or whole, and its material's `albedo`, by
- * the mean of its vertex colours, and `emission`, split in halves across their longest edge until none is longer than `longest`: a BVH bounds long thin
- * triangles, such as a wall's around its windows, so loosely that rays near them test them all.
+ * the mean of its vertex colours, and `emission`, split in halves across their longest edge until none is longer than
+ * `longest`: a BVH bounds long thin triangles, such as a wall's around its windows, so loosely that rays near them test
+ * them all.
  */
 export function occluders(batches: BatchData[], coverage: (Float32Array | null)[], albedo: number[][], emission: number[][], longest: number): Occluders {
   const out: number[] = [];

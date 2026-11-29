@@ -1,12 +1,53 @@
 /**
- * What a bake depends on, resolved: `unit` metres per scene unit, which every distance in metres is turned into scene
- * units by; the baked maps' `density` in texels per metre; whether to bake AO, and what glows as area lights; and the
- * reflection probes' `resolution`, the size of their cubemaps' faces in texels.
+ * How a load bakes, every option optional. The source's point and spot lights always bake into a light map, and its
+ * reflection probes into cubemaps; `ao` adds ambient occlusion, and `emissive` what glows to the light map.
  */
-export type Baking = {
-  unit: number;
-  density: number;
-  ao: boolean;
-  emissive: boolean;
-  resolution: number;
-};
+export interface BakeOptions {
+  /** Metres per scene unit, which every distance and density below is in. Defaults to 1. */
+  unit?: number;
+  /**
+   * Texels per metre of large surfaces in the baked maps: sharper lamp shadows, corners and contact shadows for larger
+   * maps. Defaults to 25.
+   */
+  density?: number;
+  /**
+   * Bake ambient occlusion, the share of the sky's light that reaches each surface, directly or off the others, and the
+   * way it comes from, which multiplies the scene's environment and ambient and hemisphere lights: daylight through a
+   * room's windows, and contact shadows outside. Defaults to false.
+   */
+  ao?: boolean;
+  /**
+   * Bake what glows as area lights: the opaque surfaces' emission lights the others, direct and bounced, into the light
+   * map, such as screens and light strips without a lamp of their own. Leave it off where a lamp already gives what
+   * glows its light, as a bulb in a glowing shade does. Defaults to false.
+   */
+  emissive?: boolean;
+  /** The size of reflection probes' cubemap faces in texels, a power of two from 16 to 256. Defaults to 128. */
+  resolution?: number;
+}
+
+/** What a load bakes: its options, every default filled in, which key its cache entries. */
+export type Baking = Required<BakeOptions>;
+
+/** A load's `bake` option, checked, as untyped callers may misspell it, every default filled in. */
+export function bakingOf(bake: BakeOptions = {}): Baking {
+  if (typeof bake !== "object" || bake === null || Array.isArray(bake))
+    throw new Error(`@drawcall/mesh: bake must be an object of options, got ${JSON.stringify(bake)}`);
+  const names = ["unit", "density", "ao", "emissive", "resolution"];
+  const unknown = Object.keys(bake).find((key) => !names.includes(key));
+  if (unknown) throw new Error(`@drawcall/mesh: bake has no option "${unknown}"; it takes ${names.join(", ")}`);
+  const { unit = 1, density = 25, ao = false, emissive = false, resolution = 128 } = bake;
+  positive("bake.unit", unit, "metres per scene unit");
+  positive("bake.density", density, "texels per metre");
+  if (!(Number.isInteger(Math.log2(resolution)) && resolution >= 16 && resolution <= 256))
+    throw new Error(`@drawcall/mesh: bake.resolution must be a power of two from 16 to 256, got ${JSON.stringify(resolution)}`);
+  for (const [name, value] of Object.entries({ ao, emissive }))
+    if (typeof value !== "boolean") throw new Error(`@drawcall/mesh: bake.${name} must be true or false, got ${JSON.stringify(value)}`);
+  return { unit, density, ao, emissive, resolution };
+}
+
+/** Fails on a `value` of `name` that is not a positive, finite number of `what`. */
+function positive(name: string, value: unknown, what: string): asserts value is number {
+  if (!(typeof value === "number" && value > 0 && Number.isFinite(value)))
+    throw new Error(`@drawcall/mesh: ${name} must be a positive number of ${what}, got ${JSON.stringify(value)}`);
+}

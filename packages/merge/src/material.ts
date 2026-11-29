@@ -60,7 +60,7 @@ export class MaterialTable {
   /** The table as the shader reads it, a node per buffer, which every read shares as one binding. */
   private readonly factorNode: StorageBufferNode<"vec4">;
   private readonly handleNode: StorageBufferNode<"uint">;
-  private registered: { renderer: Renderer; textures: BindlessTextures; byTexture: number[] } | null = null;
+  private registered: Registered | null = null;
 
   constructor(
     private readonly materials: MaterialData[],
@@ -98,7 +98,7 @@ export class MaterialTable {
   texel(slot: Slot): Node<"vec4"> {
     const s = SLOTS.indexOf(slot);
     return Fn((builder) => {
-      const textures = this.register(builder.renderer);
+      const { textures } = this.register(builder.renderer);
       const point = vec3(uv(), 1);
       const at = vec2(this.factor(5 + 2 * s).xyz.dot(point), this.factor(6 + 2 * s).xyz.dot(point));
       return textures.sample(this.handleNode.element(materialId.mul(SLOTS.length).add(s)), at);
@@ -108,10 +108,8 @@ export class MaterialTable {
   /** Table texture `index`, sampled at `at` in each fragment. */
   sample(index: number, at: Node<"vec2">): Node<"vec4"> {
     return Fn((builder) => {
-      const textures = this.register(builder.renderer);
-      const registered = this.registered;
-      if (!registered) throw new Error("@drawcall/mesh: a merged mesh's textures did not register");
-      return textures.sample(uint(registered.byTexture[index]), at);
+      const { textures, byTexture } = this.register(builder.renderer);
+      return textures.sample(uint(byTexture[index]), at);
     })();
   }
 
@@ -129,10 +127,10 @@ export class MaterialTable {
    * Register the textures with `renderer`'s bindless textures, at the first compile, and put their handles in the
    * table. The bindless textures draw their own copies, so the textures and their CPU data are freed.
    */
-  private register(renderer: Renderer): BindlessTextures {
+  private register(renderer: Renderer): Registered {
     if (this.registered) {
       if (this.registered.renderer !== renderer) throw new Error("@drawcall/mesh: a merged mesh draws with the one renderer that first drew it");
-      return this.registered.textures;
+      return this.registered;
     }
     const textures = bindless(renderer);
     const byTexture: number[] = [];
@@ -155,8 +153,15 @@ export class MaterialTable {
     );
     this.handleBuffer.needsUpdate = true;
     this.registered = { renderer, textures, byTexture };
-    return textures;
+    return this.registered;
   }
+}
+
+/** A table's textures registered with a renderer's bindless textures: each texture's handle by its index. */
+interface Registered {
+  renderer: Renderer;
+  textures: BindlessTextures;
+  byTexture: number[];
 }
 
 /**
@@ -187,7 +192,7 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
     table: MaterialTable,
     state: Record<string, number | boolean>,
     vertexColors: boolean,
-    private readonly received: Received = { ao: null, bent: null, light: null, probes: null },
+    private readonly received: Received,
   ) {
     super();
     const { alphaTested, maps, ...values } = state;

@@ -1,6 +1,6 @@
 export { MergedMesh, type MaterialInfo } from "./mesh.ts";
 export { MergedMaterial, materialId } from "./material.ts";
-export { ReflectionProbe } from "./probe.ts";
+export { ReflectionProbe } from "./probes.ts";
 export {
   blockFormatOf,
   channelsOf,
@@ -8,8 +8,8 @@ export {
   VERTEX_ARRAYS,
   type VertexArray,
   type Baked,
-  type BakedMap,
-  type BakedData,
+  type BakeOutput,
+  type BuiltData,
   type BakeInput,
   type BatchData,
   type DrawnBatch,

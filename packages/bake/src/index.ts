@@ -1,4 +1,4 @@
-import { type BakeInput, type BakedMap, type BatchData } from "@drawcall/merge";
+import { channelsOf, type BakeInput, type BakeOutput, type BatchData } from "@drawcall/merge";
 import { BackSide, DoubleSide } from "three/webgpu";
 import type { Baking } from "./options.ts";
 import { smoothed } from "./spatial.ts";
@@ -72,7 +72,7 @@ export async function bake(
   { batches, coverage, albedo, emission, lights }: BakeInput,
   device: GPUDevice,
   baking: Baking,
-): Promise<{ batches: BatchData[]; baked: BakedMap } | null> {
+): Promise<{ batches: BatchData[]; baked: BakeOutput } | null> {
   const opaque = batches.filter((batch) => !transparent(batch));
   const opaqueCoverage = batches.flatMap((batch, b) => (transparent(batch) ? [] : [coverage[b]]));
   const { ao, emissive } = baking;
@@ -94,10 +94,12 @@ export async function bake(
   });
   try {
     await tracer.gather(BOUNCES, span(GATHERED / 2), GATHER_RAYS);
-    // The receivers turned to face the way they show, if back-sided, and per triangle whether it takes values at its vertices.
-    const receivers = opaque.filter((batch) => batch.materialId).map(turnedBack);
+    // The receivers, the opaque table batches, turned to face the way they show, if back-sided, and per triangle
+    // whether it takes values at its vertices.
+    const tabled = opaque.filter((batch) => batch.materialId);
+    const receivers = tabled.map(turnedBack);
     const dense = receivers.map((batch) => denseTriangles(batch, SMALL / density));
-    const channels = (lit ? 3 : 0) + (ao ? 4 : 0);
+    const channels = channelsOf({ light: lit, ao });
     const values = await vertexValues(receivers, dense, receivers.map(twoSided), channels, async (points) => {
       const traced = await tracer.trace(points);
       const out = new Float32Array((traced.length / TRACED) * channels);
@@ -127,7 +129,7 @@ export async function bake(
       console.warn(
         `@drawcall/mesh: the baked map holds ${(unwrapped.density / baking.unit).toPrecision(3)} texels per metre rather than the ${baking.density} asked, to fit its largest size; shadows on large surfaces are softer`,
       );
-    let map: BakedMap["map"] = null;
+    let map: BakeOutput["map"] = null;
     if (unwrapped.width) {
       const texels = texelsOf(unwrapped.batches, unwrapped.width, unwrapped.height);
       const traced = await tracer.trace(texels.points);
@@ -165,7 +167,7 @@ export async function bake(
       }
       map = { width: unwrapped.width, height: unwrapped.height, texels: mapOf(texels, stored) };
     }
-    const baked = new Map(opaque.filter((batch) => batch.materialId).map((batch, b) => [batch, turnedBack(unwrapped.batches[b].batch)]));
+    const baked = new Map(tabled.map((batch, b) => [batch, turnedBack(unwrapped.batches[b].batch)]));
     return { batches: batches.map((batch) => baked.get(batch) ?? batch), baked: { light: lit, ao, map } };
   } finally {
     tracer.destroy();

@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
-import { resolveOptions, type BakeOptions } from "../src/options.ts";
+import { bakingOf, type BakeOptions } from "@drawcall/bake/options";
 
 test("resolves the bake option to what keys the cache, failing on options that do not apply by name", () => {
   // Every default filled in, and options given kept.
-  expect(resolveOptions(undefined)).toEqual({ unit: 1, density: 25, ao: false, emissive: false, resolution: 128 });
-  expect(resolveOptions({ ao: true, emissive: true, density: 40, resolution: 64, unit: 0.01 })).toEqual({
+  expect(bakingOf(undefined)).toEqual({ unit: 1, density: 25, ao: false, emissive: false, resolution: 128 });
+  expect(bakingOf({ ao: true, emissive: true, density: 40, resolution: 64, unit: 0.01 })).toEqual({
     unit: 0.01,
     density: 40,
     ao: true,
@@ -20,5 +20,5 @@ test("resolves the bake option to what keys the cache, failing on options that d
     [{ resolution: 100 }, /bake\.resolution must be a power of two from 16 to 256/],
     [{ outside: true }, /bake has no option "outside"/],
   ];
-  for (const [bake, error] of mistaken) expect(() => resolveOptions(bake as BakeOptions)).toThrow(error);
+  for (const [bake, error] of mistaken) expect(() => bakingOf(bake as BakeOptions)).toThrow(error);
 });

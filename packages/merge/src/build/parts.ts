@@ -16,7 +16,7 @@ import {
   type Object3D,
 } from "three/webgpu";
 import type { LightData, Probes } from "../data.ts";
-import type { ReflectionProbe } from "../probe.ts";
+import type { ReflectionProbe } from "../probes.ts";
 
 /** One drawn range of a source mesh: a geometry group, or the whole geometry, with its material and placement. */
 export interface Part {

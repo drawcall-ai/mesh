@@ -9,7 +9,7 @@ import {
   type Object3D,
   type WebGPURenderer,
 } from "three/webgpu";
-import { channelsOf, type BakeInput, type Baked, type BakedMap, type BakedData, type BatchData, type TextureImage } from "../data.ts";
+import { channelsOf, type BakeInput, type Baked, type BakeOutput, type BuiltData, type BatchData, type TextureImage } from "../data.ts";
 import { draw } from "./draw.ts";
 import { albedoOf, coverageOf, emissionOf } from "./coverage.ts";
 import { BatchBuilder } from "./batch.ts";
@@ -22,7 +22,7 @@ export { capture } from "./capture.ts";
  * Bakes over merged batches into a map and their vertices, returning them unwrapped into the map or with their values,
  * or null where there is nothing to bake.
  */
-export type Bake = (input: BakeInput) => Promise<{ batches: BatchData[]; baked: BakedMap } | null>;
+export type Bake = (input: BakeInput) => Promise<{ batches: BatchData[]; baked: BakeOutput } | null>;
 
 /**
  * Merge `object`'s meshes into batches in world space: one per pipeline state of the table's materials, which hold
@@ -30,7 +30,7 @@ export type Bake = (input: BakeInput) => Promise<{ batches: BatchData[]; baked: 
  * lights and AO. Its reflection probes are placed, for `capture` to capture. `renderer` bakes the table's textures,
  * which a `BlockEncoder` then compresses for the GPU that draws them.
  */
-export async function build(object: Object3D, renderer: WebGPURenderer, bake?: Bake): Promise<BakedData> {
+export async function build(object: Object3D, renderer: WebGPURenderer, bake?: Bake): Promise<BuiltData> {
   const { parts, lights, probes } = partsOf(object);
   if (lights.length && !bake) throw new Error("@drawcall/mesh: the source has lights, which only a bake takes");
   if (!parts.length) throw new Error("@drawcall/mesh: the source has no visible meshes");
@@ -92,7 +92,7 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
  * What was baked as merged data keeps it: light as RGB9E5 and occlusion as half floats, as dim light and AO need, and
  * the bent direction as a table texture added to `images`, which compresses to a byte a texel.
  */
-function stored({ light, ao, map }: BakedMap, images: TextureImage[]): Baked {
+function stored({ light, ao, map }: BakeOutput, images: TextureImage[]): Baked {
   if (!map) return { light, ao, maps: null };
   const { width, height, texels } = map;
   const channels = channelsOf({ light, ao });
