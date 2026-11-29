@@ -47,8 +47,9 @@ export class BlockEncoder {
     this.sampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
   }
 
-  /** An encoder on `device` to `format`, by default the one it samples, its pipelines compiled. */
-  static async on(device: GPUDevice, format: BlockFormat = blockFormatOf(device.features)): Promise<BlockEncoder> {
+  /** An encoder on `device` to the block format it samples, its pipelines compiled. */
+  static async on(device: GPUDevice): Promise<BlockEncoder> {
+    const format = blockFormatOf(device.features);
     const module = device.createShaderModule({ code: HALVE });
     const pipeline = (format: GPUTextureFormat) =>
       device.createRenderPipelineAsync({ layout: "auto", vertex: { module }, fragment: { module, targets: [{ format }] } });
