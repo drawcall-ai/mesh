@@ -2,7 +2,7 @@
 import { Fn, wgslFn } from "three/tsl";
 import type { Node, Renderer, Texture } from "three/webgpu";
 import { bytesOf, extentOf } from "../formats.ts";
-import { destroyLater, deviceOf, gpuTextureOf, requireFragment, samplerOf } from "../three.ts";
+import { compressedOf, destroyLater, deviceOf, requireFragment, samplerOf } from "../three.ts";
 import type { BindlessTextures } from "../bindless.ts";
 
 // WebGPU resource tables: every texture and sampler in one table that any shader indexes, so a handle names a table
@@ -52,7 +52,7 @@ export class ResourceTableTextures implements BindlessTextures {
   }
 
   register(texture: Texture): number {
-    const source = gpuTextureOf(this.renderer, texture);
+    const source = compressedOf(this.renderer, texture);
     const sampler = this.samplerSlot(texture);
     // A copy of its own, so that the texture may be disposed once registered, as with texture arrays.
     const copy = this.device.createTexture({

@@ -55,8 +55,6 @@ const exposureAt = (at: Vector3) =>
 try {
   const renderer = new WebGPURenderer({ canvas, device: await bindlessDevice() });
   await renderer.init();
-  // Before a merged material first compiles, which would make them with the default options.
-  const textures = bindless(renderer);
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.toneMapping = NeutralToneMapping;
   renderer.shadowMap.enabled = true;
@@ -204,7 +202,7 @@ try {
     ["", "Original", "Merged"],
     ["Draw calls, outside / bridge", `${calls[0]} / ${calls[1]}`, `${calls[2]} / ${calls[3]}`],
     ["CPU per frame", `${ms(cpu[0])} / ${ms(cpu[1])}`, `${ms(cpu[2])} / ${ms(cpu[3])}`],
-    ["Texture memory", mb(memory(original).textures), mb(textures.byteLength + renderer.info.memory.texturesSize - held)],
+    ["Texture memory", mb(memory(original).textures), mb(bindless(renderer).byteLength + renderer.info.memory.texturesSize - held)],
     ["Geometry memory", mb(memory(original).geometry), mb(memory(merged).geometry)],
     ["Load + first frame", ...(["original", "merged"] as const).map((view) => `${Math.round(loaded[view])} + ${Math.round(firstFrame[view])} ms`)],
   ];

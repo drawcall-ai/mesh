@@ -1,7 +1,7 @@
 import { Fn, If, dFdx, dFdy, texture as textureNode, vec2, vec4 } from "three/tsl";
 import { ExternalTexture, type Node, type Renderer, type Texture, type TextureNode } from "three/webgpu";
 import { bytesOf, extentOf } from "../formats.ts";
-import { destroyLater, deviceOf, gpuTextureOf, requireFragment, samplerOf } from "../three.ts";
+import { compressedOf, destroyLater, deviceOf, requireFragment, samplerOf } from "../three.ts";
 import type { BindlessTextures } from "../bindless.ts";
 
 // The polyfill: textures of one format, size, mip levels and sampler share a texture array, and a handle names an array
@@ -45,7 +45,7 @@ export class ArrayTextures implements BindlessTextures {
   }
 
   register(texture: Texture): number {
-    const source = gpuTextureOf(this.renderer, texture);
+    const source = compressedOf(this.renderer, texture);
     // A texture keeps its size and levels, and shares an array only with textures of the same, which three gives only
     // the levels it has.
     const sampler = samplerOf(texture);

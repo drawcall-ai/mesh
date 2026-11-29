@@ -21,15 +21,21 @@ export function deviceOf(renderer: Renderer): GPUDevice {
   return device;
 }
 
-/** The GPU texture three holds `texture` in, uploaded first if it is not yet: a 2D texture compressed in 4x4 blocks. */
+/** The GPU texture three's backend holds `texture` in, which its types leave out. */
 export function gpuTextureOf(renderer: Renderer, texture: Texture): GPUTexture {
+  // three's backend keeps what it made for an object under the object.
+  const data: unknown = Reflect.apply(Reflect.get(renderer.backend, "get"), renderer.backend, [texture]);
+  const gpu: unknown = typeof data === "object" && data !== null ? Reflect.get(data, "texture") : undefined;
+  if (!isTexture(gpu)) throw new Error(`@drawcall/mesh: three holds texture "${texture.name}" in no GPU texture`);
+  return gpu;
+}
+
+/** The GPU texture three holds `texture` in, uploaded first if it is not yet: a 2D texture compressed in 4x4 blocks. */
+export function compressedOf(renderer: Renderer, texture: Texture): GPUTexture {
   const name = `@drawcall/mesh: texture "${texture.name}"`;
   if (texture.version === 0) throw new Error(`${name} has no image of its own uploaded; register it once it has loaded`);
   renderer.initTexture(texture);
-  // three's backend keeps what it made for an object under the object; its types leave `get` out.
-  const data: unknown = Reflect.apply(Reflect.get(renderer.backend, "get"), renderer.backend, [texture]);
-  const uploaded: unknown = typeof data === "object" && data !== null ? Reflect.get(data, "texture") : undefined;
-  if (!isTexture(uploaded)) throw new Error(`${name} was not uploaded by three`);
+  const uploaded = gpuTextureOf(renderer, texture);
   if (uploaded.dimension !== "2d" || uploaded.depthOrArrayLayers !== 1) throw new Error(`${name} is not a single 2D image`);
   if (!isCompressed(uploaded.format)) throw new Error(`${name} is ${uploaded.format}; registered textures are compressed in 4x4 blocks`);
   return uploaded;

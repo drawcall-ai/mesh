@@ -1,4 +1,4 @@
-import { deviceOf } from "@drawcall/bindless";
+import { deviceOf, gpuTextureOf } from "@drawcall/bindless";
 import { AmbientLight, Color, CubeCamera, CubeRenderTarget, HalfFloatType, PMREMGenerator, Scene, type Texture, type WebGPURenderer } from "three/webgpu";
 import type { MergedData, Probes } from "../data.ts";
 import { MergedMesh } from "../mesh.ts";
@@ -92,13 +92,3 @@ async function readLevels(renderer: WebGPURenderer, texture: Texture, first: num
   }
   return out;
 }
-
-/** The GPU texture three rendered `texture` into, which its backend's types leave out. */
-function gpuTextureOf(renderer: WebGPURenderer, texture: Texture): GPUTexture {
-  const data: unknown = Reflect.apply(Reflect.get(renderer.backend, "get"), renderer.backend, [texture]);
-  const gpu: unknown = typeof data === "object" && data !== null ? Reflect.get(data, "texture") : undefined;
-  if (!isTexture(gpu)) throw new Error("@drawcall/mesh: three rendered a reflection probe into no GPU texture");
-  return gpu;
-}
-
-const isTexture = (value: unknown): value is GPUTexture => typeof value === "object" && value !== null && "createView" in value && "mipLevelCount" in value;

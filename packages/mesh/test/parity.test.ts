@@ -63,7 +63,7 @@ for (const tables of [false, true])
     const renderer = new WebGPURenderer({ canvas, ...(tables ? { device: await bindlessDevice() } : {}) });
     await renderer.init();
     renderer.shadowMap.enabled = true;
-    expect(bindless(renderer, { tables }).tables).toBe(tables);
+    expect(bindless(renderer).tables).toBe(tables);
     const before = await draw(renderer, scene());
     // Merged and compressed by the loader as a page that misses the cache does; the stored textures it reads back
     // later are lossy files, which the loader's own tests cover.

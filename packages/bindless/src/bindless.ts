@@ -9,11 +9,6 @@ export interface BindlessOptions {
    * environment, which texture arrays leave free. Defaults to 4.
    */
   reserve?: number;
-  /**
-   * Whether to use the resource table of a device from `bindlessDevice`, where it has one. Defaults to true; false
-   * always uses texture arrays.
-   */
-  tables?: boolean;
 }
 
 /** The textures of one renderer, each sampled by a handle. */
@@ -62,35 +57,31 @@ export async function bindlessDevice(options?: GPURequestAdapterOptions): Promis
   return device;
 }
 
-const perDevice = new WeakMap<GPUDevice, { renderer: Renderer; textures: BindlessTextures; options: Required<BindlessOptions> }>();
+const perDevice = new WeakMap<GPUDevice, { renderer: Renderer; textures: BindlessTextures; reserve: number }>();
 
 /**
  * The bindless textures of `renderer`, a WebGPURenderer initialised on WebGPU; made at the first call, which `options`
- * configure. A device has them for one renderer, since a pass binds one resource table.
+ * configure: in the resource table of a device from `bindlessDevice` where it has one, else in texture arrays. A device
+ * has them for one renderer, since a pass binds one resource table.
  */
-export function bindless(renderer: Renderer, options: BindlessOptions = {}): BindlessTextures {
+export function bindless(renderer: Renderer, { reserve }: BindlessOptions = {}): BindlessTextures {
   const device = deviceOf(renderer);
   const { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } = device.limits;
   const limit = Math.min(maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage);
-  // What `options` give on this device: tables only where it has them, and resource tables reserve nothing. A reserve
-  // is checked either way, so that a page that runs with tables also runs without.
-  const effective = ({ tables = true, reserve = 4 }: BindlessOptions): Required<BindlessOptions> => {
-    if (!(Number.isInteger(reserve) && reserve >= 0 && reserve < limit))
-      throw new Error(`@drawcall/mesh: reserve ${reserve} must be a whole number below the ${limit} textures and samplers a shader may sample`);
-    const tabled = tables && tableOf(device) !== undefined;
-    return { tables: tabled, reserve: tabled ? 0 : reserve };
-  };
+  // Checked on a device with a resource table too, which reserves nothing, so that a page that runs with tables also
+  // runs without.
+  if (reserve !== undefined && !(Number.isInteger(reserve) && reserve >= 0 && reserve < limit))
+    throw new Error(`@drawcall/mesh: reserve ${reserve} must be a whole number below the ${limit} textures and samplers a shader may sample`);
   const existing = perDevice.get(device);
   if (existing) {
     if (existing.renderer !== renderer) throw new Error("@drawcall/mesh: this device's bindless textures belong to another renderer");
-    const asked = effective({ tables: options.tables ?? existing.options.tables, reserve: options.reserve ?? existing.options.reserve });
-    if (asked.tables !== existing.options.tables || asked.reserve !== existing.options.reserve)
-      throw new Error(`@drawcall/mesh: this renderer's textures were made with ${JSON.stringify(existing.options)}, not ${JSON.stringify(options)}`);
+    if (reserve !== undefined && reserve !== existing.reserve)
+      throw new Error(`@drawcall/mesh: this renderer's textures were made with reserve ${existing.reserve}, not ${reserve}`);
     return existing.textures;
   }
-  const made = effective(options);
-  const table = made.tables ? tableOf(device) : undefined;
-  const textures = table ? new ResourceTableTextures(renderer, table) : new ArrayTextures(renderer, limit - made.reserve);
-  perDevice.set(device, { renderer, textures, options: made });
+  const table = tableOf(device);
+  const made = reserve ?? 4;
+  const textures = table ? new ResourceTableTextures(renderer, table) : new ArrayTextures(renderer, limit - made);
+  perDevice.set(device, { renderer, textures, reserve: made });
   return textures;
 }
