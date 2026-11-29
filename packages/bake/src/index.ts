@@ -46,10 +46,12 @@ const BOUNCES = 2;
 
 /**
  * Bake over the opaque table batches of a merged mesh on `device`, as `baking` says, or nothing, as null, where it
- * asks for no AO and the source has no lights:
+ * asks for no AO and nothing in the source sheds light:
  *
- * - Light, where the source has lights: the irradiance of its point and spot lights, direct with soft shadows, and
- *   bounced, gathered at every occluder twice over and a series for the bounces beyond.
+ * - Light, where the source has lights or, where asked, opaque surfaces that glow: the irradiance of its point and
+ *   spot lights, direct with soft shadows, and of what glows, as area lights, both bounced, gathered at every occluder
+ *   twice over and a series for the bounces beyond. What glows lights by the rays that meet it, smoothed in space as
+ *   the light bounced is.
  * - AO, where asked: the share of a uniform sky's irradiance that reaches a point, directly or bounced off the
  *   surfaces as the lamps' light is, which three's AO multiplies the scene's environment and ambient light by, so that
  *   it follows whatever sky the scene has; and the mean of the directions that light leaves the scene by, its bent
@@ -63,19 +65,21 @@ const BOUNCES = 2;
  * unchanged.
  */
 export async function bake(
-  { batches, coverage, albedo, lights }: BakeInput,
+  { batches, coverage, albedo, emission, lights }: BakeInput,
   device: GPUDevice,
   baking: Baking,
 ): Promise<{ batches: BatchData[]; baked: BakedMap } | null> {
-  const lit = lights.length > 0;
-  const { ao } = baking;
-  if (!lit && !ao) return null;
   const metres = (length: number) => length / baking.unit;
   const density = baking.density * baking.unit;
   const opaque = batches.filter((batch) => !transparent(batch));
   const opaqueCoverage = batches.flatMap((batch, b) => (transparent(batch) ? [] : [coverage[b]]));
+  const { ao, emissive } = baking;
+  const glowing = emissive && opaque.some(({ materialId }) => materialId?.some((id) => emission[id].some((v) => v > 0)));
+  const lit = lights.length > 0 || glowing;
+  if (!lit && !ao) return null;
   const extent = extentOf(opaque);
-  const tracer = new Tracer(device, occluders(opaque, opaqueCoverage, albedo, metres(GATHERED)), {
+  const glow = glowing ? emission : emission.map((): [number, number, number] => [0, 0, 0]);
+  const tracer = new Tracer(device, occluders(opaque, opaqueCoverage, albedo, glow, metres(GATHERED)), {
     reach: extent,
     contact: metres(CONTACT),
     offset: metres(OFFSET),

@@ -11,7 +11,7 @@ import {
 } from "three/webgpu";
 import { channelsOf, type BakeInput, type Baked, type BakedMap, type BakedData, type BatchData, type LightMap, type TextureImage } from "../data.ts";
 import { draw } from "./draw.ts";
-import { albedoOf, coverageOf } from "./coverage.ts";
+import { albedoOf, coverageOf, emissionOf } from "./coverage.ts";
 import { BatchBuilder } from "./batch.ts";
 import { TableBuilder, inTable, json, stateOf } from "./table.ts";
 import { partsOf } from "./parts.ts";
@@ -75,6 +75,7 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
         batches: built,
         coverage: built.map((batch) => coverageOf(batch, table.materials, images)),
         albedo: albedoOf(table.materials, images),
+        emission: emissionOf(table.materials, images),
         lights,
       })
     : null;

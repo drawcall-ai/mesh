@@ -22,9 +22,9 @@ struct Params { first: u32, count: u32, reach: f32, offset: f32, lights: u32, ne
 @group(0) @binding(4) var<storage, read> points: array<f32>;
 // Per point three vec4s, as AT describes, -1 in place of the open share inside a solid.
 @group(0) @binding(5) var<storage, read_write> traced: array<vec4f>;
-// Per triangle in leaf order its diffuse colour and its coverage; per light four vec4s: position and distance, colour
-// and decay, the way a spot light points and its outer cone's cosine (-2 for a point light), its inner cone's and
-// its size.
+// Per triangle in leaf order two vec4s: its diffuse colour and its coverage, and the radiance it emits; per light four
+// vec4s: position and distance, colour and decay, the way a spot light points and its outer cone's cosine (-2 for a
+// point light), its inner cone's and its size.
 @group(0) @binding(6) var<storage, read> shades: array<vec4f>;
 @group(0) @binding(7) var<storage, read> lights: array<vec4f>;
 // Per triangle in leaf order and side, front then back, two vec4s: the lamps' irradiance it gathered and its sky's;
@@ -66,7 +66,7 @@ fn triangle(t: u32, origin: vec3f, direction: vec3f, tmax: f32) -> vec2f {
 // Whether the ray of key ray stops at triangle t: always where it is whole, else as often as its coverage, as a
 // triangle cut out by alpha testing stops rays where it is opaque.
 fn stops(t: u32, ray: vec2u) -> bool {
-  let share = abs(shades[t].w);
+  let share = abs(shades[2u * t].w);
   return share >= 1.0 || f32(hash(vec3u(ray, t)) >> 8u) < share * 16777216.0;
 }
 
@@ -88,7 +88,7 @@ fn nearest(origin: vec3f, direction: vec3f, tmax: f32, ray: vec2u) -> vec3f {
       for (var t = first; t < first + count; t++) {
         let hit = triangle(t, origin, direction, tmax);
         // The back of a double-sided triangle is in view, not the inside of a solid.
-        if (hit.x < best.x && stops(t, ray)) { best = vec3f(hit.x, select(0.0, hit.y, shades[t].w > 0.0), bitcast<f32>(t)); }
+        if (hit.x < best.x && stops(t, ray)) { best = vec3f(hit.x, select(0.0, hit.y, shades[2u * t].w > 0.0), bitcast<f32>(t)); }
       }
     } else {
       stack[top] = links[2u * n];
@@ -153,9 +153,10 @@ fn ray(r: u32) -> vec3f {
   return vec3f(sqrt(u) * cos(angle), sqrt(u) * sin(angle), sqrt(1.0 - u));
 }
 
-// What the ray along direction from origin meets within its reach: nothing (0), a surface (1), with the diffuse
-// share of the lamps' and the sky's light it gathered on the side met and of the directions that light left by, or
-// the inside of a solid (2); and how far.
+// What the ray along direction from origin meets within its reach: nothing (0), a surface (1), with the light it
+// sends back, the diffuse share of the lamps' light it gathered on the side met and what it emits, the irradiance of a
+// cosine-weighted ray's share of a uniform radiance being pi times that radiance, and the diffuse share of the sky's
+// light and of the directions that light left by, or the inside of a solid (2); and how far.
 struct Met { kind: u32, light: vec3f, sky: f32, leaving: vec3f, distance: f32 }
 
 fn met(origin: vec3f, direction: vec3f, key: vec2u) -> Met {
@@ -165,9 +166,10 @@ fn met(origin: vec3f, direction: vec3f, key: vec2u) -> Met {
   let t = bitcast<u32>(hit.z);
   let face = cross(vertex(t, 1u) - vertex(t, 0u), vertex(t, 2u) - vertex(t, 0u));
   let side = 4u * t + select(0u, 2u, dot(face, direction) > 0.0);
-  let shade = shades[t].rgb;
+  let shade = shades[2u * t].rgb;
   let grey = (shade.r + shade.g + shade.b) / 3.0;
-  return Met(1u, gathered[side].rgb * shade, gathered[side].w * grey, gathered[side + 1u].xyz * grey, hit.x);
+  let light = gathered[side].rgb * shade + shades[2u * t + 1u].rgb * 3.141592654;
+  return Met(1u, light, gathered[side].w * grey, gathered[side + 1u].xyz * grey, hit.x);
 }
 
 @compute @workgroup_size(${WORKGROUP})
@@ -225,10 +227,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
  * Per point of a trace, what reaches it, at these offsets of its TRACED values: the lamps' direct irradiance, red,
  * green and blue, in three's units of a light's colour times its intensity, then the share of its cosine-weighted rays
  * that meet nothing nearer than the contact distance, NaN for a side inside a solid, as most of its rays meet back
- * faces first; the lamps' irradiance bounced off the occluders' diffuse colours, as many times as `gather` gathered it,
- * then the irradiance of a uniform sky of irradiance 1 those open rays bring, leaving or bounced off what they meet;
- * the sky's irradiance the other rays bring, bounced off what they meet nearer; and the sum of the directions the sky's
- * light reaching the point left the scene by, x, y and z, each weighted by its share of that irradiance.
+ * faces first; the irradiance of what the occluders emit, and of the lamps' light and theirs bounced off the
+ * occluders' diffuse colours, as many times as `gather` gathered it, then the irradiance of a uniform sky of
+ * irradiance 1 those open rays bring, leaving or bounced off what they meet; the sky's irradiance the other rays
+ * bring, bounced off what they meet nearer; and the sum of the directions the sky's light reaching the point left the
+ * scene by, x, y and z, each weighted by its share of that irradiance.
  */
 export const AT = { direct: 0, open: 3, bounced: 4, far: 7, near: 8, leaving: 9 } as const;
 /** Values per point of a trace (see AT). */
@@ -256,7 +259,7 @@ export interface Tracing {
 export class Tracer {
   private readonly pipeline: GPUComputePipeline;
   private readonly bvh: BVH;
-  /** The BVH's bounds, links and triangles, the triangles' colours and coverage, the lights, and the light gathered. */
+  /** The BVH's bounds, links and triangles, the triangles' colours, coverage and emission, the lights, and the light gathered. */
   private readonly scene: GPUBuffer[];
   /** Per triangle in leaf order its mean diffuse colour. */
   private readonly reflectance: Float32Array;
@@ -265,13 +268,13 @@ export class Tracer {
 
   constructor(
     private readonly device: GPUDevice,
-    { triangles, coverage, albedo }: Occluders,
+    { triangles, coverage, albedo, emission }: Occluders,
     private readonly tracing: Tracing,
   ) {
     const { lights, lamp } = tracing;
     const bvh = (this.bvh = bvhOf(triangles));
-    const shades = new Float32Array(bvh.order.length * 4);
-    bvh.order.forEach((t, i) => shades.set([...albedo.subarray(3 * t, 3 * t + 3), coverage[t]], 4 * i));
+    const shades = new Float32Array(bvh.order.length * 8);
+    bvh.order.forEach((t, i) => shades.set([...albedo.subarray(3 * t, 3 * t + 3), coverage[t], ...emission.subarray(3 * t, 3 * t + 3), 0], 8 * i));
     this.reflectance = Float32Array.from(bvh.order, (t) => (albedo[3 * t] + albedo[3 * t + 1] + albedo[3 * t + 2]) / 3);
     this.twoSided = Uint8Array.from(bvh.order, (t) => (coverage[t] < 0 ? 1 : 0));
     const lit = lights.flatMap(({ position, color, distance, decay, direction, cone, size }) => [

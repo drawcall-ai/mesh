@@ -75,12 +75,30 @@ function wrap(s: number, mode: number): number {
  * holds as baked, and less what is metal, which reflects no diffuse light.
  */
 export function albedoOf(materials: MaterialData[], images: TextureImage[]): [number, number, number][] {
+  const mean = meanOf(images);
+  return materials.map(({ color, metalness, maps }) => {
+    const [r, g, b] = maps.map ? mean(maps.map.texture) : [1, 1, 1];
+    return [color[0] * r * (1 - metalness), color[1] * g * (1 - metalness), color[2] * b * (1 - metalness)];
+  });
+}
+
+/** Per material, its mean emitted radiance, linear: its emission times the mean of its emissive map, which `images` holds as baked. */
+export function emissionOf(materials: MaterialData[], images: TextureImage[]): [number, number, number][] {
+  const mean = meanOf(images);
+  return materials.map(({ emissive, maps }) => {
+    const [r, g, b] = maps.emissiveMap ? mean(maps.emissiveMap.texture) : [1, 1, 1];
+    return [emissive[0] * r, emissive[1] * g, emissive[2] * b];
+  });
+}
+
+/** The mean linear colour of a colour map of `images` by its index, each map averaged once. */
+function meanOf(images: TextureImage[]): (texture: number) => number[] {
   const means = new Map<number, number[]>();
-  const meanOf = (texture: number) => {
+  return (texture) => {
     let mean = means.get(texture);
     if (mean) return mean;
-    const { pixels } = images[texture];
-    if (!(pixels instanceof Uint8Array)) throw new Error("@drawcall/mesh: a base colour map to bounce light off has no texels");
+    const { pixels, name } = images[texture];
+    if (!(pixels instanceof Uint8Array)) throw new Error(`@drawcall/mesh: ${name}, a colour map to bake light off, has no texels`);
     // Every 97th texel, of a map's thousands to millions.
     const sum = [0, 0, 0];
     let count = 0;
@@ -88,8 +106,4 @@ export function albedoOf(materials: MaterialData[], images: TextureImage[]): [nu
     means.set(texture, (mean = sum.map((v) => v / count)));
     return mean;
   };
-  return materials.map(({ color, metalness, maps }) => {
-    const [r, g, b] = maps.map ? meanOf(maps.map.texture) : [1, 1, 1];
-    return [color[0] * r * (1 - metalness), color[1] * g * (1 - metalness), color[2] * b * (1 - metalness)];
-  });
 }

@@ -68,12 +68,15 @@ export interface Probes {
 
 /**
  * What a bake reads besides the batches: per batch the share of each triangle that alpha testing keeps, or null for
- * one of whole triangles; per material ID its mean diffuse colour, linear, which light bounces off; and the lamps.
+ * one of whole triangles; per material ID its mean diffuse colour, linear, which light bounces off, and its mean
+ * emitted radiance, linear, in three's units of an emissive colour times its intensity, which lights the others; and
+ * the lamps.
  */
 export interface BakeInput {
   batches: BatchData[];
   coverage: (Float32Array | null)[];
   albedo: [number, number, number][];
+  emission: [number, number, number][];
   lights: LightData[];
 }
 

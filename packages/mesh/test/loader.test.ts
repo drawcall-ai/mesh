@@ -82,7 +82,10 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   const unrun = () => {
     throw new Error("the stored mesh was built again");
   };
-  const read = await new CachedMeshLoader().loadAsync({ source: inline(unrun, "ao"), bake: { unit: 1, density: 25, ao: true, resolution: 128 } });
+  const read = await new CachedMeshLoader().loadAsync({
+    source: inline(unrun, "ao"),
+    bake: { unit: 1, density: 25, ao: true, emissive: false, resolution: 128 },
+  });
   expect(await saved()).toEqual(entries);
   expect(shape(read)).toEqual(shape(baked));
   const total = (merged: MergedMesh) => merged.children.reduce((sum, child) => sum + (child instanceof Mesh ? triangles(child.geometry) : 0), 0);

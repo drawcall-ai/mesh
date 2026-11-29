@@ -56,17 +56,24 @@ if (!adapter) throw new Error("no WebGPU adapter");
 const device = await adapter.requestDevice();
 device.addEventListener("uncapturederror", (e) => console.log("GPUERR", (e as GPUUncapturedErrorEvent).error.message));
 /** AO at 50 texels a metre, in a scene in metres. */
-const AO: Baking = { unit: 1, density: 50, ao: true, resolution: 128 };
+const AO: Baking = { unit: 1, density: 50, ao: true, emissive: false, resolution: 128 };
 /**
  * `batches` baked as `baking` says, with the lamps given, of materials `grey`, black by default, which bounce nothing,
- * so that AO is the share of the sky the geometry leaves open.
+ * so that AO is the share of the sky the geometry leaves open, and glowing as `emission` gives per material, by default
+ * not at all.
  */
 const bake = async (
   batches: BatchData[],
   baking: Baking = AO,
-  { grey = 0, coverage = batches.map((): Float32Array | null => null), lights = [] as BakeInput["lights"] } = {},
+  {
+    grey = 0,
+    coverage = batches.map((): Float32Array | null => null),
+    lights = [] as BakeInput["lights"],
+    emission = [0, 1, 2].map((): [number, number, number] => [0, 0, 0]),
+  } = {},
 ) => {
-  const baked = await bakeWith({ batches, coverage, albedo: [0, 1, 2].map((): [number, number, number] => [grey, grey, grey]), lights }, device, baking);
+  const albedo = [0, 1, 2].map((): [number, number, number] => [grey, grey, grey]);
+  const baked = await bakeWith({ batches, coverage, albedo, emission, lights }, device, baking);
   if (!baked) throw new Error("nothing was baked");
   return baked;
 };
@@ -222,7 +229,7 @@ const room = (...inside: BatchData[]) => [
   ...inside,
 ];
 /** Light alone, at the default density. */
-const LIGHT: Baking = { unit: 1, density: 25, ao: false, resolution: 128 };
+const LIGHT: Baking = { unit: 1, density: 25, ao: false, emissive: false, resolution: 128 };
 
 test("bakes AO as the share of a uniform sky's light reaching a room through its openings, directly and off its surfaces, and the way it leaves", async () => {
   /** AO's occlusion and bent direction at the floor's points (x, z) of `batches` of `grey` materials, 10 cm a texel. */
@@ -274,4 +281,26 @@ test("bakes lamps into the light, direct light falling off and shadowed, and bou
   expect(Math.abs(lit(-1.5, 0) - 0.34)).toBeLessThan(0.02);
   // In the box's shadow, only what the box's sides bounce.
   expect(lit(1.5, 0)).toBeLessThan(0.02);
+});
+
+test("bakes what glows as area lights where asked, lighting what faces it", async () => {
+  // A 2×2 m panel glowing downward with a radiance of 1, half a metre over the middle of a 4×4 m floor.
+  const floor = batchOf(new PlaneGeometry(4, 4).rotateX(-Math.PI / 2), 0);
+  const panel = batchOf(new PlaneGeometry(2, 2).rotateX(Math.PI / 2).translate(0, 0.5, 0), 1);
+  const emission: [number, number, number][] = [
+    [0, 0, 0],
+    [1, 1, 1],
+    [0, 0, 0],
+  ];
+  // Not asked, it glows but bakes nothing.
+  expect(
+    await bakeWith({ batches: [floor, panel], coverage: [null, null], albedo: emission.map(() => [0, 0, 0]), emission, lights: [] }, device, LIGHT),
+  ).toBeNull();
+  const { batches, baked } = await bake([floor, panel], { ...LIGHT, emissive: true }, { emission });
+  expect(baked).toMatchObject({ light: true, ao: false });
+  const lit = (x: number, z: number) => valueAtPoint(baked, batches[0], x, z, 0, 0);
+  // Under its middle π times the radiance times the share of the hemisphere's cosine-weighted view it fills, 0.83.
+  expect(Math.abs(lit(0, 0) - Math.PI * 0.83)).toBeLessThan(0.15);
+  // Far less at the floor's corner, which sees it low and slanting.
+  expect(lit(1.9, 1.9)).toBeLessThan(lit(0, 0) / 3);
 });
