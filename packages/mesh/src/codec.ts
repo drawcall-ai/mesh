@@ -102,7 +102,21 @@ export async function encodeGeometry({ materials, batches, baked, probes }: Geom
   const files: Uint8Array[] = [];
   const add = (file: Uint8Array) => files.push(file) - 1;
   const maps = baked?.maps;
-  if (probes && !probes.faces) throw new Error("@drawcall/mesh: a merged mesh's reflection probes were not captured");
+  const faces = probes?.faces;
+  if (probes && !faces) throw new Error("@drawcall/mesh: a merged mesh's reflection probes were not captured");
+  // Every probe level encoded at once, then filed in order, so that the same mesh stores the same bytes.
+  const levels =
+    faces &&
+    (await Promise.all(
+      faces.levels.map((chain) =>
+        Promise.all(
+          chain.map((texels, level) => {
+            const side = Math.max(1, faces.size >> level);
+            return encodeHalves(texels, side, side * 12, encodeFile);
+          }),
+        ),
+      ),
+    ));
   const header: GeometryHeader = {
     materials,
     batches: batches.map((unordered) => {
@@ -128,9 +142,9 @@ export async function encodeGeometry({ materials, batches, baked, probes }: Geom
               : name === "materialId"
                 ? bytes(Uint32Array.from(array))
                 : bytes(array);
-        arrays[name] = files.push(MeshoptEncoder.encodeVertexBuffer(filtered, vertices, size)) - 1;
+        arrays[name] = add(MeshoptEncoder.encodeVertexBuffer(filtered, vertices, size));
       }
-      arrays.index = files.push(MeshoptEncoder.encodeIndexBuffer(bytes(batch.index), batch.index.length, 4)) - 1;
+      arrays.index = add(MeshoptEncoder.encodeIndexBuffer(bytes(batch.index), batch.index.length, 4));
       return { material: batch.material, vertices, indices: batch.index.length, centre, arrays };
     }),
     baked: baked && {
@@ -138,27 +152,14 @@ export async function encodeGeometry({ materials, batches, baked, probes }: Geom
       ao: baked.ao,
       maps: maps ? { width: maps.width, height: maps.height, bent: maps.bent, file: add(await encodeMaps(maps, encodeFile)) } : null,
     },
-    probes: probes?.faces
-      ? {
-          boxes: probes.boxes,
-          positions: probes.positions,
-          faces: {
-            size: probes.faces.size,
-            skip: probes.faces.skip,
-            lods: probes.faces.lods,
-            files: await Promise.all(
-              probes.faces.levels.map((chain) =>
-                Promise.all(
-                  chain.map(async (texels, level) => {
-                    const side = Math.max(1, (probes.faces?.size ?? 1) >> level);
-                    return add(await encodeHalves(texels, side, side * 12, encodeFile));
-                  }),
-                ),
-              ),
-            ),
-          },
-        }
-      : null,
+    probes:
+      probes && faces && levels
+        ? {
+            boxes: probes.boxes,
+            positions: probes.positions,
+            faces: { size: faces.size, skip: faces.skip, lods: faces.lods, files: levels.map((chain) => chain.map(add)) },
+          }
+        : null,
   };
   return gzip(pack(header, files));
 }
