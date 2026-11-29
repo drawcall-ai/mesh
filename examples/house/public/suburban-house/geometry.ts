@@ -84,6 +84,12 @@ export class Parts {
     }
   }
 
+  /** Adds geometries seen from outside, whichever wall these parts are placed in. */
+  addOutside(material: THREE.Material, ...geometries: THREE.BufferGeometry[]): void {
+    const list = this.byMaterial.get(material) ?? [];
+    this.byMaterial.set(material, [...list, ...geometries.map((g) => (this.matrix ? g.applyMatrix4(this.matrix) : g))]);
+  }
+
   /** A mesh per material of the faces seen from outside, or of those seen from `inside`. */
   build(name: string, inside = false): THREE.Group {
     const group = new THREE.Group();

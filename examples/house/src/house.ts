@@ -2,6 +2,7 @@ import { publicURL } from "@drawcall/cache";
 import { Fn, clamp, max, mix, mx_noise_float, positionWorld, smoothstep, vec3 } from "three/tsl";
 import {
   Box3,
+  BoxGeometry,
   Group,
   LoadingManager,
   Mesh,
@@ -50,7 +51,7 @@ export async function rooms({ merge }: { merge: boolean }): Promise<Group> {
   const group = new Group().add(interior(materials, params), joinery, await garden(manager, models, true));
   for (const { box } of floorPlan(params).rooms) {
     // A 60 W bulb's 60 candela.
-    const lamp = new PointLight("#ffd29e", (60 * SKY) / 10_000, 0, 2);
+    const lamp = new PointLight(LAMP, (60 * SKY) / 10_000, 0, 2);
     lamp.position.set((box.x0 + box.x1) / 2, box.y1 - 0.63, (box.z0 + box.z1) / 2);
     group.add(lamp);
     if (!merge) continue;
@@ -77,13 +78,28 @@ export async function outside({ merge }: { merge: boolean }): Promise<Group> {
   // White paint over the grain of wood.
   const fence = picketFence(surface(materials, "wood_table_001", { color: "#ebe8e0", albedo: false, normalScale: 0.4 }), 14);
   fence.position.set(-16.8, 0, 13);
-  building.add(lawn, fence, await garden(manager, models, false));
+  building.add(lawn, fence, porchLight(), await garden(manager, models, false));
   await materials.ready();
   return building;
 }
 
+/** A lantern on the front wall beside the door, glowing, and its lamp just in front of it. */
+function porchLight(): Group {
+  const lantern = new Mesh(
+    new BoxGeometry(0.14, 0.24, 0.1),
+    new MeshStandardMaterial({ name: "lantern", color: "#efe8d8", emissive: LAMP, emissiveIntensity: (850 * SKY) / 10_000 }),
+  );
+  lantern.position.set(0.85, 2.45, 4.65);
+  const lamp = new PointLight(LAMP, (60 * SKY) / 10_000, 0, 2);
+  lamp.position.set(0.85, 2.45, 4.78);
+  return new Group().add(lantern, lamp);
+}
+
+/** The colour of the house's lamps, a warm white bulb's. */
+export const LAMP = "#ffd29e";
+
 /** The lawn's colour, a dry summer lawn's, which the sky's ground below the horizon takes too, the lawn running into it. */
-export const LAWN = "#737c5c";
+export const LAWN = "#6f8050";
 
 /** The house's materials with their weathering as `userData.weather`. */
 class TableMaterials extends Materials {

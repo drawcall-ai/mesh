@@ -11,6 +11,7 @@ import {
   HemisphereLight,
   PlaneGeometry,
   DoubleSide,
+  Float32BufferAttribute,
   Group,
   LOD,
   Line,
@@ -230,6 +231,52 @@ test("draws its colour and the depth drawn first from positions invariant across
 test("lights its vertices by the baked light they carry, in its colour", async () => {
   // A white box whose every vertex carries red light.
   const merged = await merge(new Group().add(new Mesh(new BoxGeometry(), new MeshStandardMaterial())), { light: { map: null }, ao: null }, [1, 0, 0]);
+  const camera = new PerspectiveCamera(40, 1, 0.1, 10);
+  camera.position.set(0, 0, 3);
+  const target = new RenderTarget(8, 8);
+  renderer.setRenderTarget(target);
+  renderer.render(new Scene().add(merged), camera);
+  renderer.setRenderTarget(null);
+  const [r, g, b] = await renderer.readRenderTargetPixelsAsync(target, 4, 4, 1, 1);
+  expect(r).toBeGreaterThan(40);
+  expect(Math.max(g, b)).toBeLessThan(r / 8);
+  target.dispose();
+  merged.dispose();
+});
+
+test("binds at most the 8 vertex buffers WebGPU allows, whatever a batch carries", async () => {
+  // A double-sided, vertex-coloured, normal-mapped box, its maps blocks of zeros, its light baked in a map and its light and AO at its vertices,
+  // both sides: every vertex attribute a batch can have.
+  const box = new BoxGeometry();
+  box.setAttribute("color", new Float32BufferAttribute(new Array(box.attributes.position.count * 3).fill(1), 3));
+  const material = new MeshStandardMaterial({
+    side: DoubleSide,
+    vertexColors: true,
+    normalMap: checker(8, 4, [128, 128, 255, 255], [128, 128, 255, 255], false),
+  });
+  const built = await build(new Group().add(new Mesh(box, material)), renderer);
+  const batch = built.batches.find((b) => b.materialId);
+  if (!batch) throw new Error("no table batch");
+  const vertices = batch.position.length / 3;
+  // Red light and open sky at every vertex, front and back, over a map they override.
+  const values = Float32Array.from({ length: vertices * 7 }, (_, i) => [1, 0, 0, 1, 0, 0, 0][i % 7]);
+  Object.assign(batch, { baked: values, bakedBack: values.slice(), bakedUv: new Uint16Array(vertices * 2), bakedBackUv: new Uint16Array(vertices * 2) });
+  const textures = built.images.map(({ pixels, levels, opaque, ...image }) => ({
+    ...image,
+    levels: Array.from(
+      { length: levels },
+      (_, level) => new Uint8Array(Math.ceil(Math.max(1, image.width >> level) / 4) * Math.ceil(Math.max(1, image.height >> level) / 4) * 16),
+    ),
+  }));
+  const light = { width: 4, height: 4, texels: new Uint16Array(64) };
+  const merged = new MergedMesh({ ...built, baked: { light: { map: light }, ao: { map: null, bent: null } }, format, textures });
+  const mesh = merged.children.find((child) => child instanceof Mesh && child.material instanceof MergedMaterial);
+  if (!(mesh instanceof Mesh)) throw new Error("no merged draw");
+  const geometry: BufferGeometry = mesh.geometry;
+  const attributes = Object.values(geometry.attributes);
+  expect(attributes.length).toBeGreaterThan(8);
+  expect(new Set(attributes.map((a) => ("data" in a ? a.data : a))).size).toBeLessThanOrEqual(8);
+  // It draws: its pipeline is valid.
   const camera = new PerspectiveCamera(40, 1, 0.1, 10);
   camera.position.set(0, 0, 3);
   const target = new RenderTarget(8, 8);

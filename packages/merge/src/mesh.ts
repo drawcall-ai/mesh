@@ -167,7 +167,9 @@ function depthFirst(state: Record<string, number | boolean>, triangles: number):
 
 /**
  * The geometry of `batch` as drawn, in the fewest bytes per vertex that keep what it draws: normals and tangents in a
- * byte per component.
+ * byte per component. Attributes of one type share a buffer, so that a batch with everything binds 8 vertex buffers,
+ * WebGPU's least limit: position, normal and tangent, uv, colour, material, both places in the baked map, and the
+ * baked values of each side.
  */
 function geometryOf(batch: DrawnBatch, baked: MergedData["baked"]): BufferGeometry {
   // Indices in two bytes where they fit.
@@ -176,36 +178,41 @@ function geometryOf(batch: DrawnBatch, baked: MergedData["baked"]): BufferGeomet
   const { position, normal, tangent, uv, color, materialId, bakedUv, bakedBackUv } = batch;
   const vertices = position.length / 3;
   geometry.setAttribute("position", new BufferAttribute(position, 3));
-  // Four signed bytes a vertex, which normals as built are packed into.
-  const bytes = (array: Float32Array | Int8Array, size: number) => {
-    if (array instanceof Int8Array) return array;
-    const out = new Int8Array((array.length / size) * 4);
-    for (let i = 0; i < array.length; i++) out[4 * Math.floor(i / size) + (i % size)] = Math.round(array[i] * 127);
-    return out;
+  // Four signed bytes a vertex for the normal, which normals as built are packed into, and four for the tangent.
+  const directions = new Int8Array(vertices * (tangent ? 8 : 4));
+  const pack = (array: Float32Array | Int8Array, size: number, at: number) => {
+    for (let v = 0; v < vertices; v++)
+      for (let k = 0; k < size; k++) {
+        const value = array[(array instanceof Int8Array ? 4 : size) * v + k];
+        directions[(tangent ? 8 : 4) * v + at + k] = array instanceof Int8Array ? value : Math.round(value * 127);
+      }
   };
-  geometry.setAttribute("normal", new InterleavedBufferAttribute(new InterleavedBuffer(bytes(normal, 3), 4), 3, 0, true));
-  if (tangent) geometry.setAttribute("tangent", new BufferAttribute(bytes(tangent, 4), 4, true));
+  pack(normal, 3, 0);
+  if (tangent) pack(tangent, 4, 4);
+  const packed = new InterleavedBuffer(directions, tangent ? 8 : 4);
+  geometry.setAttribute("normal", new InterleavedBufferAttribute(packed, 3, 0, true));
+  if (tangent) geometry.setAttribute("tangent", new InterleavedBufferAttribute(packed, 4, 4, true));
   if (uv) geometry.setAttribute("uv", new BufferAttribute(uv, 2));
   if (color) geometry.setAttribute("color", new BufferAttribute(color, 4, true));
   // A uint32 per vertex, as vertex formats have no single uint16.
   if (materialId) geometry.setAttribute("materialId", new BufferAttribute(Uint32Array.from(materialId), 1));
-  if (bakedUv) geometry.setAttribute("bakedUv", new BufferAttribute(bakedUv, 2, true));
-  if (bakedBackUv) geometry.setAttribute("bakedBackUv", new BufferAttribute(bakedBackUv, 2, true));
+  if (bakedUv) {
+    const places = bakedBackUv ? new Uint16Array(vertices * 4) : bakedUv;
+    if (bakedBackUv) for (let v = 0; v < vertices; v++) places.set([bakedUv[2 * v], bakedUv[2 * v + 1], bakedBackUv[2 * v], bakedBackUv[2 * v + 1]], 4 * v);
+    const buffer = new InterleavedBuffer(places, bakedBackUv ? 4 : 2);
+    geometry.setAttribute("bakedUv", new InterleavedBufferAttribute(buffer, 2, 0, true));
+    if (bakedBackUv) geometry.setAttribute("bakedBackUv", new InterleavedBufferAttribute(buffer, 2, 2, true));
+  }
   // The baked values, floats, as three r187 widens a Uint16Array of half floats to 32 bits whatever its format says:
-  // the light's and AO's apart, as an attribute holds four at most.
-  const channels = baked ? channelsOf(baked) : 0;
-  const split = (array: Float32Array | null, side: string) => {
+  // the light's and AO's as attributes apart, as an attribute holds four at most.
+  const values = (array: Float32Array | null, side: string) => {
     if (!array || !baked) return;
-    const take = (name: string, first: number, size: number) => {
-      const out = new Float32Array(vertices * size);
-      for (let v = 0; v < vertices; v++) for (let k = 0; k < size; k++) out[size * v + k] = array[channels * v + first + k];
-      geometry.setAttribute(`${name}${side}`, new BufferAttribute(out, size));
-    };
-    if (baked.light) take("bakedLight", 0, 3);
-    if (baked.ao) take("bakedSky", baked.light ? 3 : 0, 4);
+    const buffer = new InterleavedBuffer(array, channelsOf(baked));
+    if (baked.light) geometry.setAttribute(`bakedLight${side}`, new InterleavedBufferAttribute(buffer, 3, 0));
+    if (baked.ao) geometry.setAttribute(`bakedSky${side}`, new InterleavedBufferAttribute(buffer, 4, baked.light ? 3 : 0));
   };
-  split(batch.baked, "");
-  split(batch.bakedBack, "Back");
+  values(batch.baked, "");
+  values(batch.bakedBack, "Back");
   geometry.computeBoundingSphere();
   return geometry;
 }

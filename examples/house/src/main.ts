@@ -1,25 +1,27 @@
 import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice, materialId, type MergedMesh } from "@drawcall/mesh";
-import { Fn, If, uniform, uniformArray, vec3, vec4 } from "three/tsl";
+import { Fn, If, mix, pass, smoothstep, uniform, uniformArray, uv, vec3, vec4 } from "three/tsl";
 import {
-  ACESFilmicToneMapping,
+  Color,
   Group,
   HalfFloatType,
   Mesh,
   MeshBasicNodeMaterial,
+  NeutralToneMapping,
   PCFShadowMap,
   PerspectiveCamera,
+  RenderPipeline,
   RenderTarget,
   Scene,
   Texture,
   WebGPURenderer,
-  type BufferGeometry,
   type Object3D,
 } from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { bloom } from "three/addons/tsl/display/BloomNode.js";
 import { floorPlan } from "../public/suburban-house/floorplan.ts";
 import { house as variant } from "../public/suburban-house/model.ts";
-import { outside, rooms, weather } from "./house.ts";
-import { Daylight } from "./sky.ts";
+import { LAMP, outside, rooms, weather } from "./house.ts";
+import { Daylight, luminanceOf } from "./sky.ts";
 
 const $ = (id: string) => {
   const element = document.getElementById(id);
@@ -47,23 +49,32 @@ const places = {
 type Place = keyof typeof places;
 let place: Place = "outside";
 /**
- * A camera's exposure for the light where it stands, as an eye adapts to it, metered so that a sunlit white wall shows
- * just short of white outside, and a room as a photographer exposes it, its windows short of white: outside the sky's
- * and the sun's, down to that of a night lit by windows; inside the share of the sky's that reaches a room's walls
- * through its windows, as their AO gives it, and the lamps'. The original's rooms take the whole sky, as nothing shades
- * them.
+ * A camera's exposure for the light where it stands, and its white balance. Outside it adapts to the sky's and the
+ * sun's or the moon's light as an eye does, short of fully, so that a sunlit white wall shows just short of white and
+ * dusk and night darker, and balances half way to white. Inside it exposes a room as a photographer does, its windows
+ * short of white, for the share of the sky's light that reaches its walls through its windows, as their AO gives it,
+ * and the lamps', and balances most of the way. The original's rooms take the whole sky, as nothing shades them.
  */
-const [OUTSIDE, INSIDE, NIGHT, ROOM, LAMPS] = [4.2, 1.2, 0.01, 0.05, 0.004];
-const exposureOf = (daylight: Daylight, at: Place, merged: boolean) =>
-  at === "outside" ? OUTSIDE / Math.max(NIGHT, daylight.outside) : INSIDE / ((merged ? ROOM : 1) * daylight.sky + LAMPS);
+const [OUTSIDE, ADAPT, INSIDE, ROOM, LAMPS] = [3, 0.8, 3.5, 0.05, 0.01];
+const exposureOf = (daylight: Daylight, at: Place, merged: boolean) => {
+  if (at === "outside") return balanced(daylight.outsideColor, 0.5).multiplyScalar(OUTSIDE / daylight.outside ** ADAPT);
+  const sky = (merged ? ROOM : 1) * daylight.sky;
+  const light = daylight.skyColor.clone().multiplyScalar(sky).add(new Color(LAMP).multiplyScalar(LAMPS));
+  return balanced(light, 0.7).multiplyScalar(INSIDE / (sky + LAMPS));
+};
+/** A white balance for light of `color`, `share` of the way to white, keeping the rest of its warmth or cool. */
+const balanced = (color: Color, share: number) => {
+  const white = new Color(color.r ** -share, color.g ** -share, color.b ** -share);
+  return white.multiplyScalar(1 / luminanceOf(white));
+};
 
 try {
-  const renderer = new WebGPURenderer({ canvas, antialias: true, device: await bindlessDevice(), trackTimestamp: true });
+  const renderer = new WebGPURenderer({ canvas, device: await bindlessDevice(), trackTimestamp: true });
   await renderer.init();
   // Before a merged material first compiles, which would make them with the default options.
   const textures = bindless(renderer);
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-  renderer.toneMapping = ACESFilmicToneMapping;
+  renderer.toneMapping = NeutralToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
 
@@ -107,21 +118,27 @@ try {
   // Each merged draw, with a material showing what was baked alone, as a light grey surface shows it: the lamps' light
   // and the sky's through the AO.
   const draws: { mesh: Mesh; material: MergedMaterial; baked: MeshBasicNodeMaterial }[] = [];
-  const { irradiance } = inside;
-  if (!house.occlusion || !inside.occlusion || !irradiance) throw new Error("the house loaded without baking");
   for (const load of [house, inside] satisfies MergedMesh[]) {
+    const { occlusion, irradiance: lamps } = load;
+    if (!occlusion || !lamps) throw new Error("the house loaded without baking");
     load.traverse((mesh) => {
       if (!(mesh instanceof Mesh && mesh.material instanceof MergedMaterial)) return;
       const material = mesh.material;
       if (load === house) material.colorNode = material.colorNode.mul(grime);
       const baked = new MeshBasicNodeMaterial({ side: material.side });
-      const occlusion = load.occlusion ?? vec3(1);
-      const lamps = load === inside ? irradiance : vec3(0);
       baked.colorNode = vec4(lamps.add(occlusion.mul(sky)).mul(0.6 / Math.PI), material.colorNode.w);
       baked.alphaTestNode = material.alphaTestNode;
       draws.push({ mesh, material, baked });
     });
   }
+
+  // A photograph of the scene, antialiased: exposed, its brightest lamps and windows glowing into their surroundings,
+  // as much as a lamp seen up close at most, its corners darkened, then tone mapped.
+  const exposure = uniform(new Color());
+  const pipeline = new RenderPipeline(renderer);
+  const exposed = pass(scene, camera, { samples: 4 }).getTextureNode().mul(exposure);
+  const vignette = mix(1, 0.75, smoothstep(0.3, 0.8, uv().sub(0.5).length()));
+  pipeline.outputNode = exposed.add(bloom(exposed.min(16), 0.07, 0, 1)).mul(vignette);
 
   type View = "merged" | "original" | "baked";
   let view: View = "merged";
@@ -129,7 +146,7 @@ try {
   const show = () => {
     original.visible = view === "original";
     merged.visible = !original.visible;
-    renderer.toneMappingExposure = exposureOf(daylight, place, view !== "original");
+    exposure.value = exposureOf(daylight, place, view !== "original");
     for (const { mesh, material, baked } of draws) {
       mesh.material = view === "baked" ? baked : material;
       // The depth a merged material draws first, which the baked view's material would not match to the bit.
@@ -154,8 +171,9 @@ try {
   new ResizeObserver(resize).observe(canvas);
   resize();
 
-  // Before and after, from each place: three renders a shadow map once per frame and camera, so each frame draws
-  // through a camera of its own; draws are counted on a steady frame, after the first.
+  // Before and after, from each place: the scene drawn into a target as the photograph's pass draws it, without the
+  // post-processing both share. three renders a shadow map once per frame and camera, so each frame draws through a
+  // camera of its own; draws are counted on a steady frame, after the first.
   const target = new RenderTarget(canvas.width, canvas.height, { type: HalfFloatType, samples: 4 });
   const frame = () => {
     renderer.setRenderTarget(target);
@@ -221,13 +239,15 @@ try {
   const held = renderer.info.memory.texturesSize;
   const first = { original: original0, merged: await firstFrame("merged") };
   const results = await measure();
+  // Each array once, as attributes interleaved in one buffer share it.
   const geometryBytes = (object: Object3D) => {
-    const geometries = new Set<BufferGeometry>();
-    object.traverse((node) => node instanceof Mesh && geometries.add(node.geometry));
-    return [...geometries].reduce(
-      (sum, geometry) => sum + [...Object.values(geometry.attributes), geometry.index].reduce((bytes, a) => bytes + (a?.array.byteLength ?? 0), 0),
-      0,
-    );
+    const arrays = new Set<{ byteLength: number }>();
+    object.traverse((node) => {
+      if (!(node instanceof Mesh)) return;
+      const { attributes, index } = node.geometry;
+      for (const attribute of [...Object.values(attributes), index]) if (attribute) arrays.add(attribute.array);
+    });
+    return [...arrays].reduce((sum, array) => sum + array.byteLength, 0);
   };
   // three uploads each image as RGBA8 with every mip level, a third more.
   const images = new Set<ImageBitmap>();
@@ -301,7 +321,7 @@ try {
   renderer.setAnimationLoop(() => {
     controls.update();
     show();
-    renderer.render(scene, camera);
+    pipeline.render();
   });
 } catch (error) {
   status.className = "status err";
