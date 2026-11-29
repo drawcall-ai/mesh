@@ -282,13 +282,23 @@ class SkyEnvironment extends EnvironmentNode {
     Reflect.set(Object(lighting), "iblIrradiance", vec3(0).toVar());
     const set = super.setup(builder);
     Reflect.set(Object(lighting), "iblIrradiance", irradiance);
-    // The PMREM three made of a texture environment, or the environment node itself.
-    const prefiltered: unknown = Reflect.get(this, "_pmremNode") ?? this.envNode;
-    if (!isNodeOf(prefiltered, "vec3", builder)) throw new Error("@drawcall/mesh: three's environment is no node of radiance");
-    // The directions spread over a hemisphere, cosine-weighted, are 2/3 alike: as rough as three's irradiance.
+    // The PMREM three made of a texture environment, which it keeps private, or the environment node itself.
+    const environment = this.envNode;
+    const texture = environment !== null && ("isTextureNode" in environment || "isMaterialReferenceNode" in environment);
+    const prefiltered: unknown = texture ? Reflect.get(this, "_pmremNode") : environment;
+    if (!isNodeOf(prefiltered, "vec3", builder))
+      throw new Error(
+        texture
+          ? "@drawcall/mesh: three's EnvironmentNode keeps no PMREM as _pmremNode, which baked AO's bent direction samples; use a three version @drawcall/mesh supports"
+          : "@drawcall/mesh: three's environment is no node of radiance",
+      );
+    // The environment blurred by the GGX roughness whose prefiltering lobe, as three's PMREM holds it, spreads as widely
+    // as the directions the sky's light leaves by: the mean of its directions as long as theirs, `alike`, 2/3 for the
+    // open hemisphere, cosine-weighted, as rough as three's irradiance at 1. A fit within 0.012 of that roughness.
     const alike = this.bent.length();
     const direction = select(alike.greaterThan(1e-3), modelWorldMatrix.mul(vec4(this.bent, 0)).xyz.normalize(), normalWorld);
-    const level = alike.oneMinus().mul(3).clamp();
+    const spread = alike.oneMinus().mul(3).clamp();
+    const level = spread.pow(1 / 3).div(float(1.6).sub(spread.pow(1.6).mul(0.6)));
     irradiance.addAssign(
       context(prefiltered, { getUV: () => direction, getTextureLevel: () => level })
         .mul(Math.PI)

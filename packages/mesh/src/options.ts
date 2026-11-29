@@ -30,13 +30,12 @@ export interface BakeOptions {
 
 /** A load's `bake` option, checked, every default filled in: what it bakes, which keys its cache entries. */
 export function resolveOptions(bake: BakeOptions = {}): Baking {
-  const {
-    unit = 1,
-    density = 25,
-    ao = false,
-    emissive = false,
-    resolution = 128,
-  } = optionsOf("bake", bake, ["unit", "density", "ao", "emissive", "resolution"]);
+  if (typeof bake !== "object" || bake === null || Array.isArray(bake))
+    throw new Error(`@drawcall/mesh: bake must be an object of options, got ${JSON.stringify(bake)}`);
+  const names = ["unit", "density", "ao", "emissive", "resolution"];
+  const unknown = Object.keys(bake).find((key) => !names.includes(key));
+  if (unknown) throw new Error(`@drawcall/mesh: bake has no option "${unknown}"; it takes ${names.join(", ")}`);
+  const { unit = 1, density = 25, ao = false, emissive = false, resolution = 128 } = bake;
   positive("bake.unit", unit, "metres per scene unit");
   positive("bake.density", density, "texels per metre");
   if (!(Number.isInteger(Math.log2(resolution)) && resolution >= 16 && resolution <= 256))
@@ -50,13 +49,4 @@ export function resolveOptions(bake: BakeOptions = {}): Baking {
 function positive(name: string, value: unknown, what: string): asserts value is number {
   if (!(typeof value === "number" && value > 0 && Number.isFinite(value)))
     throw new Error(`@drawcall/mesh: ${name} must be a positive number of ${what}, got ${JSON.stringify(value)}`);
-}
-
-/** The options `value` of `name` gives, failing on anything but an object of `names`, such as a misspelt option. */
-function optionsOf<T extends object>(name: string, value: T, names: string[]): Partial<T> {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new Error(`@drawcall/mesh: ${name} must be an object of options, got ${JSON.stringify(value)}`);
-  const unknown = Object.keys(value).find((key) => !names.includes(key));
-  if (unknown) throw new Error(`@drawcall/mesh: ${name} has no option "${unknown}"; it takes ${names.join(", ")}`);
-  return value;
 }

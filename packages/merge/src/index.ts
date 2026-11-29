@@ -14,7 +14,7 @@ export {
   type BatchData,
   type DrawnBatch,
   type LightData,
-  type LightMap,
+  type BakedMaps,
   type Probes,
   type BlockFormat,
   type MergedData,

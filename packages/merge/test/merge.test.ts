@@ -1,5 +1,5 @@
 import { deviceOf } from "@drawcall/bindless";
-import { MergedMaterial, MergedMesh, ReflectionProbe, blockFormatOf, type Baked } from "@drawcall/merge";
+import { MergedMaterial, MergedMesh, ReflectionProbe, blockFormatOf, type Baked, type TextureData, type TextureImage } from "@drawcall/merge";
 import { build, capture } from "@drawcall/merge/build";
 import { color, float } from "three/tsl";
 import {
@@ -39,6 +39,16 @@ await renderer.init();
 afterAll(() => renderer.dispose());
 
 const format = blockFormatOf(deviceOf(renderer).features);
+/** `images` as table textures of zeroed blocks, 16 bytes per 4x4 block of each level. */
+const blank = (images: TextureImage[]): TextureData[] =>
+  images.map(({ pixels, levels, opaque, ...image }) => ({
+    ...image,
+    levels: Array.from({ length: levels }, (_, level) => {
+      const blocks = (side: number) => Math.ceil(Math.max(1, side >> level) / 4);
+      return new Uint8Array(blocks(image.width) * blocks(image.height) * 16);
+    }),
+  }));
+
 /**
  * `object` merged, its textures blocks of zeros: these tests look at what merging makes, and the loader's tests at how
  * textures are compressed and drawn. With `baked`, as though baked so, every vertex of a table batch taking `values`.
@@ -49,13 +59,7 @@ const merge = async (object: Object3D, baked: Baked | null = null, values: numbe
   for (const batch of built.batches)
     if (values.length && batch.materialId)
       batch.baked = Float32Array.from({ length: batch.materialId.length * values.length }, (_, i) => values[i % values.length]);
-  const textures = built.images.map(({ pixels, levels, opaque, ...image }) => {
-    // A 4x4 block takes 16 bytes, but 8 in BC4, for one channel.
-    const bytes = format === "bc7" && image.channels === 1 ? 8 : 16;
-    const size = (side: number, level: number) => Math.ceil(Math.max(1, side >> level) / 4);
-    return { ...image, levels: Array.from({ length: levels }, (_, level) => new Uint8Array(size(image.width, level) * size(image.height, level) * bytes)) };
-  });
-  const data = { ...built, baked: baked ?? built.baked, format, textures };
+  const data = { ...built, baked: baked ?? built.baked, format, textures: blank(built.images) };
   const { probes } = data;
   return new MergedMesh(probes ? { ...data, probes: { ...probes, faces: await capture(data, renderer, resolution) } } : data);
 };
@@ -230,7 +234,7 @@ test("draws its colour and the depth drawn first from positions invariant across
 
 test("lights its vertices by the baked light they carry, in its colour", async () => {
   // A white box whose every vertex carries red light.
-  const merged = await merge(new Group().add(new Mesh(new BoxGeometry(), new MeshStandardMaterial())), { light: { map: null }, ao: null }, [1, 0, 0]);
+  const merged = await merge(new Group().add(new Mesh(new BoxGeometry(), new MeshStandardMaterial())), { light: true, ao: false, maps: null }, [1, 0, 0]);
   const camera = new PerspectiveCamera(40, 1, 0.1, 10);
   camera.position.set(0, 0, 3);
   const target = new RenderTarget(8, 8);
@@ -261,15 +265,8 @@ test("binds at most the 8 vertex buffers WebGPU allows, whatever a batch carries
   // Red light and open sky at every vertex, front and back, over a map they override.
   const values = Float32Array.from({ length: vertices * 7 }, (_, i) => [1, 0, 0, 1, 0, 0, 0][i % 7]);
   Object.assign(batch, { baked: values, bakedBack: values.slice(), bakedUv: new Uint16Array(vertices * 2), bakedBackUv: new Uint16Array(vertices * 2) });
-  const textures = built.images.map(({ pixels, levels, opaque, ...image }) => ({
-    ...image,
-    levels: Array.from(
-      { length: levels },
-      (_, level) => new Uint8Array(Math.ceil(Math.max(1, image.width >> level) / 4) * Math.ceil(Math.max(1, image.height >> level) / 4) * 16),
-    ),
-  }));
-  const light = { width: 4, height: 4, texels: new Uint16Array(64) };
-  const merged = new MergedMesh({ ...built, baked: { light: { map: light }, ao: { map: null, bent: null } }, format, textures });
+  const maps = { width: 4, height: 4, light: new Uint32Array(16), occlusion: new Uint16Array(16), bent: null };
+  const merged = new MergedMesh({ ...built, baked: { light: true, ao: true, maps }, format, textures: blank(built.images) });
   const mesh = merged.children.find((child) => child instanceof Mesh && child.material instanceof MergedMaterial);
   if (!(mesh instanceof Mesh)) throw new Error("no merged draw");
   const geometry: BufferGeometry = mesh.geometry;

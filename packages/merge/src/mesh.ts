@@ -11,19 +11,21 @@ import {
   HalfFloatType,
   LessEqualDepth,
   LinearFilter,
+  LinearMipmapLinearFilter,
   MaterialLoader,
   Mesh,
   NoColorSpace,
-  RED_RGTC1_Format,
-  RGBAFormat,
+  RedFormat,
+  RGBFormat,
   RGBA_ASTC_4x4_Format,
   RGBA_BPTC_Format,
   SRGBColorSpace,
+  UnsignedInt5999Type,
   type Node,
 } from "three/webgpu";
 import { DepthMaterial, MaterialTable, MergedMaterial } from "./material.ts";
 import { ProbeSet } from "./probes.ts";
-import { channelsOf, type BlockFormat, type DrawnBatch, type LightMap, type MergedData, type TextureData } from "./data.ts";
+import { type BlockFormat, type DrawnBatch, type MergedData, type TextureData } from "./data.ts";
 
 /** The name and `userData` a source material had, by material ID. */
 export interface MaterialInfo {
@@ -52,8 +54,8 @@ export class MergedMesh extends Group {
   /** The baked bent direction at each fragment, in the merged mesh's space, where AO was baked (see `Baked`). */
   private readonly bent: Node<"vec3"> | null;
   private readonly table: MaterialTable;
-  /** The baked light, bound by its materials. */
-  private readonly lightMap: DataTexture | null;
+  /** The baked maps' light and occlusion, bound by its materials. */
+  private readonly maps: DataTexture[];
   private readonly probes: ProbeSet | null;
 
   /** Made by `CachedMeshLoader`. */
@@ -65,7 +67,10 @@ export class MergedMesh extends Group {
     );
     this.materials = merged.materials.map(({ name, userData }) => ({ name, userData }));
     const { baked } = merged;
-    const lightMap = (this.lightMap = baked?.light?.map ? lightTextureOf(baked.light.map) : null);
+    const maps = baked?.maps;
+    const lightMap = baked?.light && maps?.light ? mapTexture(maps.light, maps.width, maps.height, "light") : null;
+    const occlusionMap = baked?.ao && maps?.occlusion ? mapTexture(maps.occlusion, maps.width, maps.height, "occlusion") : null;
+    this.maps = [lightMap, occlusionMap].filter((map) => map !== null);
     // What was baked at each fragment, of the side drawn: its vertices' values, or where they are -1 the baked maps'
     // at their place in them, a double-sided batch's backs places of their own.
     const bakedAt = <T extends "vec3" | "vec4">(type: T, name: string, mapped: (at: Node<"vec2">) => Node<T> | null, open: Node<T>) =>
@@ -80,13 +85,13 @@ export class MergedMesh extends Group {
         return at ? select(values.x.lessThan(0), map, values) : values;
       })();
     this.irradiance = baked?.light ? bakedAt("vec3", "bakedLight", (at) => lightMap && texture(lightMap, at).xyz, vec3(1)) : null;
-    const { map: aoMap = null, bent: bentMap = null } = baked?.ao ?? {};
+    const bentMap = maps?.bent ?? null;
     // Occlusion, and the bent direction, which open surfaces have none of.
     const sky = baked?.ao
       ? bakedAt(
           "vec4",
           "bakedSky",
-          (at) => (aoMap === null || bentMap === null ? null : vec4(this.table.sample(aoMap, at).x.pow(2), this.table.sample(bentMap, at).xyz.mul(2).sub(1))),
+          (at) => (occlusionMap === null || bentMap === null ? null : vec4(texture(occlusionMap, at).x, this.table.sample(bentMap, at).xyz.mul(2).sub(1))),
           vec4(1, 0, 0, 0),
         )
       : null;
@@ -136,7 +141,7 @@ export class MergedMesh extends Group {
     throw new Error("@drawcall/mesh: a merged mesh cannot be cloned; load it again, or add the same one");
   }
 
-  /** Free the meshes' geometries and materials, the table's textures, the baked light and the probes. */
+  /** Free the meshes' geometries and materials, the table's textures, the baked maps and the probes. */
   dispose(): void {
     this.traverse((node) => {
       if (!(node instanceof Mesh)) return;
@@ -144,7 +149,7 @@ export class MergedMesh extends Group {
       node.material.dispose();
     });
     this.table.dispose();
-    this.lightMap?.dispose();
+    for (const map of this.maps) map.dispose();
     this.probes?.dispose();
   }
 }
@@ -204,12 +209,14 @@ function geometryOf(batch: DrawnBatch, baked: MergedData["baked"]): BufferGeomet
     if (bakedBackUv) geometry.setAttribute("bakedBackUv", new InterleavedBufferAttribute(buffer, 2, 2, true));
   }
   // The baked values, floats, as three r187 widens a Uint16Array of half floats to 32 bits whatever its format says:
-  // the light's and AO's as attributes apart, as an attribute holds four at most.
+  // the light's and AO's as attributes apart, as an attribute holds four at most, those `baked` asks for of those
+  // baked, AO's four last (see `channelsOf`).
   const values = (array: Float32Array | null, side: string) => {
     if (!array || !baked) return;
-    const buffer = new InterleavedBuffer(array, channelsOf(baked));
+    const stride = array.length / vertices;
+    const buffer = new InterleavedBuffer(array, stride);
     if (baked.light) geometry.setAttribute(`bakedLight${side}`, new InterleavedBufferAttribute(buffer, 3, 0));
-    if (baked.ao) geometry.setAttribute(`bakedSky${side}`, new InterleavedBufferAttribute(buffer, 4, baked.light ? 3 : 0));
+    if (baked.ao) geometry.setAttribute(`bakedSky${side}`, new InterleavedBufferAttribute(buffer, 4, stride - 4));
   };
   values(batch.baked, "");
   values(batch.bakedBack, "Back");
@@ -217,18 +224,27 @@ function geometryOf(batch: DrawnBatch, baked: MergedData["baked"]): BufferGeomet
   return geometry;
 }
 
-/** The baked light as a texture its materials bind, filtered without mip levels: light is seen up close. */
-function lightTextureOf({ width, height, texels }: LightMap): DataTexture {
-  const texture = new DataTexture(texels, width, height, RGBAFormat, HalfFloatType);
-  Object.assign(texture, { wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, magFilter: LinearFilter, minFilter: LinearFilter, generateMipmaps: false });
+/**
+ * A baked map as a texture its materials bind: light as RGB9E5, filtered without mip levels, as light is seen up close;
+ * occlusion as half floats, with mip levels the GPU averages, as AO is seen from afar.
+ */
+function mapTexture(texels: Uint32Array<ArrayBuffer> | Uint16Array<ArrayBuffer>, width: number, height: number, kind: "light" | "occlusion"): DataTexture {
+  const light = kind === "light";
+  const texture = new DataTexture(texels, width, height, light ? RGBFormat : RedFormat, light ? UnsignedInt5999Type : HalfFloatType);
+  Object.assign(texture, {
+    wrapS: ClampToEdgeWrapping,
+    wrapT: ClampToEdgeWrapping,
+    magFilter: LinearFilter,
+    minFilter: light ? LinearFilter : LinearMipmapLinearFilter,
+    generateMipmaps: !light,
+  });
   texture.needsUpdate = true;
   return texture;
 }
 
-function textureOf(format: BlockFormat, { name, srgb, width, height, channels, sampler, levels }: TextureData): CompressedTexture {
+function textureOf(format: BlockFormat, { name, srgb, width, height, sampler, levels }: TextureData): CompressedTexture {
   const mipmaps = levels.map((data, level) => ({ data, width: Math.max(1, width >> level), height: Math.max(1, height >> level) }));
-  const blocks = format === "astc" ? RGBA_ASTC_4x4_Format : channels === 1 ? RED_RGTC1_Format : RGBA_BPTC_Format;
-  const texture = new CompressedTexture(mipmaps, width, height, blocks);
+  const texture = new CompressedTexture(mipmaps, width, height, format === "astc" ? RGBA_ASTC_4x4_Format : RGBA_BPTC_Format);
   texture.name = name;
   texture.colorSpace = srgb ? SRGBColorSpace : NoColorSpace;
   Object.assign(texture, sampler);

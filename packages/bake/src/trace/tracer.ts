@@ -9,7 +9,7 @@ const CALL = 1 << 20;
 /** The share of a point's rays meeting a back face first past which it lies inside a solid, hidden. */
 const HIDDEN = 0.5;
 const WORKGROUP = 64;
-/** Shadow rays per light and point, in the lamp's ball. */
+/** Shadow rays per point toward the brightest light reaching it, in the lamp's ball; fainter lights cast fewer. */
 const SHADOWS = 16;
 
 const SHADER = /* wgsl */ `
@@ -112,36 +112,49 @@ fn hash(input: vec3u) -> u32 {
   return v.x ^ v.y ^ v.z;
 }
 
-// The irradiance of the lights at point p of normal n, each as three lights a surface, where nothing comes between,
-// none counted nearer than near.
+// The irradiance of light l at point p of normal n, as three lights a surface, were nothing between, the light counted
+// no nearer than near.
+fn reaching(l: u32, p: vec3f, n: vec3f, near: f32) -> vec3f {
+  let at = lights[4u * l];
+  let color = lights[4u * l + 1u];
+  let spot = lights[4u * l + 2u];
+  let to = at.xyz - p;
+  let d = length(to);
+  var falloff = max(dot(n, to / d), 0.0) / max(pow(max(d, near), color.w), 0.01);
+  if (at.w > 0.0) { falloff *= pow(saturate(1.0 - pow(d / at.w, 4.0)), 2.0); }
+  if (spot.w > -1.5) { falloff *= smoothstep(spot.w, lights[4u * l + 3u].x, dot(-to / d, spot.xyz)); }
+  return color.rgb * falloff;
+}
+
+// The irradiance of the lights at point p of normal n where nothing comes between, none counted nearer than near.
 fn direct(p: vec3f, n: vec3f, ray: vec2u, near: f32) -> vec3f {
+  // Each light casts shadow rays by how much of the brightest's light it gives, as the square root, of SHADOWS for
+  // the brightest down to one: so few rays leave a faint light's shadows noisy by a share of the point's light too
+  // small to see, and every light still casts its shadows, at no distance cut off.
+  var brightest = 0.0;
+  for (var l = 0u; l < params.lights; l++) {
+    let light = reaching(l, p, n, near);
+    brightest = max(brightest, max(light.r, max(light.g, light.b)));
+  }
   var irradiance = vec3f(0.0);
   for (var l = 0u; l < params.lights; l++) {
-    let at = lights[4u * l];
-    let color = lights[4u * l + 1u];
-    let spot = lights[4u * l + 2u];
-    let to = at.xyz - p;
-    let d = length(to);
-    let lit = dot(n, to / d);
-    var falloff = 1.0 / max(pow(max(d, near), color.w), 0.01);
-    if (at.w > 0.0) { falloff *= pow(saturate(1.0 - pow(d / at.w, 4.0)), 2.0); }
-    if (spot.w > -1.5) { falloff *= smoothstep(spot.w, lights[4u * l + 3u].x, dot(-to / d, spot.xyz)); }
-    // A light too faint to show casts no shadow rays.
-    let reaching = color.rgb * falloff * lit;
-    if (lit <= 0.0 || max(reaching.r, max(reaching.g, reaching.b)) < 1e-4) { continue; }
-    // A lamp is a ball of its size across, not a point: its shadows soften, sampled at SHADOWS points spread evenly
-    // through it.
+    let light = reaching(l, p, n, near);
+    let strength = max(light.r, max(light.g, light.b));
+    if (strength <= 0.0) { continue; }
+    let rays = u32(clamp(ceil(${SHADOWS}.0 * sqrt(strength / brightest)), 1.0, ${SHADOWS}.0));
+    // A lamp is a ball of its size across, not a point: its shadows soften, sampled at points spread evenly through it.
+    let at = lights[4u * l].xyz;
     var seen = 0.0;
-    for (var s = 0u; s < ${SHADOWS}u; s++) {
+    for (var s = 0u; s < rays; s++) {
       let bits = vec3f(vec3u(hash(vec3u(ray, s)), hash(vec3u(ray.yx, s + 7u)), hash(vec3u(ray + 3u, s))) >> vec3u(8u)) / 16777216.0;
       let z = bits.x * 2.0 - 1.0;
       let angle = bits.y * 6.283185307;
       let offset = vec3f(sqrt(1.0 - z * z) * vec2f(cos(angle), sin(angle)), z) * pow(bits.z, 1.0 / 3.0) * 0.5 * lights[4u * l + 3u].y;
-      let toward = at.xyz + offset - p;
+      let toward = at + offset - p;
       let far = length(toward);
       seen += select(1.0, 0.0, nearest(p, toward / far, far * 0.999, vec2u(ray.x, ray.y * ${SHADOWS}u + s)).x <= far * 0.999);
     }
-    irradiance += reaching * seen / ${SHADOWS}.0;
+    irradiance += light * seen / f32(rays);
   }
   return irradiance;
 }
@@ -153,23 +166,22 @@ fn ray(r: u32) -> vec3f {
   return vec3f(sqrt(u) * cos(angle), sqrt(u) * sin(angle), sqrt(1.0 - u));
 }
 
-// What the ray along direction from origin meets within its reach: nothing (0), a surface (1), with the light it
-// sends back, the diffuse share of the lamps' light it gathered on the side met and what it emits, the irradiance of a
-// cosine-weighted ray's share of a uniform radiance being pi times that radiance, and the diffuse share of the sky's
-// light and of the directions that light left by, or the inside of a solid (2); and how far.
-struct Met { kind: u32, light: vec3f, sky: f32, leaving: vec3f, distance: f32 }
+// What the ray along direction from origin meets within its reach: nothing (0), a surface (1), with what it emits, the
+// irradiance of a cosine-weighted ray's share of a uniform radiance being pi times that radiance, the diffuse share of
+// the lamps' light it gathered on the side met, and the diffuse share of the sky's light and of the directions that
+// light left by, or the inside of a solid (2); and how far.
+struct Met { kind: u32, glow: vec3f, light: vec3f, sky: f32, leaving: vec3f, distance: f32 }
 
 fn met(origin: vec3f, direction: vec3f, key: vec2u) -> Met {
   let hit = nearest(origin, direction, params.reach, key);
-  if (hit.x > params.reach) { return Met(0u, vec3f(0.0), 0.0, vec3f(0.0), hit.x); }
-  if (hit.y > 0.0) { return Met(2u, vec3f(0.0), 0.0, vec3f(0.0), hit.x); }
+  if (hit.x > params.reach) { return Met(0u, vec3f(0.0), vec3f(0.0), 0.0, vec3f(0.0), hit.x); }
+  if (hit.y > 0.0) { return Met(2u, vec3f(0.0), vec3f(0.0), 0.0, vec3f(0.0), hit.x); }
   let t = bitcast<u32>(hit.z);
   let face = cross(vertex(t, 1u) - vertex(t, 0u), vertex(t, 2u) - vertex(t, 0u));
   let side = 4u * t + select(0u, 2u, dot(face, direction) > 0.0);
   let shade = shades[2u * t].rgb;
   let grey = (shade.r + shade.g + shade.b) / 3.0;
-  let light = gathered[side].rgb * shade + shades[2u * t + 1u].rgb * 3.141592654;
-  return Met(1u, light, gathered[side].w * grey, gathered[side + 1u].xyz * grey, hit.x);
+  return Met(1u, shades[2u * t + 1u].rgb * 3.141592654, gathered[side].rgb * shade, gathered[side].w * grey, gathered[side + 1u].xyz * grey, hit.x);
 }
 
 @compute @workgroup_size(${WORKGROUP})
@@ -202,6 +214,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var far = 0.0;
   var near = 0.0;
   var back = 0.0;
+  var glow = vec3f(0.0);
   var bounced = vec3f(0.0);
   var leaving = vec3f(0.0);
   for (var r = 0u; r < params.rays; r++) {
@@ -214,21 +227,22 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     far += select(0.0, sky, past);
     near += select(sky, 0.0, past);
     back += select(0.0, 1.0, m.kind == 2u);
+    glow += m.glow;
     bounced += m.light;
   }
   let rays = f32(params.rays);
-  traced[3u * i] = vec4f(direct(origin, normal, vec2u(i, 0u), params.near), select(open / rays, -1.0, back / rays >= ${HIDDEN}));
+  traced[3u * i] = vec4f(direct(origin, normal, vec2u(i, 0u), params.near) + glow / rays, select(open / rays, -1.0, back / rays >= ${HIDDEN}));
   traced[3u * i + 1u] = vec4f(bounced / rays, far / rays);
   traced[3u * i + 2u] = vec4f(near / rays, leaving / rays);
 }
 `;
 
 /**
- * Per point of a trace, what reaches it, at these offsets of its TRACED values: the lamps' direct irradiance, red,
- * green and blue, in three's units of a light's colour times its intensity, then the share of its cosine-weighted rays
- * that meet nothing nearer than the contact distance, NaN for a side inside a solid, as most of its rays meet back
- * faces first; the irradiance of what the occluders emit, and of the lamps' light and theirs bounced off the
- * occluders' diffuse colours, as many times as `gather` gathered it, then the irradiance of a uniform sky of
+ * Per point of a trace, what reaches it, at these offsets of its TRACED values: the direct irradiance of the lamps and
+ * of what the occluders emit, red, green and blue, in three's units of a light's colour times its intensity, then the
+ * share of its cosine-weighted rays that meet nothing nearer than the contact distance, NaN for a side inside a solid,
+ * as most of its rays meet back faces first; the irradiance of that light bounced off the occluders' diffuse colours,
+ * as many times as `gather` gathered it, then the irradiance of a uniform sky of
  * irradiance 1 those open rays bring, leaving or bounced off what they meet; the sky's irradiance the other rays
  * bring, bounced off what they meet nearer; and the sum of the directions the sky's light reaching the point left the
  * scene by, x, y and z, each weighted by its share of that irradiance.
@@ -261,8 +275,8 @@ export class Tracer {
   private readonly bvh: BVH;
   /** The BVH's bounds, links and triangles, the triangles' colours, coverage and emission, the lights, and the light gathered. */
   private readonly scene: GPUBuffer[];
-  /** Per triangle in leaf order its mean diffuse colour. */
-  private readonly reflectance: Float32Array;
+  /** The occluders' mean diffuse colour by area, red, green and blue, and grey, at most 0.9. */
+  private readonly reflectance: number[];
   /** Per triangle in leaf order whether it is double-sided, its back a surface in view rather than a solid's inside. */
   private readonly twoSided: Uint8Array;
 
@@ -275,7 +289,7 @@ export class Tracer {
     const bvh = (this.bvh = bvhOf(triangles));
     const shades = new Float32Array(bvh.order.length * 8);
     bvh.order.forEach((t, i) => shades.set([...albedo.subarray(3 * t, 3 * t + 3), coverage[t], ...emission.subarray(3 * t, 3 * t + 3), 0], 8 * i));
-    this.reflectance = Float32Array.from(bvh.order, (t) => (albedo[3 * t] + albedo[3 * t + 1] + albedo[3 * t + 2]) / 3);
+    this.reflectance = meanAlbedo(triangles, albedo);
     this.twoSided = Uint8Array.from(bvh.order, (t) => (coverage[t] < 0 ? 1 : 0));
     const lit = lights.flatMap(({ position, color, distance, decay, direction, cone, size }) => [
       ...[...position, distance, ...color, decay],
@@ -301,7 +315,7 @@ export class Tracer {
    * later trace then adds: the sky's, and the lights', lamps nearer than `near` counted from `near`, as few rays meet a
    * surface right by a lamp, such as its shade, and each would bring back enough to stand out; and the directions the
    * sky's light leaves by. The last round also adds the bounces beyond it, as a geometric series of its own bounce at
-   * the surface's reflectance, which white rooms are otherwise short of.
+   * the occluders' mean reflectance, by area, which white rooms are otherwise short of.
    */
   async gather(bounces: number, near: number, rays: number): Promise<void> {
     const { triangles } = this.bvh;
@@ -322,25 +336,22 @@ export class Tracer {
       }
     }
     const at = Float32Array.from(points);
+    // The rest of the series per value: the lamps' light by each channel's reflectance, the sky's and its directions by grey.
+    const rest = [0, 1, 2, 3, 3, 3, 3].map((k) => this.reflectance[k] / (1 - this.reflectance[k]));
     for (let round = 0; round < bounces; round++) {
       const traced = await this.trace(at, near, rays);
       const last = round === bounces - 1 && round > 0;
       sides.forEach((i, p) => {
-        const reflectance = Math.min(0.9, this.reflectance[i >> 1]);
         const t = TRACED * p;
+        // A side inside a solid gathers nothing.
+        if (Number.isNaN(traced[t + AT.open])) return;
         // The lamps' light, the sky's, and the directions it leaves by.
         const values = [
           ...[0, 1, 2].map((k) => traced[t + AT.direct + k] + traced[t + AT.bounced + k]),
           traced[t + AT.far] + traced[t + AT.near],
           ...[0, 1, 2].map((k) => traced[t + AT.leaving + k]),
         ];
-        values.forEach((value, k) => {
-          // A side inside a solid gathers nothing.
-          const known = Number.isNaN(traced[t + AT.open]) ? 0 : value;
-          const g = 8 * i + k;
-          const rest = last ? ((known - gathered[g]) * reflectance) / (1 - reflectance) : 0;
-          gathered[g] = known + rest;
-        });
+        values.forEach((value, k) => (gathered[8 * i + k] = value + (last ? (value - gathered[8 * i + k]) * rest[k] : 0)));
       });
       this.device.queue.writeBuffer(this.scene[5], 0, gathered);
     }
@@ -409,4 +420,19 @@ export class Tracer {
   destroy(): void {
     for (const buffer of this.scene) buffer.destroy();
   }
+}
+
+/** The mean of `albedo`, a colour per triangle of `triangles`, by area: red, green and blue, and grey, each at most 0.9. */
+function meanAlbedo(triangles: Float32Array, albedo: Float32Array): number[] {
+  const sums = [0, 0, 0];
+  let total = 0;
+  for (let t = 0; t < triangles.length / 9; t++) {
+    const v = (c: number, k: number) => triangles[9 * t + 3 * c + k];
+    const [ux, uy, uz, wx, wy, wz] = [0, 1, 2, 0, 1, 2].map((k, i) => v(i < 3 ? 1 : 2, k) - v(0, k));
+    const area = Math.hypot(uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx);
+    for (let k = 0; k < 3; k++) sums[k] += area * albedo[3 * t + k];
+    total += area;
+  }
+  const mean = sums.map((sum) => (total > 0 ? sum / total : 0));
+  return [...mean, (mean[0] + mean[1] + mean[2]) / 3].map((v) => Math.min(0.9, v));
 }

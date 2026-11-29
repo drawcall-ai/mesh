@@ -2,9 +2,8 @@ import { expect, test } from "vitest";
 import { resolveOptions, type BakeOptions } from "../src/options.ts";
 
 test("resolves the bake option to what keys the cache, failing on options that do not apply by name", () => {
-  // Options that bake the same key the same entries.
+  // Every default filled in, and options given kept.
   expect(resolveOptions(undefined)).toEqual({ unit: 1, density: 25, ao: false, emissive: false, resolution: 128 });
-  expect(resolveOptions({ ao: true })).toEqual(resolveOptions({ unit: 1, density: 25, ao: true, emissive: false, resolution: 128 }));
   expect(resolveOptions({ ao: true, emissive: true, density: 40, resolution: 64, unit: 0.01 })).toEqual({
     unit: 0.01,
     density: 40,

@@ -9,7 +9,7 @@ import {
   type Object3D,
   type WebGPURenderer,
 } from "three/webgpu";
-import { channelsOf, type BakeInput, type Baked, type BakedMap, type BakedData, type BatchData, type LightMap, type TextureImage } from "../data.ts";
+import { channelsOf, type BakeInput, type Baked, type BakedMap, type BakedData, type BatchData, type TextureImage } from "../data.ts";
 import { draw } from "./draw.ts";
 import { albedoOf, coverageOf, emissionOf } from "./coverage.ts";
 import { BatchBuilder } from "./batch.ts";
@@ -68,7 +68,7 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
     const pixels = await draw(renderer, recipe);
     let opaque = true;
     for (let i = 3; i < pixels.length && opaque; i += 4) opaque = pixels[i] === 255;
-    images.push({ name, srgb, width: size, height: size, channels: 4, sampler, levels: mipmapped ? fullChain(size, size) : 1, opaque, pixels });
+    images.push({ name, srgb, width: size, height: size, sampler, levels: mipmapped ? fullChain(size, size) : 1, opaque, pixels });
   }
   const baked = bake
     ? await bake({
@@ -89,34 +89,46 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
 }
 
 /**
- * What was baked as merged data keeps it: light as half floats, as dim light needs, and AO as table textures added to
- * `images`, which compress to a byte or half a byte a texel: a grey one of its square root, and one of its bent
- * direction.
+ * What was baked as merged data keeps it: light as RGB9E5 and occlusion as half floats, as dim light and AO need, and
+ * the bent direction as a table texture added to `images`, which compresses to a byte a texel.
  */
 function stored({ light, ao, map }: BakedMap, images: TextureImage[]): Baked {
+  if (!map) return { light, ao, maps: null };
+  const { width, height, texels } = map;
   const channels = channelsOf({ light, ao });
-  let lightMap: LightMap | null = null;
-  if (light && map) {
-    const half = new Uint16Array(map.width * map.height * 4).fill(DataUtils.toHalfFloat(1));
-    for (let i = 0; i < map.width * map.height; i++)
-      for (let k = 0; k < 3; k++) half[4 * i + k] = DataUtils.toHalfFloat(Math.min(65504, map.texels[channels * i + k]));
-    lightMap = { width: map.width, height: map.height, texels: half };
+  const count = width * height;
+  const sky = channels - 4;
+  let bent: number | null = null;
+  if (ao) {
+    const pixels = new Uint8Array(count * 4).fill(255);
+    for (let i = 0; i < count; i++)
+      for (let k = 0; k < 3; k++) pixels[4 * i + k] = Math.round(Math.min(1, Math.max(0, texels[channels * i + sky + 1 + k] * 0.5 + 0.5)) * 255);
+    const sampler = { wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter, anisotropy: 1 };
+    bent = images.push({ name: "baked bent directions", srgb: false, width, height, sampler, levels: fullChain(width, height), opaque: true, pixels }) - 1;
   }
-  if (!ao || !map) return { light: light ? { map: lightMap } : null, ao: ao ? { map: null, bent: null } : null };
-  const sampler = { wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter, anisotropy: 1 };
-  /** A table texture of the map's AO, RGBA as the encoders take it, which average its mip levels. */
-  const image = (name: string, grey: boolean, texel: (at: number) => number[]): number => {
-    const pixels = new Uint8Array(map.width * map.height * 4).fill(255);
-    const byte = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255);
-    for (let i = 0; i < map.width * map.height; i++) pixels.set(texel(channels * i + channels - 4).map(byte), 4 * i);
-    const levels = fullChain(map.width, map.height);
-    images.push({ name, srgb: false, width: map.width, height: map.height, channels: grey ? 1 : 4, sampler, levels, opaque: true, pixels });
-    return images.length - 1;
+  return {
+    light,
+    ao,
+    maps: {
+      width,
+      height,
+      light: light
+        ? Uint32Array.from({ length: count }, (_, i) => sharedExponent(texels[channels * i], texels[channels * i + 1], texels[channels * i + 2]))
+        : null,
+      occlusion: ao ? Uint16Array.from({ length: count }, (_, i) => DataUtils.toHalfFloat(Math.min(1, Math.max(0, texels[channels * i + sky])))) : null,
+      bent,
+    },
   };
-  const t = map.texels;
-  const occlusion = image("baked occlusion", true, (at) => [0, 0, 0].map(() => Math.sqrt(Math.max(0, t[at]))));
-  const bent = image("baked bent directions", false, (at) => [1, 2, 3].map((k) => t[at + k] * 0.5 + 0.5));
-  return { light: light ? { map: lightMap } : null, ao: { map: occlusion, bent } };
+}
+
+/** Red, green and blue as RGB9E5, rounded: nine bits of mantissa each, by one exponent, as WebGPU's rgb9e5ufloat reads them. */
+function sharedExponent(r: number, g: number, b: number): number {
+  const [BIAS, BITS] = [15, 9];
+  const rgb = [r, g, b].map((v) => Math.min(65408, Math.max(0, v)));
+  let exponent = Math.max(-BIAS - 1, Math.floor(Math.log2(Math.max(...rgb, 2 ** -24)))) + 1 + BIAS;
+  if (Math.round(Math.max(...rgb) / 2 ** (exponent - BIAS - BITS)) === 1 << BITS) exponent++;
+  const [mr, mg, mb] = rgb.map((v) => Math.round(v / 2 ** (exponent - BIAS - BITS)));
+  return (mr | (mg << 9) | (mb << 18) | (exponent << 27)) >>> 0;
 }
 
 /** How many mip levels halving `width`×`height` down to 1×1 gives. */

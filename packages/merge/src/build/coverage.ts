@@ -72,13 +72,15 @@ function wrap(s: number, mode: number): number {
 
 /**
  * Per material, its mean diffuse colour, linear: its colour times the mean of its base colour map, which `images`
- * holds as baked, and less what is metal, which reflects no diffuse light.
+ * holds as baked, and less what is metal, its metalness times the mean of its metalness map, which reflects no diffuse
+ * light. Vertex colours multiply it per vertex.
  */
 export function albedoOf(materials: MaterialData[], images: TextureImage[]): [number, number, number][] {
   const mean = meanOf(images);
   return materials.map(({ color, metalness, maps }) => {
     const [r, g, b] = maps.map ? mean(maps.map.texture) : [1, 1, 1];
-    return [color[0] * r * (1 - metalness), color[1] * g * (1 - metalness), color[2] * b * (1 - metalness)];
+    const diffuse = 1 - metalness * (maps.ormMap ? mean(maps.ormMap.texture)[2] : 1);
+    return [color[0] * r * diffuse, color[1] * g * diffuse, color[2] * b * diffuse];
   });
 }
 
@@ -91,18 +93,18 @@ export function emissionOf(materials: MaterialData[], images: TextureImage[]): [
   });
 }
 
-/** The mean linear colour of a colour map of `images` by its index, each map averaged once. */
+/** The mean linear values of a map of `images` by its index, colour decoded from sRGB, each map averaged once. */
 function meanOf(images: TextureImage[]): (texture: number) => number[] {
   const means = new Map<number, number[]>();
   return (texture) => {
     let mean = means.get(texture);
     if (mean) return mean;
-    const { pixels, name } = images[texture];
-    if (!(pixels instanceof Uint8Array)) throw new Error(`@drawcall/mesh: ${name}, a colour map to bake light off, has no texels`);
+    const { pixels, name, srgb } = images[texture];
+    if (!(pixels instanceof Uint8Array)) throw new Error(`@drawcall/mesh: ${name}, a map to bake light off, has no texels`);
     // Every 97th texel, of a map's thousands to millions.
     const sum = [0, 0, 0];
     let count = 0;
-    for (let i = 0; i < pixels.length; i += 4 * 97, count++) for (let k = 0; k < 3; k++) sum[k] += (pixels[i + k] / 255) ** 2.2;
+    for (let i = 0; i < pixels.length; i += 4 * 97, count++) for (let k = 0; k < 3; k++) sum[k] += (pixels[i + k] / 255) ** (srgb ? 2.2 : 1);
     means.set(texture, (mean = sum.map((v) => v / count)));
     return mean;
   };

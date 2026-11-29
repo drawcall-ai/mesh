@@ -29,28 +29,31 @@ export interface MergedData {
 }
 
 /**
- * What was baked over a merged mesh, which batches take from the baked maps at their `bakedUv` or at their vertices
- * as `baked`: the source's lights, as irradiance, red, green and blue; then AO, the share of a uniform sky's irradiance
- * that reaches a point, directly or off the surfaces, from 0 to 1 (open), and its bent direction, the mean of the
- * directions that light leaves the scene by, in the merged mesh's space, whose length, up to 1, is how alike they are;
- * each where it was baked. AO is a grey table texture, by its index into `textures`, holding its square root, which
- * spends the byte's precision on the few percent a room gets through its windows, and the bent direction a table
- * texture of its x, y and z, each from -1 at 0 to 1 at 1; light is an HDR map of its own (see `LightMap`). The maps are
- * null where every batch takes its values at its vertices.
+ * What was baked over a merged mesh, which batches take from its maps at their `bakedUv` or at their vertices as
+ * `baked`: `light`, the irradiance of the source's lights, red, green and blue, in three's units of a light's colour
+ * times its intensity; then `ao`, the share of a uniform sky's irradiance that reaches a point, directly or off the
+ * surfaces, from 0 to 1 (open), and its bent direction, the mean of the directions that light leaves the scene by, in
+ * the merged mesh's space, whose length, up to 1, is how alike they are; each where it was baked. The maps are null
+ * where every batch takes its values at its vertices.
  */
 export interface Baked {
-  light: { map: LightMap | null } | null;
-  ao: { map: number | null; bent: number | null } | null;
+  light: boolean;
+  ao: boolean;
+  maps: BakedMaps | null;
 }
 
 /**
- * Baked light, `width`×`height` in rows from v = 0, as RGBA half floats: the irradiance of the source's lights, red,
- * green and blue, in three's units of a light's colour times its intensity, and 1.
+ * The maps of what was baked, `width`×`height` in rows from v = 0: the light as RGB9E5 shared-exponent floats, which
+ * keep nine bits of the brightest channel in four bytes, and AO's occlusion as half floats, which keep the few percent
+ * a room gets through its windows as finely as daylight; each where it was baked. AO's bent direction is a table
+ * texture, by its index into `textures`, of its x, y and z, each from -1 at 0 to 1 at 1.
  */
-export interface LightMap {
+export interface BakedMaps {
   width: number;
   height: number;
-  texels: Uint16Array<ArrayBuffer>;
+  light: Uint32Array<ArrayBuffer> | null;
+  occlusion: Uint16Array<ArrayBuffer> | null;
+  bent: number | null;
 }
 
 /**
@@ -68,7 +71,8 @@ export interface Probes {
 
 /**
  * What a bake reads besides the batches: per batch the share of each triangle that alpha testing keeps, or null for
- * one of whole triangles; per material ID its mean diffuse colour, linear, which light bounces off, and its mean
+ * one of whole triangles; per material ID its mean diffuse colour, linear, which light bounces off, by a triangle's
+ * vertex colours where it has them, and its mean
  * emitted radiance, linear, in three's units of an emissive colour times its intensity, which lights the others; and
  * the lamps.
  */
@@ -162,8 +166,6 @@ export interface TextureData {
   srgb: boolean;
   width: number;
   height: number;
-  /** Its channels: four, or one, which BC4 holds where the table's format is BC7, and ASTC 4x4 as grey otherwise. */
-  channels: 1 | 4;
   sampler: SamplerData;
   /** The blocks of its mip levels: the first alone, or every level down to 1×1 where three gave its sources levels. */
   levels: Uint8Array[];

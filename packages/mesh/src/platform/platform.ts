@@ -8,11 +8,11 @@ export interface Platform {
   /** Run `build`, the source included, with a WebGPURenderer of its own. */
   session<T>(build: (renderer: WebGPURenderer) => Promise<T>): Promise<T>;
   /**
-   * RGBA8 `texels`, `width`×`height`, as an image file of `kind`; a grey file keeps the first channel alone. Only a
-   * platform that stores entries, which browsers do not, encodes them.
+   * RGBA8 `texels`, `width`×`height`, as an image file of `kind`. Only a platform that stores entries, which browsers
+   * do not, encodes them.
    */
   encodeFile?(texels: Uint8Array, width: number, height: number, kind: ImageKind): Promise<Uint8Array>;
-  /** An image file `encodeFile` wrote decoded to RGBA8 texels, a grey one's in every colour channel, or to a bitmap of them. */
+  /** An image file `encodeFile` wrote decoded to RGBA8 texels, or to a bitmap of them. */
   decodeFile(file: Uint8Array): Promise<Uint8Array<ArrayBuffer> | ImageBitmap>;
 }
 

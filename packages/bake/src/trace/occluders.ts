@@ -15,8 +15,8 @@ export interface Occluders {
 }
 
 /**
- * The triangles of `batches`, each with the share of its batch's `coverage`, or whole, and its material's `albedo` and
- * `emission`, split in halves across their longest edge until none is longer than `longest`: a BVH bounds long thin
+ * The triangles of `batches`, each with the share of its batch's `coverage`, or whole, and its material's `albedo`, by
+ * the mean of its vertex colours, and `emission`, split in halves across their longest edge until none is longer than `longest`: a BVH bounds long thin
  * triangles, such as a wall's around its windows, so loosely that rays near them test them all.
  */
 export function occluders(batches: BatchData[], coverage: (Float32Array | null)[], albedo: number[][], emission: number[][], longest: number): Occluders {
@@ -24,11 +24,7 @@ export function occluders(batches: BatchData[], coverage: (Float32Array | null)[
   const shares: number[] = [];
   const colours: number[] = [];
   const glows: number[] = [];
-  let [colour, glow] = [
-    [0, 0, 0],
-    [0, 0, 0],
-  ];
-  const split = (t: number[], share: number): void => {
+  const split = (t: number[], share: number, colour: number[], glow: number[]): void => {
     const length = (i: number, j: number) => Math.hypot(t[i] - t[j], t[i + 1] - t[j + 1], t[i + 2] - t[j + 2]);
     const lengths = [length(0, 3), length(3, 6), length(6, 0)];
     const max = Math.max(...lengths);
@@ -43,21 +39,20 @@ export function occluders(batches: BatchData[], coverage: (Float32Array | null)[
     const [i, j, k] = [3 * q, 3 * ((q + 1) % 3), 3 * ((q + 2) % 3)];
     const corner = (c: number) => t.slice(c, c + 3);
     const middle = [0, 1, 2].map((c) => (t[i + c] + t[j + c]) / 2);
-    split([...corner(i), ...middle, ...corner(k)], share);
-    split([...middle, ...corner(j), ...corner(k)], share);
+    split([...corner(i), ...middle, ...corner(k)], share, colour, glow);
+    split([...middle, ...corner(j), ...corner(k)], share, colour, glow);
   };
-  batches.forEach(({ position, index, material, materialId }, b) => {
+  batches.forEach(({ position, index, material, materialId, color }, b) => {
     const facing = "state" in material && material.state.side === DoubleSide ? -1 : 1;
     for (let t = 0; t < index.length; t += 3) {
-      [colour, glow] = materialId
-        ? [albedo[materialId[index[t]]], emission[materialId[index[t]]]]
-        : [
-            [0, 0, 0],
-            [0, 0, 0],
-          ];
+      const corners = [index[t], index[t + 1], index[t + 2]];
+      const id = materialId?.[corners[0]];
+      const tint = (k: number) => (color ? corners.reduce((sum, v) => sum + color[4 * v + k], 0) / (3 * 255) : 1);
       split(
-        [index[t], index[t + 1], index[t + 2]].flatMap((v) => Array.from(position.subarray(3 * v, 3 * v + 3))),
+        corners.flatMap((v) => Array.from(position.subarray(3 * v, 3 * v + 3))),
         facing * (coverage[b]?.[t / 3] ?? 1),
+        id === undefined ? [0, 0, 0] : albedo[id].map((v, k) => v * tint(k)),
+        id === undefined ? [0, 0, 0] : emission[id],
       );
     }
   });

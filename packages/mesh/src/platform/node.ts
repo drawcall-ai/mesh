@@ -32,16 +32,13 @@ export const node: Platform = {
     return run;
   },
   // Lossy WebP subsamples colour differences, which data channels, varying apart from each other, are full of: data
-  // repacked from several sources gets its sharper conversion to YUV and a high quality, and the grey baked map keeps its
-  // one channel alone.
+  // repacked from several sources gets its sharper conversion to YUV and a high quality.
   async encodeFile(texels, width, height, kind) {
     const image = sharp(texels, { raw: { width, height, channels: 4 } });
     const file =
-      kind === "grey"
-        ? image.extractChannel(0).webp({ quality: 76, effort: 4 })
-        : kind === "exact"
-          ? image.webp({ lossless: true, effort: 4 })
-          : image.webp(kind === "colour" ? { quality: 75, alphaQuality: 100, effort: 4 } : { quality: 90, alphaQuality: 100, smartSubsample: true, effort: 4 });
+      kind === "exact"
+        ? image.webp({ lossless: true, effort: 4 })
+        : image.webp(kind === "colour" ? { quality: 75, alphaQuality: 100, effort: 4 } : { quality: 90, alphaQuality: 100, smartSubsample: true, effort: 4 });
     return new Uint8Array(await file.toBuffer());
   },
   // RGBA8 texels off sharp's pooled buffer, which may be shared.

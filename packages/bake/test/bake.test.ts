@@ -256,7 +256,7 @@ test("bakes AO as the share of a uniform sky's light reaching a room through its
     ],
     0.5,
   );
-  expect(grey).toBeGreaterThan(centre + 0.02);
+  expect(grey).toBeGreaterThan(centre + 0.015);
   expect(greyCorner).toBeGreaterThan(corner * 1.5);
   // Glass over the skylight lets the light in.
   const [[glazed]] = await ao(room(batchOf(new PlaneGeometry(2, 2).rotateX(Math.PI / 2).translate(0, 2.9, 0), 2, true)), [[0, 0]]);

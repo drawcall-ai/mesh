@@ -76,8 +76,8 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   const before = (await saved()).length;
   const baked = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "ao"), bake: { ao: true } });
   const entries = await saved();
-  // The geometry, the list of textures, the brick's map and the AO maps, occlusion and bent directions.
-  expect(entries).toHaveLength(before + 5);
+  // The geometry, which holds the occlusion map, the list of textures, the brick's map and the bent directions.
+  expect(entries).toHaveLength(before + 4);
   // The same bake under its options spelled out reads what it stored, without running the source.
   const unrun = () => {
     throw new Error("the stored mesh was built again");
@@ -125,6 +125,19 @@ test("bakes the source's lights into a light map and its reflection probes into 
   expect(read.children.every((child) => child instanceof Mesh)).toBe(true);
 });
 
+test("bakes what glows, where asked, into a light map without any lamp", async () => {
+  // A panel glowing down over the scene.
+  const glowing = () => {
+    const panel = new Mesh(new PlaneGeometry(1, 1).rotateX(Math.PI / 2).translate(0, 1, 0), new MeshStandardMaterial({ emissive: "white" }));
+    return scene().add(panel);
+  };
+  const baked = await new CachedMeshLoader().loadAsync({ source: inline(glowing, "glowing"), bake: { emissive: true } });
+  expect(baked.irradiance).not.toBeNull();
+  expect(baked.occlusion).toBeNull();
+  const plain = await new CachedMeshLoader().loadAsync({ source: inline(glowing, "glowing") });
+  expect(plain.irradiance).toBeNull();
+});
+
 test("stores byte-identical entries for the same source", async () => {
   const cache = join(directory, "public/_cache");
   const entries = async () => {
@@ -133,6 +146,6 @@ test("stores byte-identical entries for the same source", async () => {
     return Promise.all((await readdir(cache)).sort().map((name) => readFile(join(cache, name))));
   };
   const first = await entries();
-  expect(first).toHaveLength(5);
+  expect(first).toHaveLength(4);
   expect(await entries()).toEqual(first);
 });

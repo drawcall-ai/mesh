@@ -1,9 +1,9 @@
-import { ASTC4x4Encoder, BC4Encoder, BC7Encoder, type Encoder } from "gputex";
+import { ASTC4x4Encoder, BC7Encoder, type Encoder } from "gputex";
 import { blockFormatOf, type BlockFormat, type TextureData, type TextureImage } from "@drawcall/merge";
 
 // Table textures as GPU blocks, encoded by gputex's compute shaders: each image is uploaded once, its missing mip
 // levels averaged on the GPU, sRGB colour as linear light, and every level encoded from there. BC7 and ASTC 4x4 both
-// take a byte per texel, a quarter of RGBA8; BC4, for one channel, half a byte.
+// take a byte per texel, a quarter of RGBA8.
 
 /** Draws a texture's mip level from the one above: each texel the bilinear sample between the four above it, their mean. */
 const HALVE = /* wgsl */ `
@@ -30,11 +30,8 @@ fn fragment(in: Varyings) -> @location(0) vec4f {
 /** Images encoded at once. */
 const RUNNING = 8;
 
-/** gputex's encoders and a mip pipeline per view format on one device, until `destroy`. */
+/** gputex's encoder of a block format and a mip pipeline per view format on one device, until `destroy`. */
 export class BlockEncoder {
-  /** The block format every table texture is encoded in. */
-  readonly format: BlockFormat;
-  private readonly encoders = new Map<"bc7" | "bc4" | "astc", Encoder>();
   private readonly sampler: GPUSampler;
   /** How many encodes are under way, and the starts of those waiting for one to end. */
   private running = 0;
@@ -43,9 +40,10 @@ export class BlockEncoder {
   private constructor(
     private readonly device: GPUDevice,
     private readonly halving: Record<"rgba8unorm" | "rgba8unorm-srgb", GPURenderPipeline>,
-    format: BlockFormat,
+    /** The block format every table texture is encoded in. */
+    readonly format: BlockFormat,
+    private readonly encoder: Encoder,
   ) {
-    this.format = format;
     this.sampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
   }
 
@@ -55,11 +53,9 @@ export class BlockEncoder {
     const pipeline = (format: GPUTextureFormat) =>
       device.createRenderPipelineAsync({ layout: "auto", vertex: { module }, fragment: { module, targets: [{ format }] } });
     const [unorm, srgb] = await Promise.all([pipeline("rgba8unorm"), pipeline("rgba8unorm-srgb")]);
-    const encoder = new BlockEncoder(device, { rgba8unorm: unorm, "rgba8unorm-srgb": srgb }, format);
-    await Promise.all(
-      encoder.format === "astc" ? [encoder.encoderFor("astc").ready()] : [encoder.encoderFor("bc7").ready(), encoder.encoderFor("bc4").ready()],
-    );
-    return encoder;
+    const encoder = format === "bc7" ? new BC7Encoder({ device }) : new ASTC4x4Encoder({ device });
+    await encoder.ready();
+    return new BlockEncoder(device, { rgba8unorm: unorm, "rgba8unorm-srgb": srgb }, format, encoder);
   }
 
   /**
@@ -82,7 +78,7 @@ export class BlockEncoder {
 
   private async encodeNow({ pixels, levels, opaque, ...image }: TextureImage): Promise<TextureData> {
     const { device } = this;
-    const { width, height, srgb, channels } = image;
+    const { width, height, srgb } = image;
     const view = srgb ? "rgba8unorm-srgb" : "rgba8unorm";
     const texture = device.createTexture({
       size: { width, height },
@@ -113,26 +109,14 @@ export class BlockEncoder {
         pass.end();
       }
       device.queue.submit([commands.finish()]);
-      const kind = this.format === "astc" ? "astc" : channels === 1 ? "bc4" : "bc7";
-      const { levels: encoded } = await this.encoderFor(kind).encodeMipChainFromTexture(texture, { opaque });
+      const { levels: encoded } = await this.encoder.encodeMipChainFromTexture(texture, { opaque });
       return { ...image, levels: encoded.map(({ data }) => data) };
     } finally {
       texture.destroy();
     }
   }
 
-  private encoderFor(kind: "bc7" | "bc4" | "astc"): Encoder {
-    let encoder = this.encoders.get(kind);
-    if (!encoder) {
-      const { device } = this;
-      encoder = kind === "bc7" ? new BC7Encoder({ device }) : kind === "bc4" ? new BC4Encoder({ device }) : new ASTC4x4Encoder({ device });
-      this.encoders.set(kind, encoder);
-    }
-    return encoder;
-  }
-
   destroy(): void {
-    for (const encoder of this.encoders.values()) encoder.destroy();
-    this.encoders.clear();
+    this.encoder.destroy();
   }
 }

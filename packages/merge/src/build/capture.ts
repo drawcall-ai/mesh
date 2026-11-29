@@ -12,11 +12,11 @@ import { MergedMesh } from "../mesh.ts";
 export async function capture(merged: MergedData, renderer: WebGPURenderer, resolution: number): Promise<NonNullable<Probes["faces"]>> {
   const { probes, baked } = merged;
   if (!probes) throw new Error("@drawcall/mesh: a merged mesh without reflection probes has nothing to capture");
-  const lamps = new MergedMesh({ ...merged, baked: baked && { ...baked, ao: null }, probes: null });
+  const lamps = new MergedMesh({ ...merged, baked: baked && { ...baked, ao: false }, probes: null });
   const sky = new MergedMesh({
     ...merged,
     materials: merged.materials.map((material) => ({ ...material, emissive: [0, 0, 0] })),
-    baked: baked && { ...baked, light: null },
+    baked: baked && { ...baked, light: false },
     probes: null,
   });
   // three's ambient light gives irradiance, which the materials' AO dims; the sky's radiance is its irradiance over π.
