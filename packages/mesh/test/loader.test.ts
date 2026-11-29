@@ -136,9 +136,14 @@ test("bakes what glows, where asked, into a light map without any lamp", async (
 
 test("stores byte-identical entries for the same source", async () => {
   const cache = join(directory, "public/_cache");
+  // Two probes, whose cubemaps' levels encode at once.
+  const probed = () => {
+    const probes = [-2, 0].map((x) => new ReflectionProbe(new Box3(new Vector3(x, 0, -2), new Vector3(x + 2, 2, 2))));
+    return scene().add(...probes);
+  };
   const entries = async () => {
     await rm(cache, { recursive: true, force: true });
-    await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "same"), bake: { ao: true } });
+    await new CachedMeshLoader().loadAsync({ source: inline(probed, "same"), bake: { ao: true, resolution: 16 } });
     return Promise.all((await readdir(cache)).sort().map((name) => readFile(join(cache, name))));
   };
   const first = await entries();
