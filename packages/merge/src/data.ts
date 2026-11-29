@@ -85,6 +85,8 @@ export interface BakeInput {
 
 /** A point or spot light in world space, as a bake traces it: three's colour times intensity, distance and decay. */
 export interface LightData {
+  /** The light's name, or its type and uuid for one without, by which errors name it. */
+  name: string;
   position: number[];
   color: number[];
   distance: number;

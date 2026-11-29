@@ -1,7 +1,7 @@
 import { bake as bakeWith } from "@drawcall/bake";
 import type { Baking } from "@drawcall/bake/options";
 import type { BakeInput, BakeOutput, BatchData } from "@drawcall/merge";
-import { BoxGeometry, BufferGeometry, DoubleSide, Float32BufferAttribute, FrontSide, PlaneGeometry, SphereGeometry } from "three";
+import { BoxGeometry, BufferGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, FrontSide, PlaneGeometry, SphereGeometry } from "three";
 import { expect, test } from "vitest";
 
 /** A table batch of `geometry`, every vertex of material `id`. */
@@ -267,12 +267,14 @@ test("bakes AO as the share of a uniform sky's light reaching a room through its
   expect(leaving[1]).toBeCloseTo(2 / 3, 1);
 });
 
+/** A 2 W/sr point light 1 m over the origin. */
+const lamp = { name: "lamp", position: [0, 1, 0], color: [2, 2, 2], distance: 0, decay: 2, direction: [0, 0, 0], cone: [-2, -1], size: null };
+
 test("bakes lamps into the light, direct light falling off and shadowed, and bounced", async () => {
-  // A 2 W/sr point light 1 m over a floor, and a box between it and the floor 1.5 m to its right.
+  // A floor under the lamp, and a box between it and the floor 1.5 m to its right.
   const floor = batchOf(new PlaneGeometry(4, 4).rotateX(-Math.PI / 2), 0);
   const box = batchOf(new BoxGeometry(0.2, 0.2, 0.2).translate(0.75, 0.5, 0), 1);
-  const light = { position: [0, 1, 0], color: [2, 2, 2], distance: 0, decay: 2, direction: [0, 0, 0], cone: [-2, -1], size: null };
-  const { batches, baked } = await bake([floor, box], LIGHT, { grey: 0.5, lights: [light] });
+  const { batches, baked } = await bake([floor, box], LIGHT, { grey: 0.5, lights: [lamp] });
   expect(baked).toMatchObject({ light: true, ao: false });
   // The lamplight's red.
   const lit = (x: number, z: number) => valueAtPoint(baked, batches[0], x, z, 0, 0);
@@ -303,4 +305,16 @@ test("bakes what glows as area lights where asked, lighting what faces it", asyn
   expect(Math.abs(lit(0, 0) - Math.PI * 0.83)).toBeLessThan(0.15);
   // Far less at the floor's corner, which sees it low and slanting.
   expect(lit(1.9, 1.9)).toBeLessThan(lit(0, 0) / 3);
+});
+
+test("fails on a lamp that opaque surfaces enclose, not on one in an open shade or under glass", async () => {
+  const floor = batchOf(new PlaneGeometry(4, 4).rotateX(-Math.PI / 2), 0);
+  // A bulb's sphere around the lamp, single-sided, its inside a solid's, or double-sided.
+  const bulb = new SphereGeometry(0.05, 16, 8).translate(0, 1, 0);
+  for (const side of [FrontSide, DoubleSide])
+    await expect(bake([floor, batchOf(bulb, 1, false, side)], LIGHT, { lights: [lamp] })).rejects.toThrow(/lamp "lamp" is enclosed by opaque surfaces/);
+  // An open shade around it, and a glass globe.
+  const shade = batchOf(new CylinderGeometry(0.1, 0.2, 0.2, 16, 1, true).translate(0, 1, 0), 1, false, DoubleSide);
+  const { batches, baked } = await bake([floor, shade, batchOf(bulb, 2, true)], LIGHT, { lights: [lamp] });
+  expect(valueAtPoint(baked, batches[0], 0, 0)).toBeCloseTo(2, 0);
 });

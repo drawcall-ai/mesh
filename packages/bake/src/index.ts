@@ -1,4 +1,4 @@
-import { channelsOf, type BakeInput, type BakeOutput, type BatchData } from "@drawcall/merge";
+import { channelsOf, type BakeInput, type BakeOutput, type BatchData, type LightData } from "@drawcall/merge";
 import { BackSide, DoubleSide } from "three/webgpu";
 import type { Baking } from "./options.ts";
 import { smoothed } from "./spatial.ts";
@@ -93,6 +93,7 @@ export async function bake(
     rays: RAYS,
   });
   try {
+    await unenclosed(tracer, lights);
     await tracer.gather(BOUNCES, span(GATHERED / 2), GATHER_RAYS);
     // The receivers, the opaque table batches, turned to face the way they show, if back-sided, and per triangle
     // whether it takes values at its vertices.
@@ -172,6 +173,31 @@ export async function bake(
   } finally {
     tracer.destroy();
   }
+}
+
+/** The axes a lamp traces the hemispheres around, which together cover every way its light leaves. */
+const AXES = [
+  [1, 0, 0],
+  [-1, 0, 0],
+  [0, 1, 0],
+  [0, -1, 0],
+  [0, 0, 1],
+  [0, 0, -1],
+];
+
+/**
+ * Fails on a lamp that opaque surfaces enclose, such as a bulb's sphere or a closed socket, which would light nothing:
+ * one none of whose rays leaves past the contact distance, every one meeting the inside of a solid or a surface nearer.
+ */
+async function unenclosed(tracer: Tracer, lights: LightData[]): Promise<void> {
+  const traced = await tracer.trace(Float32Array.from(lights.flatMap(({ position }) => AXES.flatMap((axis) => [...position, ...axis]))));
+  // Whether some of lamp l's rays leave, a hemisphere inside a solid, its open share NaN, counting as none.
+  const leaves = (l: number) => AXES.some((_, a) => traced[TRACED * (AXES.length * l + a) + AT.open] > 0);
+  const enclosed = lights.find((_, l) => !leaves(l));
+  if (enclosed)
+    throw new Error(
+      `@drawcall/mesh: lamp "${enclosed.name}" is enclosed by opaque surfaces, which shadow all its light in the bake; move it out of the mesh around it, such as just under a bulb or inside an open shade, or make that mesh's material transparent or transmissive, as glass is`,
+    );
 }
 
 /**
