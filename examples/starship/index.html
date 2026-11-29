@@ -193,27 +193,28 @@
         <header>
           <h1>Merged starship</h1>
           <p class="lede">
-            A small starship built from three.js primitives, nearing a planet: a hull of some hundreds of plates, a glass canopy over the bridge, wings,
-            nacelles and engines, and inside the bridge and a corridor with consoles, screens, light strips and lamps. Its outside and its inside merge apart
-            into a draw per pipeline state, both with the share of space's light that reaches each surface baked as ambient occlusion; inside also with its
-            lamps, and its screens and strips as area lights, baked into a light map, and a reflection probe in each room. The star shines on both live.
-            Everything is baked when the page is built. Drag to orbit.
+            A small starship built from three.js primitives, in orbit over a planet: a smooth hull clad in plates of procedural panelling, a glass canopy over
+            the bridge, swept wings carrying two engines, a fin and a main engine, and inside the bridge and a corridor with consoles, screens, light strips and
+            lamps. Its outside and its inside merge apart into a draw per pipeline state, both with the share of space's light that reaches each surface baked
+            as ambient occlusion, and what glows baked as area lights into a light map: outside its engines, windows and lights, inside its screens and strips,
+            with its lamps, and a reflection probe in each room. The star shines on both live; the canopy's tinted glass keeps it off the bridge. Everything is
+            baked when the page is built. Drag to orbit.
           </p>
         </header>
         <div class="group">
           <div class="label" id="show-label">Show</div>
           <div class="seg" role="group" aria-labelledby="show-label" id="show">
-            <button data-show="merged">Merged</button>
-            <button data-show="original">Original</button>
-            <button data-show="baked">Baked light only</button>
+            <button data-value="merged">Merged</button>
+            <button data-value="original">Original</button>
+            <button data-value="baked">Baked light only</button>
           </div>
         </div>
         <div class="group">
           <div class="label" id="camera-label">Camera</div>
           <div class="seg" role="group" aria-labelledby="camera-label" id="camera">
-            <button data-camera="outside">Outside</button>
-            <button data-camera="bridge">Bridge</button>
-            <button data-camera="corridor">Corridor</button>
+            <button data-value="outside">Outside</button>
+            <button data-value="bridge">Bridge</button>
+            <button data-value="corridor">Corridor</button>
           </div>
         </div>
         <div class="group">
@@ -224,15 +225,18 @@
           <div class="label">How it is merged</div>
           <ol>
             <li>Every mesh is placed in world space and appended to one geometry, each vertex with the ID of its material.</li>
-            <li>The materials' factors form a table the shader reads per pixel, so the plates' metals, the livery and the glowing screens share a draw.</li>
+            <li>
+              The materials' factors and textures form a table the shader reads per pixel, so the plates, the livery and the glowing screens share a draw; the
+              panelling is a texture generated in code, compressed on the GPU as the page loads.
+            </li>
             <li>
               AO is traced among the merged triangles on the GPU, as the share of a uniform sky's light that reaches each point, with the way that light comes
               from; the merged materials multiply space's environment by it, looked up the way it comes, so the bridge takes the planet's light through its
               canopy and the sealed corridor none.
             </li>
             <li>
-              Inside, the lamps' light, direct with soft shadows, and the light the screens and strips shed, both bounced, are baked into an HDR light map. Each
-              room's reflection probe is captured lit by its lamps and what glows, and its floors and consoles reflect it instead of space.
+              The light the engines, windows, screens and strips shed, and inside the lamps', direct with soft shadows and bounced, are baked into HDR light
+              maps. Each room's reflection probe is captured lit by its lamps and what glows, and its floors and consoles reflect it instead of space.
             </li>
           </ol>
         </div>

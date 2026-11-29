@@ -1,11 +1,15 @@
 import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice, materialId, type MergedMesh } from "@drawcall/mesh";
 import { Fn, If, mix, pass, smoothstep, uniform, uniformArray, uv, vec3, vec4 } from "three/tsl";
 import {
+  Box3,
+  CircleGeometry,
   Color,
   Group,
   HalfFloatType,
+  MathUtils,
   Mesh,
   MeshBasicNodeMaterial,
+  MeshStandardMaterial,
   NeutralToneMapping,
   PCFShadowMap,
   PerspectiveCamera,
@@ -13,6 +17,7 @@ import {
   RenderTarget,
   Scene,
   Texture,
+  Vector3,
   WebGPURenderer,
   type Object3D,
 } from "three/webgpu";
@@ -20,8 +25,8 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
 import { floorPlan } from "../public/suburban-house/floorplan.ts";
 import { house as variant } from "../public/suburban-house/model.ts";
-import { LAMP, outside, rooms, weather } from "./house.ts";
-import { Daylight, luminanceOf } from "./sky.ts";
+import { LAMP, LAWN, outside, rooms, weather } from "./house.ts";
+import { Daylight } from "./sky.ts";
 
 const $ = (id: string) => {
   const element = document.getElementById(id);
@@ -31,45 +36,51 @@ const $ = (id: string) => {
 const status = $("status");
 const canvas = $("stage");
 if (!(canvas instanceof HTMLCanvasElement)) throw new Error("#stage is not a canvas");
-const fmt = (n: number) => n.toLocaleString("en-US");
-const mb = (bytes: number) => `${(bytes / 2 ** 20).toFixed(1)} MB`;
 
 const scene = new Scene();
 const camera = new PerspectiveCamera(30, 1, 0.1, 380);
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
 // The rooms from the house's floor plan: the camera inside stands in the living room, looking at its front windows.
-const plan = floorPlan(variant(0).params);
-const living = plan.rooms.find((room) => room.kind === "living")?.box;
+const boxes = floorPlan(variant(0).params).rooms.map(({ kind, box }) => ({
+  kind,
+  box: new Box3(new Vector3(box.x0, box.y0, box.z0), new Vector3(box.x1, box.y1, box.z1)),
+}));
+const living = boxes.find(({ kind }) => kind === "living")?.box;
 if (!living) throw new Error("the house has no living room");
 const places = {
-  outside: { position: [21, 7.5, 30], target: [0, 4.2, 0], fov: 35 },
-  inside: { position: [living.x1 - 0.35, living.y0 + 1.45, living.z0 + 0.35], target: [living.x0 + 0.8, living.y0 + 0.9, living.z1], fov: 70 },
+  outside: { position: [19, 4.5, 27], target: [-1, 3.6, 0], fov: 40 },
+  inside: {
+    position: [living.max.x - 0.35, living.min.y + 1.45, living.min.z + 0.35],
+    target: [living.min.x + 0.8, living.min.y + 0.9, living.max.z],
+    fov: 70,
+  },
 };
 type Place = keyof typeof places;
-let place: Place = "outside";
+type View = "merged" | "original" | "baked";
+
 /**
- * A camera's exposure for the light where it stands, and its white balance. Outside it adapts to the sky's and the
- * sun's or the moon's light as an eye does, short of fully, so that a sunlit white wall shows just short of white and
- * dusk and night darker, and balances half way to white. Inside it exposes a room as a photographer does, its windows
- * short of white, for the share of the sky's light that reaches its walls through its windows, as their AO gives it,
- * and the lamps', and balances most of the way. The original's rooms take the whole sky, as nothing shades them.
+ * A photograph's exposure and white balance for `light`: brighter for dimmer light, short of fully, as an eye adapts,
+ * so that dusk and night read darker than noon, and balanced part way to white.
  */
-const [OUTSIDE, ADAPT, INSIDE, ROOM, LAMPS] = [3, 0.8, 3.5, 0.05, 0.01];
-const exposureOf = (daylight: Daylight, at: Place, merged: boolean) => {
-  if (at === "outside") return balanced(daylight.outsideColor, 0.5).multiplyScalar(OUTSIDE / daylight.outside ** ADAPT);
-  const sky = (merged ? ROOM : 1) * daylight.sky;
-  const light = daylight.skyColor.clone().multiplyScalar(sky).add(new Color(LAMP).multiplyScalar(LAMPS));
-  return balanced(light, 0.7).multiplyScalar(INSIDE / (sky + LAMPS));
+const luma = ({ r, g, b }: Color) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+const exposureFor = (light: Color) => {
+  const white = new Color(light.r ** -0.4, light.g ** -0.4, light.b ** -0.4);
+  return white.multiplyScalar(1.9 / luma(white) / luma(light) ** 0.7);
 };
-/** A white balance for light of `color`, `share` of the way to white, keeping the rest of its warmth or cool. */
-const balanced = (color: Color, share: number) => {
-  const white = new Color(color.r ** -share, color.g ** -share, color.b ** -share);
-  return white.multiplyScalar(1 / luminanceOf(white));
-};
+/**
+ * The light in a room as a photograph meters it, a quarter of it, to expose a room brighter than the garden: of the
+ * share of the sky its windows let in through its AO, 5 %, and of its lamps'. The original's rooms take the whole sky,
+ * as nothing shades them.
+ */
+const roomLight = (sky: Color, view: View) =>
+  sky
+    .clone()
+    .multiplyScalar(view === "original" ? 1 : 0.0125)
+    .add(new Color(LAMP).multiplyScalar(0.0025));
 
 try {
-  const renderer = new WebGPURenderer({ canvas, device: await bindlessDevice(), trackTimestamp: true });
+  const renderer = new WebGPURenderer({ canvas, device: await bindlessDevice() });
   await renderer.init();
   // Before a merged material first compiles, which would make them with the default options.
   const textures = bindless(renderer);
@@ -91,17 +102,20 @@ try {
       bake: { ao: true },
     }),
   ]);
-  const mergedMs = performance.now() - started;
+  const loaded = { merged: performance.now() - started, original: 0 };
   const merged = new Group().add(house, inside);
   started = performance.now();
   // The scene as it was, for comparison: its lamps live lights, without shadows.
   const original = new Group().add(...(await Promise.all([outside({ merge: false }), rooms({ merge: false })])));
-  const originalMs = performance.now() - started;
-  scene.add(original, merged);
+  loaded.original = performance.now() - started;
+  // The fields beyond the garden's lawn, fading into the haze, which the merged and the original views share.
+  const fields = new Mesh(new CircleGeometry(400, 64).rotateX(-Math.PI / 2), new MeshStandardMaterial({ color: LAWN, roughness: 1 }));
+  fields.position.y = -0.02;
+  fields.receiveShadow = true;
+  scene.add(original, merged, fields);
   const daylight = new Daylight(scene, renderer);
-  daylight.set(16);
   /** The sky's irradiance, which the baked view lights its AO by. */
-  const sky = uniform(daylight.sky);
+  const sky = uniform(0);
 
   // The house's weathering, shaded again per material from the strength its table kept, for the materials that have it.
   const strength = uniformArray<"float">(
@@ -132,35 +146,48 @@ try {
     });
   }
 
-  // A photograph of the scene, antialiased: exposed, its brightest lamps and windows glowing into their surroundings,
-  // as much as a lamp seen up close at most, its corners darkened, then tone mapped.
+  // A photograph of the scene, antialiased: exposed for where the camera is, its brightest lamps and windows glowing
+  // into their surroundings, as much as a lamp seen up close at most, its corners darkened, then tone mapped.
   const exposure = uniform(new Color());
   const pipeline = new RenderPipeline(renderer);
   const exposed = pass(scene, camera, { samples: 4 }).getTextureNode().mul(exposure);
   const vignette = mix(1, 0.75, smoothstep(0.3, 0.8, uv().sub(0.5).length()));
   pipeline.outputNode = exposed.add(bloom(exposed.min(16), 0.07, 0, 1)).mul(vignette);
 
-  type View = "merged" | "original" | "baked";
   let view: View = "merged";
-  /** Show what `view` draws from `place`. */
-  const show = () => {
+  /** Expose for the light where the camera is: a room's inside it, the garden's outside, eased over the 40 cm of its walls. */
+  const expose = () => {
+    const near = Math.min(...boxes.map(({ box }) => box.distanceToPoint(camera.position)));
+    const inside = 1 - MathUtils.smoothstep(near, 0, 0.4);
+    exposure.value.lerpColors(exposureFor(daylight.sky.clone().add(daylight.sunlight)), exposureFor(roomLight(daylight.sky, view)), inside);
+  };
+  controls.addEventListener("change", expose);
+  const show = (next: View) => {
+    view = next;
     original.visible = view === "original";
     merged.visible = !original.visible;
-    exposure.value = exposureOf(daylight, place, view !== "original");
+    fields.visible = view !== "baked";
     for (const { mesh, material, baked } of draws) {
       mesh.material = view === "baked" ? baked : material;
       // The depth a merged material draws first, which the baked view's material would not match to the bit.
       for (const depth of mesh.children) depth.visible = view !== "baked";
     }
+    expose();
   };
-  const go = (next: Place) => {
-    place = next;
+  const go = (place: Place) => {
     const { position, target, fov } = places[place];
     camera.position.fromArray(position);
     controls.target.fromArray(target);
     camera.fov = fov;
     camera.updateProjectionMatrix();
     controls.update();
+  };
+  const setHour = (hour: number) => {
+    daylight.set(hour);
+    sky.value = luma(daylight.sky);
+    expose();
+    const minutes = Math.round(hour * 60);
+    $("hour-value").textContent = `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
   };
   const resize = () => {
     const { width, height } = canvas.getBoundingClientRect();
@@ -170,157 +197,106 @@ try {
   };
   new ResizeObserver(resize).observe(canvas);
   resize();
+  const hour = $("hour");
+  if (!(hour instanceof HTMLInputElement)) throw new Error("#hour is not an input");
+  setHour(Number(hour.value));
 
-  // Before and after, from each place: the scene drawn into a target as the photograph's pass draws it, without the
-  // post-processing both share. three renders a shadow map once per frame and camera, so each frame draws through a
-  // camera of its own; draws are counted on a steady frame, after the first.
+  // Before and after, outside and in the living room: draw calls, CPU time per frame, memory, and the time to load and
+  // draw the first frame. Each frame draws into a target without the post-processing both share, through a camera of
+  // its own, as three renders a shadow map once per frame and camera.
   const target = new RenderTarget(canvas.width, canvas.height, { type: HalfFloatType, samples: 4 });
-  const frame = () => {
+  const frames = (count: number) => {
     renderer.setRenderTarget(target);
-    renderer.render(scene, camera.clone());
+    for (let i = 0; i < count; i++) renderer.render(scene, camera.clone());
     renderer.setRenderTarget(null);
   };
-  const median = (times: number[]) => times.sort((a, b) => a - b)[times.length >> 1];
-  const views = [
-    ["original", "outside"],
-    ["merged", "outside"],
-    ["original", "inside"],
-    ["merged", "inside"],
-  ] as const;
-  const look = ([next, from]: (typeof views)[number]) => {
-    [view, place] = [next, from];
-    go(from);
-    show();
-  };
-  /**
-   * Draws and triangles of each of `views`, counted on a steady frame of the camera itself, whose shadow map three keeps
-   * from frame to frame, then GPU and CPU time per frame, medians over 9 runs of 20 frames, the views taking turns, each
-   * run after two frames untimed: a view timed alone, or first, would carry the warming of what it draws.
-   */
-  const measure = async () => {
-    const counts: { drawCalls: number; triangles: number }[] = [];
-    for (const next of views) {
-      look(next);
-      for (let i = 0; i < 12; i++) frame();
-      await renderer.resolveTimestampsAsync("render");
-      renderer.render(scene, camera);
-      renderer.info.reset();
-      renderer.render(scene, camera);
-      counts.push({ drawCalls: renderer.info.render.drawCalls, triangles: renderer.info.render.triangles });
-    }
-    const times = views.map(() => ({ gpu: [] as number[], cpu: [] as number[] }));
-    for (let run = 0; run < 9; run++)
-      for (const [i, next] of views.entries()) {
-        look(next);
-        for (let f = 0; f < 2; f++) frame();
-        await renderer.resolveTimestampsAsync("render");
-        const start = performance.now();
-        for (let f = 0; f < 20; f++) frame();
-        times[i].cpu.push((performance.now() - start) / 20);
-        times[i].gpu.push(((await renderer.resolveTimestampsAsync("render")) ?? NaN) / 20);
-      }
-    const result = views.map((_, i) => ({ ...counts[i], gpu: median(times[i].gpu), cpu: median(times[i].cpu) }));
-    return { original: { outside: result[0], inside: result[2] }, merged: { outside: result[1], inside: result[3] } };
-  };
-  /** How long the first frame of `next` takes, which compiles its pipelines and uploads what its load left for it. */
-  const firstFrame = async (next: View) => {
-    [view, place] = [next, "outside"];
-    show();
+  const finished = () => renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1);
+  const first = async (next: View) => {
+    show(next);
     const start = performance.now();
     await renderer.compileAsync(scene, camera);
-    frame();
-    await renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1);
+    frames(1);
+    await finished();
     return performance.now() - start;
   };
   go("outside");
-  const original0 = await firstFrame("original");
-  // The textures three holds beyond the bindless ones, counted from here: the inside's light map, and its reflection
-  // probes' cubemaps.
+  const firstFrame = { original: await first("original"), merged: 0 };
+  // The textures three holds beyond the bindless ones, from here: the rooms' light map and their probes' cubemaps.
   const held = renderer.info.memory.texturesSize;
-  const first = { original: original0, merged: await firstFrame("merged") };
-  const results = await measure();
-  // Each array once, as attributes interleaved in one buffer share it.
-  const geometryBytes = (object: Object3D) => {
+  firstFrame.merged = await first("merged");
+  const looks = (["original", "merged"] as const).flatMap((view) => (["outside", "inside"] as const).map((place) => ({ view, place })));
+  const look = ({ view, place }: (typeof looks)[number]) => {
+    show(view);
+    go(place);
+  };
+  const calls = looks.map((next) => {
+    look(next);
+    renderer.render(scene, camera);
+    renderer.info.reset();
+    renderer.render(scene, camera);
+    return renderer.info.render.drawCalls;
+  });
+  // Medians of 9 runs of 20 frames, the looks taking turns, as one timed alone, or first, would carry the warming of what it draws.
+  const runs = looks.map((): number[] => []);
+  for (let run = 0; run < 9; run++)
+    for (const [i, next] of looks.entries()) {
+      look(next);
+      frames(2);
+      await finished();
+      const start = performance.now();
+      frames(20);
+      runs[i].push((performance.now() - start) / 20);
+      await finished();
+    }
+  const cpu = runs.map((times) => times.sort((a, b) => a - b)[4]);
+  /**
+   * The geometry and texture memory of `object`: each array once, as attributes interleaved in one buffer share it, and
+   * each image as three uploads it, as RGBA8 with every mip level, a third more.
+   */
+  const memory = (object: Object3D) => {
     const arrays = new Set<{ byteLength: number }>();
+    const images = new Set<{ width: number; height: number }>();
     object.traverse((node) => {
       if (!(node instanceof Mesh)) return;
-      const { attributes, index } = node.geometry;
-      for (const attribute of [...Object.values(attributes), index]) if (attribute) arrays.add(attribute.array);
+      for (const attribute of [...Object.values(node.geometry.attributes), node.geometry.index]) if (attribute) arrays.add(attribute.array);
+      for (const value of Object.values(node.material)) if (value instanceof Texture) images.add(value.image);
     });
-    return [...arrays].reduce((sum, array) => sum + array.byteLength, 0);
+    const sum = (sizes: number[]) => sizes.reduce((total, size) => total + size, 0);
+    return { geometry: sum([...arrays].map((array) => array.byteLength)), textures: sum([...images].map(({ width, height }) => (width * height * 16) / 3)) };
   };
-  // three uploads each image as RGBA8 with every mip level, a third more.
-  const images = new Set<ImageBitmap>();
-  original.traverse((node) => {
-    if (node instanceof Mesh)
-      for (const value of Object.values(node.material)) if (value instanceof Texture && value.image instanceof ImageBitmap) images.add(value.image);
-  });
-  const ms = (time: number) => `${time.toFixed(2)} ms`;
+  const [ms, mb] = [(time: number) => `${time.toFixed(2)} ms`, (size: number) => `${(size / 2 ** 20).toFixed(1)} MB`];
   const rows = [
     ["", "Original", "Merged"],
-    ["Draw calls", fmt(results.original.outside.drawCalls), fmt(results.merged.outside.drawCalls)],
-    [
-      "Triangles, outside / inside",
-      `${fmt(results.original.outside.triangles)} / ${fmt(results.original.inside.triangles)}`,
-      `${fmt(results.merged.outside.triangles)} / ${fmt(results.merged.inside.triangles)}`,
-    ],
-    [
-      "GPU, outside / inside",
-      `${ms(results.original.outside.gpu)} / ${ms(results.original.inside.gpu)}`,
-      `${ms(results.merged.outside.gpu)} / ${ms(results.merged.inside.gpu)}`,
-    ],
-    [
-      "CPU, outside / inside",
-      `${ms(results.original.outside.cpu)} / ${ms(results.original.inside.cpu)}`,
-      `${ms(results.merged.outside.cpu)} / ${ms(results.merged.inside.cpu)}`,
-    ],
-    [
-      "Texture memory",
-      mb([...images].reduce((sum, { width, height }) => sum + (width * height * 16) / 3, 0)),
-      mb(textures.byteLength + renderer.info.memory.texturesSize - held),
-    ],
-    ["Geometry memory", mb(geometryBytes(original)), mb(geometryBytes(merged))],
-    [
-      "Loaded, first frame",
-      `${fmt(Math.round(originalMs))} + ${fmt(Math.round(first.original))} ms`,
-      `${fmt(Math.round(mergedMs))} + ${fmt(Math.round(first.merged))} ms`,
-    ],
+    ["Draw calls, outside / inside", `${calls[0]} / ${calls[1]}`, `${calls[2]} / ${calls[3]}`],
+    ["CPU per frame", `${ms(cpu[0])} / ${ms(cpu[1])}`, `${ms(cpu[2])} / ${ms(cpu[3])}`],
+    ["Texture memory", mb(memory(original).textures), mb(textures.byteLength + renderer.info.memory.texturesSize - held)],
+    ["Geometry memory", mb(memory(original).geometry), mb(memory(merged).geometry)],
+    ["Load + first frame", ...(["original", "merged"] as const).map((view) => `${Math.round(loaded[view])} + ${Math.round(firstFrame[view])} ms`)],
   ];
   $("stats").innerHTML = rows
     .map((row, i) => `<tr>${row.map((cell, c) => `<td class="${c ? "num" : ""}${i ? "" : " head"}">${cell}</td>`).join("")}</tr>`)
     .join("");
-  status.textContent = `${fmt(results.merged.outside.drawCalls)} draw calls instead of ${fmt(results.original.outside.drawCalls)}`;
+  status.textContent = `${calls[2]} draw calls instead of ${calls[0]}`;
   target.dispose();
 
   // The controls.
-  const choose = (group: string, key: string, apply: (value: string) => void) => {
+  const choose = <T extends string>(group: string, apply: (value: T) => void, values: readonly T[]) => {
     const buttons = $(group).querySelectorAll<HTMLButtonElement>("button");
-    const pick = (value: string) => {
+    const pick = (value: T) => {
       apply(value);
-      for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset[key] === value));
+      for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset.value === value));
     };
-    $(group).addEventListener("click", (event) => event.target instanceof HTMLButtonElement && pick(event.target.dataset[key] ?? ""));
-    return pick;
+    $(group).addEventListener("click", ({ target }) => {
+      const value = target instanceof HTMLButtonElement ? values.find((v) => v === target.dataset.value) : undefined;
+      if (value) pick(value);
+    });
+    pick(values[0]);
   };
-  choose("show", "show", (value) => {
-    if (value === "merged" || value === "original" || value === "baked") view = value;
-  })("merged");
-  choose("camera", "camera", (value) => {
-    if (value === "outside" || value === "inside") go(value);
-  })("outside");
-  const hour = $("hour");
-  if (!(hour instanceof HTMLInputElement)) throw new Error("#hour is not an input");
-  const setHour = () => {
-    daylight.set(Number(hour.value));
-    sky.value = daylight.sky;
-    const minutes = Math.round(Number(hour.value) * 60);
-    $("hour-value").textContent = `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
-  };
-  hour.addEventListener("input", setHour);
-  setHour();
+  choose("show", show, ["merged", "original", "baked"]);
+  choose("camera", go, ["outside", "inside"]);
+  hour.addEventListener("input", () => setHour(Number(hour.value)));
   renderer.setAnimationLoop(() => {
     controls.update();
-    show();
     pipeline.render();
   });
 } catch (error) {

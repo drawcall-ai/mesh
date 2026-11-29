@@ -1,7 +1,7 @@
 import { ReflectionProbe } from "@drawcall/mesh";
 import { Box3, CylinderGeometry, Group, Mesh, PointLight, Shape, ShapeGeometry, SpotLight, Vector2, Vector3, type Material, type Object3D } from "three/webgpu";
-import { ribs } from "./hull.ts";
-import { CANOPY, NOSE, SIDES, UPPER, WARM, beam, box, deck, loft, materials, outline, point, shadowed, slab, type Station } from "./parts.ts";
+import { canopyFrame } from "./hull.ts";
+import { BRIDGE, CANOPY, NOSE, WARM, WINDSCREEN, box, deck, hull, materials, outline, rib, shadowed, skin, slab, surface } from "./parts.ts";
 
 // The starship's inside, its faces seen from inside: the bridge under the canopy at the nose, and a corridor running
 // aft from it, each with its lamps, and its screens and strips, which glow and light it.
@@ -18,19 +18,23 @@ const CORRIDOR: [number, number][] = [
   [-0.8, 0],
   [0.8, 0],
 ];
-/** Where the corridor ends aft; it opens into the bridge at z = 4. */
+/** Where the corridor ends aft; it opens into the bridge at its back wall. */
 const AFT = -16;
 
-/** The ship's inside, with its lamps, and to `merge` a reflection probe in the bridge and in the corridor. */
+/** The bridge's room and the corridor's, which their reflection probes cover. */
+export const ROOMS = {
+  bridge: new Box3(new Vector3(-4.4, 0, BRIDGE), new Vector3(4.4, 3.5, NOSE)),
+  corridor: new Box3(new Vector3(-1.25, 0, AFT), new Vector3(1.25, 2.6, BRIDGE)),
+};
+
+/** The ship's inside, with its lamps, and to `merge` a reflection probe in the bridge and in the corridor, each at eye height between its lamps. */
 export function inside({ merge }: { merge: boolean }): Group {
   const ship = new Group().add(...bridge(), ...corridor());
   if (!merge) return shadowed(ship);
-  // Each at eye height, between the lamps.
-  const probes = [
-    { box: new Box3(new Vector3(-5, 0, 4), new Vector3(5, 3.2, 15.5)), at: new Vector3(0, 1.6, 6.5) },
-    { box: new Box3(new Vector3(-1.25, 0, AFT), new Vector3(1.25, 2.6, 4)), at: new Vector3(0, 1.5, -3.25) },
-  ];
-  for (const { box, at } of probes) {
+  for (const [box, at] of [
+    [ROOMS.bridge, new Vector3(0, 1.6, 6.5)],
+    [ROOMS.corridor, new Vector3(0, 1.5, -3.25)],
+  ] as const) {
     const probe = new ReflectionProbe(box);
     probe.position.copy(at);
     ship.add(probe);
@@ -44,19 +48,37 @@ export function inside({ merge }: { merge: boolean }): Group {
  * sides, a strip overhead and spots high on the back wall.
  */
 function bridge(): Object3D[] {
-  const floor = new Mesh(new ShapeGeometry(deck()).rotateX(-Math.PI / 2), materials.floor);
-  const sides = SIDES.map((side) => new Mesh(loft(side, NOSE, { inward: true, scale: 0.99 }), materials.wall));
-  const glass = new Mesh(loft(CANOPY, NOSE, { inward: true, scale: 0.99 }), materials.glass);
-  const back = outline(UPPER, NOSE[0]);
+  const { PI } = Math;
+  const floor = new Mesh(new ShapeGeometry(deck()).rotateX(-PI / 2), materials.floor);
+  const sides = [
+    [0, CANOPY],
+    [PI - CANOPY, PI],
+  ].map(([a0, a1]) => new Mesh(skin(a0, a1, BRIDGE, NOSE, { scale: 0.99, inward: true }), materials.wall));
+  const glass = new Mesh(skin(CANOPY, PI - CANOPY, BRIDGE, WINDSCREEN, { scale: 0.99, inward: true }), materials.glass);
+  const nose = new Mesh(skin(CANOPY, PI - CANOPY, WINDSCREEN, NOSE, { scale: 0.99, inward: true }), materials.wall);
+  const back = outline(BRIDGE);
   back.holes.push(new Shape([new Vector2(0.8, 0), new Vector2(0.8, 2.3), new Vector2(-0.8, 2.3), new Vector2(-0.8, 0)]));
   const wall = new Mesh(new ShapeGeometry(back), materials.wall);
-  wall.position.z = NOSE[0][0];
-  const parts: Object3D[] = [floor, ...sides, glass, wall, ribs(0.975, 0.1)];
-  // A warm strip under the roof's ribs at the middle station, over the seats.
-  parts.push(beam(point(CANOPY[2], NOSE[2], 0.95), point(CANOPY[3], NOSE[2], 0.95), 0.08, 0.03, materials.fixture));
-  // Warm coves where the sides meet the glass.
-  for (const corner of [CANOPY[0], CANOPY[CANOPY.length - 1]])
-    for (let s = 0; s + 2 < NOSE.length; s++) parts.push(beam(point(corner, NOSE[s], 0.96), point(corner, NOSE[s + 1], 0.96), 0.06, 0.05, materials.fixture));
+  wall.position.z = BRIDGE;
+  const parts: Object3D[] = [floor, ...sides, glass, nose, wall, canopyFrame(0.975, 0.1)];
+  // A warm strip across the roof over the seats, and warm coves where the sides meet the glass.
+  parts.push(
+    rib(
+      Array.from({ length: 7 }, (_, i) => hull(PI / 2 - 0.45 + (0.9 * i) / 6, 9, 0.955)),
+      0.1,
+      0.03,
+      materials.fixture,
+    ),
+  );
+  for (const a of [CANOPY, PI - CANOPY])
+    parts.push(
+      rib(
+        Array.from({ length: 10 }, (_, i) => hull(a, BRIDGE + 0.2 + i, 0.96)),
+        0.06,
+        0.05,
+        materials.fixture,
+      ),
+    );
   // The door's frame and a strip over it; a walkway from it to the helm, edged with strips.
   parts.push(box([0.12, 2.42, 0.1], [-0.86, 1.21, 4.05], materials.frame), box([0.12, 2.42, 0.1], [0.86, 1.21, 4.05], materials.frame));
   parts.push(box([1.84, 0.12, 0.1], [0, 2.36, 4.05], materials.frame), box([1.4, 0.04, 0.04], [0, 2.5, 4.05], materials.strip));
@@ -64,19 +86,19 @@ function bridge(): Object3D[] {
   for (const x of [-0.82, 0.82]) parts.push(box([0.04, 0.03, 6.4], [x, 0.02, 7.3], materials.strip));
   // Panels on the back wall either side of the door, with a screen each.
   for (const side of [-1, 1]) {
-    parts.push(box([2.2, 1.6, 0.06], [side * 2.3, 1.3, 4.03], materials.panel), box([1.4, 0.8, 0.03], [side * 2.3, 1.45, 4.08], materials.screen));
-    parts.push(box([0.04, 0.03, 7], [side * 4.3, 0.02, 7.5], materials.amber));
+    parts.push(box([2, 1.5, 0.06], [side * 2.2, 1.25, 4.03], materials.panel), box([1.3, 0.75, 0.03], [side * 2.2, 1.4, 4.08], materials.screen));
+    parts.push(box([0.04, 0.03, 5.5], [side * 2.5, 0.02, 7.25], materials.amber));
   }
   // The helm across the nose, its screens on its sloping top.
-  parts.push(desk(3.4, [0, 0, 10.6], 0, [materials.screen, materials.amber, materials.screen]));
+  parts.push(desk(3.2, [0, 0, 10.6], 0, [materials.screen, materials.amber, materials.screen]));
   for (const side of [-1, 1]) {
     // A station along each side, facing in.
-    parts.push(desk(2.6, [side * 3.75, 0, 7.4], (side * Math.PI) / 2, [materials.screen, materials.screen]));
+    parts.push(desk(2.6, [side * 2.95, 0, 7.4], (side * PI) / 2, [materials.screen, materials.screen]));
     // A pilot's seat facing the helm.
     parts.push(...seat([side * 0.95, 0, 9]));
     // A warm spot high on the back wall, lighting the walkway and the seats.
     const spot = new SpotLight(WARM, 3, 0, 0.6, 0.7, 2);
-    spot.position.set(side * 1.6, 2.9, 4.4);
+    spot.position.set(side * 1.6, 2.6, 4.4);
     spot.target.position.set(side * 0.6, 0, 7.5);
     parts.push(spot, spot.target);
   }
@@ -140,24 +162,13 @@ function seat([x, y, z]: [number, number, number]): Mesh[] {
  */
 function corridor(): Object3D[] {
   // Its walls in panels, the chamfers along the floor and the ceiling darker than the walls.
-  const length: Station[] = [
-    [AFT, 1, 1],
-    [4, 1, 1],
-  ];
   const finish = [materials.panel, materials.wall, materials.wall, materials.panel, materials.wall, materials.wall, materials.panel, materials.floor];
-  const parts: Object3D[] = finish.map((material, i) => new Mesh(loft(CORRIDOR.slice(i, i + 2), length, { inward: true }), material));
-  const end = new Mesh(new ShapeGeometry(outline(CORRIDOR, [AFT, 1, 1])), materials.panel);
+  const parts: Object3D[] = finish.map((material, i) => new Mesh(tube(CORRIDOR.slice(i, i + 2), [AFT, BRIDGE], [1, 1]), material));
+  const end = new Mesh(new ShapeGeometry(new Shape(CORRIDOR.map(([x, y]) => new Vector2(x, y)))), materials.panel);
   end.position.z = AFT;
   parts.push(end, box([1.2, 2.2, 0.06], [0, 1.1, AFT + 0.03], materials.console), box([1.3, 0.04, 0.04], [0, 2.3, AFT + 0.06], materials.strip));
-  for (let z = AFT + 1.25; z < 4; z += 2.5) {
-    const stations: Station[] = [
-      [z - 0.15, 1, 1],
-      [z - 0.15, 0.92, 0.94],
-      [z + 0.15, 0.92, 0.94],
-      [z + 0.15, 1, 1],
-    ];
-    parts.push(new Mesh(loft(CORRIDOR.slice(0, 8), stations, { inward: true }), materials.frame));
-  }
+  for (let z = AFT + 1.25; z < BRIDGE; z += 2.5)
+    parts.push(new Mesh(tube(CORRIDOR.slice(0, 8), [z - 0.15, z - 0.15, z + 0.15, z + 0.15], [1, 0.93, 0.93, 1]), materials.frame));
   for (const side of [-1, 1]) {
     parts.push(box([0.03, 0.04, 4 - AFT], [side * 1.235, 1.05, (4 + AFT) / 2], materials.strip));
     parts.push(box([0.04, 0.03, 4 - AFT], [side * 0.76, 0.015, (4 + AFT) / 2], materials.strip));
@@ -179,3 +190,15 @@ function corridor(): Object3D[] {
   }
   return parts;
 }
+
+/** Flat faces through the polyline `section` at each of `stations` along z, `scales` times as large there, facing in. */
+const tube = (section: [number, number][], stations: number[], scales: number[]) =>
+  surface(
+    section.length - 1,
+    stations.length - 1,
+    (u, v) => {
+      const [[x, y], j] = [section[Math.round(u * (section.length - 1))], Math.round(v * (stations.length - 1))];
+      return new Vector3(x * scales[j], y * scales[j], stations[j]);
+    },
+    { inward: true, flat: true },
+  );

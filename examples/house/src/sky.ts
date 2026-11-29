@@ -40,9 +40,6 @@ const [ZENITH, HORIZON, DUSK, NIGHT_ZENITH, NIGHT_HORIZON, GROUND] = [
 /** The sky's irradiance on a clear night, a share of the day's. */
 const NIGHT = 0.0002;
 
-/** The luminance of a linear sRGB `color`. */
-export const luminanceOf = ({ r, g, b }: Color) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
-
 const sinDeg = (degrees: number) => Math.sin(MathUtils.degToRad(degrees));
 
 /** The sky's radiance along `direction`, of colours `zenith`, `horizon` and `ground`: the zenith's paling to the horizon's, and below it the ground's, hazy for its first 5°. */
@@ -58,13 +55,9 @@ function radiance(direction: Node<"vec3">, zenith: Node<"color">, horizon: Node<
  */
 export class Daylight {
   readonly sun = new DirectionalLight();
-  /** The sky's irradiance on open ground, which dims as the sun sinks. */
-  sky = 0;
-  /** The irradiance on open ground, the sky's and the sun's or the moon's. */
-  outside = 0;
-  /** The colours of `sky` and `outside`, of luminance 1. */
-  readonly skyColor = new Color();
-  readonly outsideColor = new Color();
+  /** The sky's irradiance on open ground, which dims as the sun sinks, and the sun's or the moon's. */
+  readonly sky = new Color();
+  readonly sunlight = new Color();
   private readonly zenith = uniform(new Color());
   private readonly horizon = uniform(new Color());
   private readonly ground = uniform(new Color());
@@ -80,7 +73,7 @@ export class Daylight {
     const { sun } = this;
     sun.castShadow = true;
     sun.shadow.mapSize.set(4096, 4096);
-    Object.assign(sun.shadow.camera, { left: -19, right: 19, top: 19, bottom: -19, near: 1, far: 70 });
+    Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 90 });
     // Its map's texels are about a centimetre across: depth tested two of them out along the normal, a surface does not
     // shadow itself in stripes, which crawl as the camera moves.
     sun.shadow.normalBias = 0.02;
@@ -116,29 +109,28 @@ export class Daylight {
     this.sun.visible = this.sun.intensity > 0;
     // Dimming with the sun, and after it sets through twilight to night, 12° down.
     const day = height > 0 ? Math.min(1, 0.04 + 1.5 * height) : 0.04 * MathUtils.smoothstep(height, sinDeg(-12), 0);
-    this.sky = SKY * Math.max(NIGHT, day);
+    const irradiance = SKY * Math.max(NIGHT, day);
     const night = MathUtils.smoothstep(-height, sinDeg(2), sinDeg(12));
     const dusk = MathUtils.clamp(1 - height * 4, 0, 1) * (1 - night);
-    const zenith = ZENITH.clone()
+    this.zenith.value
+      .copy(ZENITH)
       .lerp(NIGHT_ZENITH, night)
-      .multiplyScalar(this.sky / Math.PI);
-    const horizon = HORIZON.clone()
+      .multiplyScalar(irradiance / Math.PI);
+    this.horizon.value
+      .copy(HORIZON)
       .lerp(DUSK, dusk)
       .lerp(NIGHT_HORIZON, night)
-      .multiplyScalar(this.sky / Math.PI);
-    this.zenith.value.copy(zenith);
-    this.horizon.value.copy(horizon);
+      .multiplyScalar(irradiance / Math.PI);
     // The sky's light runs from the horizon to the zenith, a fifth of one and four fifths of the other.
-    const sky = horizon.multiplyScalar(0.2 * Math.PI).add(zenith.multiplyScalar(0.8 * Math.PI));
-    // The sun's or moon's light on open ground, from its height.
-    const direct = this.sun.color.clone().multiplyScalar(this.sun.intensity * this.sun.position.clone().normalize().y);
-    const outside = direct.clone().add(sky);
-    this.skyColor.copy(sky).multiplyScalar(1 / luminanceOf(sky));
-    this.outside = this.sky + luminanceOf(direct);
-    this.outsideColor.copy(outside).multiplyScalar(1 / luminanceOf(outside));
+    this.sky
+      .copy(this.horizon.value)
+      .multiplyScalar(0.2 * Math.PI)
+      .add(this.zenith.value.clone().multiplyScalar(0.8 * Math.PI));
+    this.sunlight.copy(this.sun.color).multiplyScalar(this.sun.intensity * this.sun.position.clone().normalize().y);
     // The lawn lit by them.
     this.ground.value
-      .copy(outside)
+      .copy(this.sky)
+      .add(this.sunlight)
       .multiply(GROUND)
       .multiplyScalar(1 / Math.PI);
     this.environment?.dispose();

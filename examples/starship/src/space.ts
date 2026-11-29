@@ -33,14 +33,16 @@ import {
 // Space around the ship: a starfield with a faint band of the galaxy, a star whose light is the scene's sun, and a
 // blue planet below that the star lights, whose glow, with the stars', is the scene's environment.
 
-/** The way to the star, ahead of the ship, to port and above it. */
-export const STAR = new Vector3(-0.32, 0.38, 0.87).normalize();
+/** The way to the star, ahead of the ship, to starboard and above it. */
+export const STAR = new Vector3(-0.3, 0.5, 0.81).normalize();
 /** The star's irradiance. */
 export const SUN = 4;
-/** About the irradiance space's environment gives an open surface, mostly the planet's light from below. */
-export const ENVIRONMENT = 0.15;
+/** How much more space's environment lights the ship than it shows, as a photographer's fill: mostly the planet's light from below. */
+const FILL = 4;
+/** About the irradiance space's environment gives an open surface. */
+export const ENVIRONMENT = 0.15 * FILL;
 /** Where the planet is, its distance and radius. */
-const PLANET = { direction: new Vector3(0.45, -0.42, 0.79).normalize(), distance: 4200, radius: 1700 };
+const PLANET = { direction: new Vector3(0.6, -0.5, 0.62).normalize(), distance: 2800, radius: 1700 };
 
 const star = uniform(STAR);
 
@@ -76,9 +78,9 @@ function planetMaterial(): MeshBasicNodeMaterial {
     const n = normalWorld;
     const lambert = dot(n, star);
     const p = positionLocal.normalize();
-    const swirl = mx_fractal_noise_float(p.mul(5), 3).mul(0.5);
-    const clouds = smoothstep(0.05, 0.45, mx_fractal_noise_float(p.mul(vec3(5, 14, 5)).add(swirl), 6));
-    const land = smoothstep(0.08, 0.22, mx_fractal_noise_float(p.mul(2.5), 5));
+    const swirl = mx_fractal_noise_float(p.mul(6), 4).mul(0.6);
+    const clouds = smoothstep(0.02, 0.5, mx_fractal_noise_float(p.mul(vec3(9, 24, 9)).add(swirl), 8));
+    const land = smoothstep(0.06, 0.2, mx_fractal_noise_float(p.mul(4), 8));
     const ground = mix(vec3(0.015, 0.05, 0.13), vec3(0.1, 0.11, 0.06), land);
     const albedo = mix(ground, vec3(0.8, 0.84, 0.88), clouds);
     const day = albedo.mul(lambert.max(0)).mul(SUN / Math.PI);
@@ -125,6 +127,7 @@ export function space(scene: Scene, renderer: Renderer): DirectionalLight {
   small.rotation.copy(planet.rotation);
   const environment = new Scene().add(new Mesh(new SphereGeometry(100, 32, 16), dome), small);
   scene.environment = new PMREMGenerator(renderer).fromScene(environment, 0, 0.1, 200).texture;
+  scene.environmentIntensity = FILL;
 
   const sun = new DirectionalLight(new Color("#fff1de"), SUN);
   sun.position.copy(STAR).multiplyScalar(60);
