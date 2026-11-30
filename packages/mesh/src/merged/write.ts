@@ -23,9 +23,9 @@ export async function writeMerged(merged: BuiltData, encodeFile: EncodeFile): Pr
   const writer = new GltfWriter();
   const bakedMaps = baked?.maps;
   // Every file encoded at once, then added in order, so that the same mesh stores the same bytes.
-  const [textureFiles, maps, levels] = await Promise.all([
+  const [textureFiles, mapsFile, probeFiles] = await Promise.all([
     Promise.all(images.map(({ pixels, width, height, srgb }) => encodeFile(pixels, width, height, uniform(pixels) ? "exact" : srgb ? "colour" : "data"))),
-    bakedMaps && encodeMaps(bakedMaps, encodeFile).then((file) => ({ ...bakedMaps, file })),
+    bakedMaps && encodeMaps(bakedMaps, encodeFile),
     probes && encodeProbes(probes, encodeFile),
   ]);
   const files = images.map(({ pixels, ...image }, index) => {
@@ -41,19 +41,22 @@ export async function writeMerged(merged: BuiltData, encodeFile: EncodeFile): Pr
     baked: baked && {
       light: baked.light,
       ao: baked.ao,
-      maps: maps ? { width: maps.width, height: maps.height, view: writer.embed(maps.file), bent: maps.bent } : null,
+      maps: bakedMaps && mapsFile ? { width: bakedMaps.width, height: bakedMaps.height, view: writer.embed(mapsFile), bent: bakedMaps.bent } : null,
     },
-    probes: levels && { ...levels.probes, views: levels.files.map((chain) => chain.map((file) => writer.embed(file))) },
+    probes: probeFiles && { ...probeFiles.probes, views: probeFiles.levels.map((chain) => chain.map((file) => writer.embed(file))) },
   };
   const { json, bin } = writer.gltf(root);
   // gzip-compressed, as meshoptimizer's codecs expect their output to be, whose trailer browsers check as they inflate.
   return { json, files: [{ uri: BIN, file: gzipSync(bin) }, ...files] };
 }
 
-/** The reflection probes' captured cubemaps, each level of each an image file `encodeHalves` wrote. */
+/**
+ * The reflection probes as their extension lays them out but the views, and each level of their cubemaps as an image
+ * file `encodeHalves` wrote.
+ */
 async function encodeProbes({ boxes, positions, faces }: NonNullable<BuiltData["probes"]>, encodeFile: EncodeFile) {
   if (!faces) throw new Error("@drawcall/mesh: a merged mesh's reflection probes were not captured");
-  const files = await Promise.all(
+  const levels = await Promise.all(
     faces.levels.map((chain) =>
       Promise.all(
         chain.map((texels, level) => {
@@ -63,7 +66,7 @@ async function encodeProbes({ boxes, positions, faces }: NonNullable<BuiltData["
       ),
     ),
   );
-  return { probes: { boxes, positions, size: faces.size, skip: faces.skip, lods: faces.lods }, files };
+  return { probes: { boxes, positions, size: faces.size, skip: faces.skip, lods: faces.lods }, levels };
 }
 
 /** `batch` as a node and mesh: a primitive per material of its table, or one of no glTF material for a kept one. */

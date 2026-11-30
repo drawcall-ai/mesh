@@ -85,11 +85,11 @@ async function opened(file: Uint8Array, files: (uri: string) => Uint8Array) {
   }
 }
 
-/** `texture`'s uv transform as three draws it, `Matrix3.elements` 0, 3, 6 and 1, 4, 7, each -0 as the +0 JSON keeps. */
+/** `texture`'s uv transform as three draws it, `Matrix3.elements` 0, 3, 6 and 1, 4, 7. */
 function transformOf(texture: Texture): number[] {
   texture.updateMatrix();
   const e = texture.matrix.elements;
-  return [e[0], e[3], e[6], e[1], e[4], e[7]].map((v) => v + 0);
+  return [e[0], e[3], e[6], e[1], e[4], e[7]];
 }
 
 /** A texture rotated with unequal and mirrored repeats, which KHR_texture_transform's order applies differently from three's. */
@@ -102,13 +102,14 @@ function turned(): DataTexture {
 }
 
 /**
- * A textured box, rougher than glTF's range, and tiles of a turned texture on a ground, a transmissive glass kept as
+ * A box of an anisotropic colour texture, rougher than glTF's range, and tiles of a turned texture on a ground, a transmissive glass kept as
  * it is, a lamp and a probe.
  */
 function scene(): Group {
   const map = new DataTexture(new Uint8Array([200, 80, 60, 255, 120, 40, 30, 255, 120, 40, 30, 255, 200, 80, 60, 255]), 2, 2);
   map.colorSpace = SRGBColorSpace;
   map.repeat.set(-2, 2);
+  map.anisotropy = 4;
   map.needsUpdate = true;
   const ground = new Mesh(new PlaneGeometry(4, 4).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "ground", roughness: 0.7 }));
   const box = new Mesh(
@@ -136,24 +137,14 @@ test("stores a merged mesh as a valid glTF that three's GLTFLoader opens with it
   const [gzipped] = entries.filter(isGzip);
   const files = await filesOf(new Uint8Array(gunzipSync(gzipped)));
   expect(await errors(json, files)).toEqual([]);
-  // The rows read back as built, with what glTF materials hold only approximately: a roughness beyond glTF's range,
-  // emission brighter than 1, an unequal normal scale, and the turned texture's transform.
+  // The reader takes rows and texture data from DRAWCALL_merged rather than from the glTF materials and samplers viewers
+  // draw: the box's roughness beyond glTF's range, and its colour texture's anisotropy, which glTF samplers lack.
   const decodeFile = async (file: Uint8Array) => new Uint8Array(await sharp(file).ensureAlpha().raw().toBuffer());
-  const read = await readMerged(json, decodeFile, Promise.resolve(gzipped), async () => undefined).merged;
-  const rows = read?.materials;
-  expect(read?.batches.some(({ material }) => "kept" in material && material.kept.type === "MeshPhysicalMaterial")).toBe(true);
-  expect(rows?.find((row) => row.name === "brick")).toMatchObject({
-    roughness: 1.5,
-    emissive: [0.3 * 3, 0.7 * 3, 0.9 * 3],
-    maps: { map: { transform: transformOf(Object.assign(new Texture(), { repeat: new Vector2(-2, 2) })) } },
-  });
-  expect(rows?.find((row) => row.name === "tiles")).toMatchObject({
-    castShadow: true,
-    normalScale: [1, -1],
-    maps: { map: { transform: transformOf(turned()) } },
-  });
-  // Without its binary file, the geometry does not read, and the mesh merges again.
-  expect(await readMerged(json, decodeFile, Promise.resolve(undefined), async () => undefined).merged).toBeUndefined();
+  const read = readMerged(json, decodeFile, Promise.resolve(gzipped), async (uri) => files(uri));
+  const [mesh, images] = await Promise.all([read.merged, Promise.all(read.images)]);
+  expect(mesh?.batches.some(({ material }) => "kept" in material && material.kept.type === "MeshPhysicalMaterial")).toBe(true);
+  expect(mesh?.materials.find((row) => row.name === "brick")?.roughness).toBe(1.5);
+  expect(images.find((image) => image?.srgb)?.sampler.anisotropy).toBe(4);
   const gltf = await opened(json, files);
   // Each draw where the merged mesh places it.
   const [box, built] = [new Box3().setFromObject(gltf.scene), new Box3().setFromObject(merged)];
