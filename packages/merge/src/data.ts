@@ -120,8 +120,8 @@ export interface BakeOutput {
  */
 export const channelsOf = ({ light, ao }: { light: boolean; ao: boolean }): number => (light ? 3 : 0) + (ao ? 4 : 0);
 
-/** One table row: a source material with the shadow flags of the meshes that used it. */
-export interface MaterialData {
+/** A standard material as a table row and a glTF material hold it: its factors and the textures of its slots. */
+export interface StandardData {
   name: string;
   /** The source material's `userData`, which must be JSON. */
   userData: Record<string, unknown>;
@@ -138,14 +138,18 @@ export interface MaterialData {
   specularIntensity: number;
   specularColor: [number, number, number];
   alphaTest: number;
-  castShadow: boolean;
-  receiveShadow: boolean;
-  /** A texture per slot that any material of the table uses: its own, or a default that leaves the factors as they are. */
+  /** Its texture per slot, of those it has. */
   maps: Partial<Record<Slot, MapData>>;
 }
 
+/** One table row: a source material with the shadow flags of the meshes that used it. */
+export interface MaterialData extends StandardData {
+  castShadow: boolean;
+  receiveShadow: boolean;
+}
+
 export interface MapData {
-  /** Index into `MergedData.textures`. */
+  /** The index of its texture. */
   texture: number;
   /** The uv transform, `Matrix3.elements` 0, 3, 6 and 1, 4, 7: u' = t0 u + t1 v + t2, v' = t3 u + t4 v + t5. */
   transform: [number, number, number, number, number, number];
@@ -182,18 +186,20 @@ export interface TextureImage extends Omit<TextureData, "levels"> {
   pixels: Uint8Array<ArrayBuffer> | ImageBitmap;
 }
 
+/** A table texture as built. */
+export type BuiltImage = TextureImage & {
+  /** Its first level's RGBA8 texels. */
+  pixels: Uint8Array<ArrayBuffer>;
+};
+
 /** A merged mesh as built, its textures as images that are block-compressed for the GPU that draws them. */
-export type BuiltData = Omit<MergedData, "format" | "textures" | "batches"> & { batches: BatchData[]; images: TextureImage[] };
+export type BuiltData = Omit<MergedData, "format" | "textures" | "batches"> & { batches: BatchData[]; images: BuiltImage[] };
 
 /**
  * What one draw draws with: the table, under pipeline state of its own, or a material kept as it was, as its JSON,
  * with whether its meshes cast and receive shadows; table materials carry those per material.
  */
 export type BatchMaterial = { state: Record<string, number | boolean> } | { kept: MaterialJSON; castShadow: boolean; receiveShadow: boolean };
-
-/** A batch's vertex arrays, in the order they are stored. */
-export const VERTEX_ARRAYS = ["position", "normal", "tangent", "uv", "color", "materialId", "bakedUv", "bakedBackUv", "baked", "bakedBack"] as const;
-export type VertexArray = (typeof VERTEX_ARRAYS)[number];
 
 export interface BatchData {
   material: BatchMaterial;

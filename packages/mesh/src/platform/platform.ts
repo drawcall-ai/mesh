@@ -1,19 +1,21 @@
 import type { WebGPURenderer } from "three/webgpu";
-import type { ImageKind } from "../codec.ts";
+import type { BuiltData } from "@drawcall/merge";
+import type { DecodeFile } from "../merged/schema.ts";
+import type { WrittenMerged } from "../merged/write.ts";
 
-/** What loading needs from where it runs: its GPU, a renderer to build with, and image files for textures. */
+/** What loading needs from where it runs: its GPU, a renderer to build with, decoding image files, and writing entries. */
 export interface Platform {
   /** A device with the texture compression of the adapter, whose blocks textures are encoded in, on that device. */
   device(): Promise<GPUDevice>;
   /** Run `build`, the source included, with a WebGPURenderer of its own. */
   session<T>(build: (renderer: WebGPURenderer) => Promise<T>): Promise<T>;
   /**
-   * RGBA8 `texels`, `width`×`height`, as an image file of `kind`. Only a platform that stores entries, which browsers
-   * do not, encodes them.
+   * `merged` as the glTF JSON and the files it names, which its entries store. Only a platform that stores entries,
+   * which browsers do not, writes them, so that pages load no writer.
    */
-  encodeFile?(texels: Uint8Array, width: number, height: number, kind: ImageKind): Promise<Uint8Array>;
-  /** An image file `encodeFile` wrote decoded to RGBA8 texels, or to a bitmap of them. */
-  decodeFile(file: Uint8Array): Promise<Uint8Array<ArrayBuffer> | ImageBitmap>;
+  write?(merged: BuiltData): Promise<WrittenMerged>;
+  /** An image file `write` wrote decoded to RGBA8 texels, or to a bitmap of them. */
+  decodeFile: DecodeFile;
 }
 
 /**

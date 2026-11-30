@@ -1,7 +1,8 @@
 import { MeshPhysicalMaterial, TangentSpaceNormalMap, type Material, type MeshStandardMaterial, type Texture } from "three/webgpu";
 import { mipmappedOf, samplerDataOf, transformOf } from "./textures.ts";
 
-// Which materials a merged mesh stores as factors and textures: the rows of its material table.
+// Which materials a merged mesh stores as factors and textures: the rows of its material table, which it stores as glTF
+// materials.
 
 /** Maps a table material cannot hold. */
 const UNSUPPORTED = ["envMap", "lightMap", "bumpMap", "displacementMap", "alphaMap", "specularIntensityMap", "specularColorMap"] as const;

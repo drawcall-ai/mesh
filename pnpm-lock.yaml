@@ -203,6 +203,9 @@ importers:
       '@types/three':
         specifier: ^0.187.0
         version: 0.187.0
+      gltf-validator:
+        specifier: 2.0.0-dev.3.10
+        version: 2.0.0-dev.3.10
       three:
         specifier: ^0.187.0
         version: 0.187.0
@@ -764,6 +767,9 @@ packages:
   get-tsconfig@5.0.0-beta.6:
     resolution: {integrity: sha512-X6fBC0pmImC70gvX2zm56go9hx0MyoGVdG0tUCkg/D+Xnh5TJsOZ7iDbOdI3PvmtrDxnu1YdDufpK2QJX1Meqw==}
     engines: {node: '>=20.20.0'}
+
+  gltf-validator@2.0.0-dev.3.10:
+    resolution: {integrity: sha512-odJ4k0tRkGXiDGn78yDBg+fBbAIvBnXxh3RwAta0emSxGtyagFE8B4xELB1oYe3S5RD8Ci3uZAsZaascH2LAEQ==}
 
   gputex@0.16.0:
     resolution: {integrity: sha512-RPTcU4cxr/sVdWMQ7eOI3O8kjD6gPlrh+vAV/dq5VSEo5ChmcmAkcRIz2ITXuBpT9My+KAOJy1FJH5v1ahTqLg==}
@@ -1737,6 +1743,8 @@ snapshots:
   get-tsconfig@5.0.0-beta.6:
     dependencies:
       resolve-pkg-maps: 1.0.0
+
+  gltf-validator@2.0.0-dev.3.10: {}
 
   gputex@0.16.0(three@0.187.0):
     optionalDependencies:

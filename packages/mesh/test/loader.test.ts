@@ -60,11 +60,11 @@ const shape = (merged: MergedMesh) => ({
   lit: merged.irradiance !== null,
 });
 
-test("stores a merged mesh's geometry, and each texture as image files, and reads back the draws it built", async () => {
+test("stores a merged mesh as a glTF, its binary file and each texture's image file apart, and reads back the draws it built", async () => {
   const before = (await saved()).length;
   const built = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "stored") });
   const entries = await saved();
-  // The geometry, the list of textures and the brick's map; the plain ground and the textured brick draw apart.
+  // The JSON, the binary file and the brick's map; the plain ground and the textured brick draw apart.
   expect(entries).toHaveLength(before + 3);
   expect(built.children).toHaveLength(2);
   // Under the same identity, the cache key.
@@ -78,7 +78,7 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   const before = (await saved()).length;
   const baked = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "ao"), bake: { ao: true } });
   const entries = await saved();
-  // The geometry, which holds the occlusion map, the list of textures, the brick's map and the bent directions.
+  // The JSON, the binary file, which holds the occlusion map, the brick's map and the bent directions.
   expect(entries).toHaveLength(before + 4);
   // The same bake under its options spelled out reads what it stored.
   const read = await new CachedMeshLoader().loadAsync({
@@ -110,7 +110,7 @@ test("bakes the source's lights into a light map and its reflection probes into 
   const before = (await saved()).length;
   const baked = await new CachedMeshLoader().loadAsync({ source: inline(lit, "lit"), bake: { resolution: 32 } });
   const entries = await saved();
-  // The geometry, which holds the light map and the cubemaps, the list of textures and the brick's map.
+  // The JSON, the binary file, which holds the light map and the cubemaps, and the brick's map.
   expect(entries).toHaveLength(before + 3);
   const read = await new CachedMeshLoader().loadAsync({ source: unrun("lit"), bake: { resolution: 32 } });
   expect(await saved()).toEqual(entries);

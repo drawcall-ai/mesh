@@ -57,6 +57,7 @@
     "@drawcall/mesh": "link:",
     "@types/node": "^24.13.6",
     "@types/three": "^0.187.0",
+    "gltf-validator": "2.0.0-dev.3.10",
     "three": "^0.187.0",
     "tsdown": "^0.23.7",
     "typescript": "^5.9.3",

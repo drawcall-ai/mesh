@@ -9,7 +9,7 @@ import {
   type Object3D,
   type WebGPURenderer,
 } from "three/webgpu";
-import { channelsOf, type BakeInput, type Baked, type BakeOutput, type BuiltData, type BatchData, type TextureImage } from "../data.ts";
+import { channelsOf, type BakeInput, type Baked, type BakeOutput, type BuiltData, type BatchData, type BuiltImage } from "../data.ts";
 import { draw } from "./draw.ts";
 import { albedoOf, coverageOf, emissionOf } from "./coverage.ts";
 import { BatchBuilder } from "./batch.ts";
@@ -59,7 +59,7 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
     }
   }
   const built = [...batches.values()].map((builder) => builder.build());
-  const images: TextureImage[] = [];
+  const images: BuiltImage[] = [];
   for (const recipe of table.recipes) {
     const { srgb, size, mipmapped, sampler } = recipe;
     const sources = recipe.channels.flatMap((channel) => (typeof channel === "number" ? [] : [channel.texture]));
@@ -93,7 +93,7 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
  * What was baked as merged data keeps it: light as RGB9E5 and occlusion as half floats, as dim light and AO need, and
  * the bent direction as a table texture added to `images`, which compresses to a byte a texel.
  */
-function stored({ light, ao, map }: BakeOutput, images: TextureImage[]): Baked {
+function stored({ light, ao, map }: BakeOutput, images: BuiltImage[]): Baked {
   if (!map) return { light, ao, maps: null };
   const { width, height, texels } = map;
   const channels = channelsOf({ light, ao });

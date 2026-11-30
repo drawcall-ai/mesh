@@ -1,6 +1,8 @@
 import { createCanvas, requestAdapter } from "@drawcall/webgpu";
 import sharp from "sharp";
 import { WebGPURenderer } from "three/webgpu";
+import { writeMerged } from "../merged/write.ts";
+import type { EncodeFile } from "../merged/schema.ts";
 import { encoding, type Platform } from "./platform.ts";
 
 let sessions: Promise<unknown> = Promise.resolve();
@@ -31,20 +33,22 @@ export const node: Platform = {
     sessions = run.catch(() => {});
     return run;
   },
-  // Lossy WebP subsamples colour differences, which data channels, varying apart from each other, are full of: data
-  // repacked from several sources gets its sharper conversion to YUV and a high quality.
-  async encodeFile(texels, width, height, kind) {
-    const image = sharp(texels, { raw: { width, height, channels: 4 } });
-    const file =
-      kind === "exact"
-        ? image.webp({ lossless: true, effort: 4 })
-        : image.webp(kind === "colour" ? { quality: 75, alphaQuality: 100, effort: 4 } : { quality: 90, alphaQuality: 100, smartSubsample: true, effort: 4 });
-    return new Uint8Array(await file.toBuffer());
-  },
+  write: (merged) => writeMerged(merged, encodeFile),
   // RGBA8 texels off sharp's pooled buffer, which may be shared.
   async decodeFile(file) {
     const { data, info } = await sharp(file).toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     if (info.channels !== 4) throw new Error(`@drawcall/mesh: a texture file decoded to ${info.channels} channels, not 4`);
     return Uint8Array.from(data);
   },
+};
+
+// Lossy WebP subsamples colour differences, which data channels, varying apart from each other, are full of: data
+// repacked from several sources gets its sharper conversion to YUV and a high quality.
+const encodeFile: EncodeFile = async (texels, width, height, kind) => {
+  const image = sharp(texels, { raw: { width, height, channels: 4 } });
+  const file =
+    kind === "exact"
+      ? image.webp({ lossless: true, effort: 4 })
+      : image.webp(kind === "colour" ? { quality: 75, alphaQuality: 100, effort: 4 } : { quality: 90, alphaQuality: 100, smartSubsample: true, effort: 4 });
+  return new Uint8Array(await file.toBuffer());
 };
