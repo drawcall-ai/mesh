@@ -1,4 +1,4 @@
-import { bvhOf, type BVH } from "./bvh.ts";
+import { bvhOf, DEPTH, type BVH } from "./bvh.ts";
 import type { LightData } from "@drawcall/merge";
 import type { Occluders } from "./occluders.ts";
 
@@ -75,7 +75,8 @@ fn stops(t: u32, ray: vec2u) -> bool {
 fn nearest(origin: vec3f, direction: vec3f, tmax: f32, ray: vec2u) -> vec3f {
   let inverse = 1.0 / direction;
   var best = vec3f(tmax + 1.0, 0.0, 0.0);
-  var stack: array<u32, 64>;
+  // Per level above the node popped, the sibling left to visit, and the two children pushed.
+  var stack: array<u32, ${DEPTH + 1}>;
   var top = 1u;
   stack[0] = 0u;
   while (top > 0u) {
@@ -90,7 +91,8 @@ fn nearest(origin: vec3f, direction: vec3f, tmax: f32, ray: vec2u) -> vec3f {
         if (hit.x > best.x) { continue; }
         // The back of a double-sided triangle is in view, not the inside of a solid.
         let back = select(0.0, hit.y, shades[2u * t].w > 0.0);
-        // Of coincident triangles, such as a face and its reverse, the one in view.
+        // Of triangles met at exactly the same distance, such as an axis-aligned face and its reverse, the one in view,
+        // whatever order the BVH holds them in; where rounding parts them, the nearer.
         if ((hit.x < best.x || back < best.y) && stops(t, ray)) { best = vec3f(hit.x, back, bitcast<f32>(t)); }
       }
     } else {
