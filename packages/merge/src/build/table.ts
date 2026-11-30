@@ -1,14 +1,7 @@
-import {
-  MeshPhysicalMaterial,
-  RED_GREEN_RGTC2_Format,
-  RG11_EAC_Format,
-  RGFormat,
-  TangentSpaceNormalMap,
-  Texture,
-  type Material,
-  type MeshStandardMaterial,
-} from "three/webgpu";
-import { SRGB, type MapData, type MaterialData, type SamplerData, type Slot } from "../data.ts";
+import { MeshPhysicalMaterial, RED_GREEN_RGTC2_Format, RG11_EAC_Format, RGFormat, Texture, type MeshStandardMaterial } from "three/webgpu";
+import { SRGB, type MaterialData, type SamplerData, type Slot } from "../data.ts";
+import { mipmappedOf, samplerDataOf, transformOf } from "../textures.ts";
+import { nodesOf, unstorable } from "../unstorable.ts";
 
 /**
  * A table texture to bake: each channel read from a component of a source texture, or a constant value. Component
@@ -56,23 +49,6 @@ const STATE = [
 /** The formats of normal maps with two channels, whose z three rebuilds. */
 const RG_FORMATS: number[] = [RGFormat, RED_GREEN_RGTC2_Format, RG11_EAC_Format];
 
-/** Maps a table material cannot hold. */
-const UNSUPPORTED = ["envMap", "lightMap", "bumpMap", "displacementMap", "alphaMap", "specularIntensityMap", "specularColorMap"] as const;
-
-/** The features of a physical material beyond a standard one's specular reflection, each off at 0. */
-const PHYSICAL = ["clearcoat", "sheen", "iridescence", "anisotropy", "transmission", "dispersion", "diffuseRoughness", "retroreflectivity"] as const;
-
-/**
- * Whether `material` goes into the table: a standard material, plain or as nodes, which carry the plain one's flags,
- * or a physical one whose only physical features are its index of refraction and specular intensity and colour, as
- * glTF's KHR_materials_ior and KHR_materials_specular give imported models.
- */
-export function inTable(material: Material): material is MeshStandardMaterial {
-  if (!("isMeshStandardMaterial" in material)) return false;
-  if (!(material instanceof MeshPhysicalMaterial)) return true;
-  return PHYSICAL.every((feature) => !material[feature]);
-}
-
 /**
  * The pipeline state of a table material, which keys its batch, with the slots it has a texture in as `maps`, a bit per
  * slot of `SLOTS`: a batch samples only the slots its materials have, so that plain materials draw without sampling.
@@ -110,18 +86,8 @@ export class TableBuilder {
   }
 
   private row(material: MeshStandardMaterial, castShadow: boolean, receiveShadow: boolean): MaterialData {
-    const name = material.name || material.type;
-    const fail = (reason: string) => new Error(`@drawcall/mesh: material "${name}" ${reason}`);
-    const nodes = Object.entries(material).flatMap(([key, value]) => (key.endsWith("Node") && value != null ? [key] : []));
-    if (nodes.length) throw fail(`sets ${nodes.join(", ")}, which a table cannot hold; give it as userData and add the nodes to the merged material`);
-    const unsupported = UNSUPPORTED.filter((key) => key in material && Reflect.get(material, key));
-    if (unsupported.length) throw fail(`has ${unsupported.join(", ")}, which a table cannot hold`);
-    if (material.flatShading || material.wireframe || ("isNodeMaterial" in material && material.lights === false))
-      throw fail("uses flat shading, wireframe or no lights, which a table cannot hold");
-    if (material.normalMap && material.normalMapType !== TangentSpaceNormalMap) throw fail("has an object-space normal map; only tangent-space ones merge");
-    if (material.alphaHash || material.clippingPlanes?.length || material.stencilWrite)
-      throw fail("uses alpha hashing, clipping planes or stencil writes, which a table cannot hold");
-    if (material.envMapIntensity !== 1) throw fail(`has envMapIntensity ${material.envMapIntensity}, which a table cannot hold; leave it at 1`);
+    const reason = unstorable(material);
+    if (reason) throw new Error(`@drawcall/mesh: ${reason}${nodesOf(material).length ? "; give it as userData and add the nodes to the merged material" : ""}`);
     const maps: MaterialData["maps"] = {};
     const map = (slot: Slot, texture: Texture, channels: Recipe["channels"]) =>
       (maps[slot] = { texture: this.add(this.recipe(SRGB[slot], texture, channels)), transform: transformOf(texture) });
@@ -131,35 +97,24 @@ export class TableBuilder {
       { texture, component: 2 },
       { texture, component: 3 },
     ];
-    if (material.map) map("map", checked(material.map, fail), rgba(material.map));
+    if (material.map) map("map", material.map, rgba(material.map));
     if (material.normalMap) {
-      const normalMap = checked(material.normalMap, fail);
+      const { normalMap } = material;
       const channels = rgba(normalMap);
       if (RG_FORMATS.includes(normalMap.format)) channels[2] = { texture: normalMap, component: "z" };
       map("normalMap", normalMap, channels);
     }
-    if (material.emissiveMap) map("emissiveMap", checked(material.emissiveMap, fail), rgba(material.emissiveMap));
-    // Occlusion from red, roughness from green and metalness from blue, as three reads them, packed into one texture;
-    // a missing map leaves its factor as it is.
+    if (material.emissiveMap) map("emissiveMap", material.emissiveMap, rgba(material.emissiveMap));
+    // Occlusion from red, roughness from green and metalness from blue, as three and glTF read them, packed into one
+    // texture, whose transform and sampling they share; a missing map leaves its factor as it is.
     const { aoMap, roughnessMap, metalnessMap } = material;
     const first = aoMap ?? roughnessMap ?? metalnessMap;
-    if (first) {
-      const transform = transformOf(first),
-        sampling = JSON.stringify([samplerDataOf(first), mipmappedOf(first)]);
-      for (const texture of [aoMap, roughnessMap, metalnessMap])
-        if (
-          texture &&
-          (transformOf(texture).some((v, i) => Math.abs(v - transform[i]) > 1e-6) ||
-            JSON.stringify([samplerDataOf(texture), mipmappedOf(texture)]) !== sampling)
-        )
-          throw fail("transforms or samples its occlusion, roughness and metalness maps differently, which do not pack into one texture");
-      const channel = (texture: Texture | null, component: 0 | 1 | 2): Channel => (texture ? { texture: checked(texture, fail), component } : 1);
-      map("ormMap", first, [channel(aoMap, 0), channel(roughnessMap, 1), channel(metalnessMap, 2), 1]);
-    }
+    const channel = (texture: Texture | null, component: 0 | 1 | 2): Channel => (texture ? { texture, component } : 1);
+    if (first) map("ormMap", first, [channel(aoMap, 0), channel(roughnessMap, 1), channel(metalnessMap, 2), 1]);
     const intensity = material.emissiveIntensity;
     return {
       name: material.name,
-      userData: json(material.userData, fail),
+      userData: structuredClone(material.userData),
       color: [material.color.r, material.color.g, material.color.b],
       opacity: material.opacity,
       roughness: material.roughness,
@@ -215,14 +170,6 @@ export class TableBuilder {
   }
 }
 
-function checked(texture: Texture, fail: (reason: string) => Error): Texture {
-  if ("isCubeTexture" in texture || "isDataArrayTexture" in texture || "isData3DTexture" in texture || "isCompressedArrayTexture" in texture)
-    throw fail(`has texture "${texture.name}", which is not a 2D texture`);
-  if (texture.channel !== 0) throw fail(`reads texture "${texture.name}" from uv channel ${texture.channel}; only the first merges`);
-  sizeOf(texture);
-  return texture;
-}
-
 function sizeOf(texture: Texture): number {
   const image: unknown = texture.image;
   const width = typeof image === "object" && image !== null ? Reflect.get(image, "width") : undefined;
@@ -231,31 +178,3 @@ function sizeOf(texture: Texture): number {
     throw new Error(`@drawcall/mesh: texture "${texture.name}" has no image; the source must resolve once its textures have loaded`);
   return Math.max(width, height);
 }
-
-function transformOf(texture: Texture): MapData["transform"] {
-  if (texture.matrixAutoUpdate) texture.updateMatrix();
-  const e = texture.matrix.elements;
-  return [e[0], e[3], e[6], e[1], e[4], e[7]];
-}
-
-const samplerDataOf = ({ wrapS, wrapT, magFilter, minFilter, anisotropy }: Texture): SamplerData => ({ wrapS, wrapT, magFilter, minFilter, anisotropy });
-
-/** `value` as JSON keeps it, which `userData` must be to go into the table. */
-export function json(value: Record<string, unknown>, fail: (reason: string) => Error): Record<string, unknown> {
-  const plain = (v: unknown): boolean =>
-    v === null ||
-    typeof v === "string" ||
-    typeof v === "boolean" ||
-    (typeof v === "number" && Number.isFinite(v)) ||
-    (Array.isArray(v) && v.every(plain)) ||
-    (typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype && Object.values(v).every(plain));
-  if (!plain(value)) throw fail("has userData that is not plain JSON, which the table keeps");
-  return structuredClone(value);
-}
-
-/**
- * Whether three gives `texture` more than one mip level, which it samples whatever the filter: levels of its own, or
- * ones it generates for an uncompressed texture.
- */
-const mipmappedOf = (texture: Texture): boolean =>
-  texture.mipmaps.length > 0 ? texture.mipmaps.length > 1 : texture.generateMipmaps && !("isCompressedTexture" in texture);

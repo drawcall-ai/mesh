@@ -13,7 +13,8 @@ import { channelsOf, type BakeInput, type Baked, type BakeOutput, type BuiltData
 import { draw } from "./draw.ts";
 import { albedoOf, coverageOf, emissionOf } from "./coverage.ts";
 import { BatchBuilder } from "./batch.ts";
-import { TableBuilder, inTable, json, stateOf } from "./table.ts";
+import { TableBuilder, stateOf } from "./table.ts";
+import { inTable, plainJSON, unstorable } from "../unstorable.ts";
 import { partsOf } from "./parts.ts";
 
 export { capture } from "./capture.ts";
@@ -141,11 +142,10 @@ function keptJSON(material: Material, mesh: string, batch: number): MaterialJSON
     throw new Error(`@drawcall/mesh: "${mesh}" draws with "${name}", a node or shader material that is not standard, which a merged mesh cannot keep`);
   const textures = Object.entries(material).flatMap(([key, value]) => (value instanceof Texture ? [key] : []));
   if (textures.length)
-    throw new Error(
-      `@drawcall/mesh: material "${name}" of "${mesh}" is not one the table holds, such as a physical material with a clear coat, but has ${textures.join(", ")}; only table materials keep textures`,
-    );
+    throw new Error(`@drawcall/mesh: in "${mesh}", ${unstorable(material)}, and has ${textures.join(", ")}; only table materials keep textures`);
   // The table's rule for userData, so that a stored mesh reads it back as built.
-  json(material.userData, (reason) => new Error(`@drawcall/mesh: material "${name}" ${reason}`));
+  if (!plainJSON(material.userData))
+    throw new Error(`@drawcall/mesh: in "${mesh}", material "${name}" has userData that is not plain JSON, which its stored JSON keeps`);
   // A uuid of the batch rather than the material's, which is random, so that the same source stores the same bytes.
   return { ...material.toJSON(), uuid: `@drawcall/mesh kept ${batch}` };
 }

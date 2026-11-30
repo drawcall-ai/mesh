@@ -112,9 +112,13 @@ test("refuses what it cannot merge, naming it", async () => {
   nodes.colorNode = color("#ff0000");
   await expect(merge(new Group().add(new Mesh(new BoxGeometry(), nodes)))).rejects.toThrow(/material "grime" sets colorNode/);
   const basic = new MeshBasicMaterial({ name: "decal", map: checker(4, 1, [0, 0, 0, 255], [255, 255, 255, 255], true) });
-  await expect(merge(new Group().add(new Mesh(new BoxGeometry(), basic)))).rejects.toThrow(/"decal" .* has map; only table materials keep textures/);
+  await expect(merge(new Group().add(new Mesh(new BoxGeometry(), basic)))).rejects.toThrow(
+    /in "Mesh", material "decal" is a MeshBasicMaterial, not a standard material, and has map; only table materials keep textures/,
+  );
   const lacquer = new MeshPhysicalMaterial({ name: "lacquer", clearcoat: 1, map: checker(4, 1, [0, 0, 0, 255], [255, 255, 255, 255], true) });
-  await expect(merge(new Group().add(new Mesh(new BoxGeometry(), lacquer)))).rejects.toThrow(/"lacquer" .* has map; only table materials keep textures/);
+  await expect(merge(new Group().add(new Mesh(new BoxGeometry(), lacquer)))).rejects.toThrow(
+    /in "Mesh", material "lacquer" has the physical features clearcoat, beyond a standard material's, and has map; only table materials keep textures/,
+  );
   await expect(merge(new Group().add(new SkinnedMesh(new BoxGeometry(), basic)))).rejects.toThrow(/skinned or morphed/);
   await expect(merge(new Group().add(new BatchedMesh(1, 24, 36, basic)))).rejects.toThrow(/BatchedMesh/);
   await expect(merge(new Group().add(new Line(new BoxGeometry(), basic)))).rejects.toThrow(/is a Line; only meshes merge/);
