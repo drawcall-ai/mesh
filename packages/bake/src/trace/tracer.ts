@@ -16,20 +16,20 @@ const SHADER = /* wgsl */ `
 struct Params { first: u32, count: u32, reach: f32, offset: f32, lights: u32, near: f32, rays: u32, contact: f32 }
 
 @group(0) @binding(0) var<uniform> params: Params;
-@group(0) @binding(1) var<storage, read> bounds: array<f32>;
-@group(0) @binding(2) var<storage, read> links: array<u32>;
-@group(0) @binding(3) var<storage, read> triangles: array<f32>;
-@group(0) @binding(4) var<storage, read> points: array<f32>;
+// Per node of the BVH eight words, as BVH describes.
+@group(0) @binding(1) var<storage, read> nodes: array<u32>;
+@group(0) @binding(2) var<storage, read> triangles: array<f32>;
+@group(0) @binding(3) var<storage, read> points: array<f32>;
 // Per point three vec4s, as AT describes, -1 in place of the open share inside a solid.
-@group(0) @binding(5) var<storage, read_write> traced: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> traced: array<vec4f>;
 // Per triangle in leaf order two vec4s: its diffuse colour and its coverage, and the radiance it emits; per light four
 // vec4s: position and distance, colour and decay, the way a spot light points and its outer cone's cosine (-2 for a
 // point light), its inner cone's and its size.
-@group(0) @binding(6) var<storage, read> shades: array<vec4f>;
-@group(0) @binding(7) var<storage, read> lights: array<vec4f>;
+@group(0) @binding(5) var<storage, read> shades: array<vec4f>;
+@group(0) @binding(6) var<storage, read> lights: array<vec4f>;
 // Per triangle in leaf order and side, front then back, two vec4s: the lamps' irradiance it gathered and its sky's;
 // and the directions its sky's light leaves for the sky, each weighted by the light.
-@group(0) @binding(8) var<storage, read> gathered: array<vec4f>;
+@group(0) @binding(7) var<storage, read> gathered: array<vec4f>;
 
 fn vertex(t: u32, c: u32) -> vec3f {
   let i = 9u * t + 3u * c;
@@ -38,9 +38,9 @@ fn vertex(t: u32, c: u32) -> vec3f {
 
 // The distance along the ray to node n's box, or a miss as a distance past tmax.
 fn box(n: u32, origin: vec3f, inverse: vec3f, tmax: f32) -> f32 {
-  let i = 6u * n;
-  let a = (vec3f(bounds[i], bounds[i + 1u], bounds[i + 2u]) - origin) * inverse;
-  let b = (vec3f(bounds[i + 3u], bounds[i + 4u], bounds[i + 5u]) - origin) * inverse;
+  let i = 8u * n;
+  let a = (bitcast<vec3f>(vec3u(nodes[i], nodes[i + 1u], nodes[i + 2u])) - origin) * inverse;
+  let b = (bitcast<vec3f>(vec3u(nodes[i + 3u], nodes[i + 4u], nodes[i + 5u])) - origin) * inverse;
   let near = max(max(min(a.x, b.x), min(a.y, b.y)), max(min(a.z, b.z), 0.0));
   let far = min(min(max(a.x, b.x), max(a.y, b.y)), min(max(a.z, b.z), tmax));
   return select(tmax + 1.0, near, near <= far);
@@ -82,17 +82,22 @@ fn nearest(origin: vec3f, direction: vec3f, tmax: f32, ray: vec2u) -> vec3f {
     top -= 1u;
     let n = stack[top];
     if (box(n, origin, inverse, min(best.x, tmax)) > min(best.x, tmax)) { continue; }
-    let count = links[2u * n + 1u];
-    if (count > 0u) {
-      let first = links[2u * n];
-      for (var t = first; t < first + count; t++) {
+    let link = nodes[8u * n + 6u];
+    let info = nodes[8u * n + 7u];
+    if ((info >> 16u) == 0xffffu) {
+      for (var t = link; t < link + (info & 0xffffu); t++) {
         let hit = triangle(t, origin, direction, tmax);
+        if (hit.x > best.x) { continue; }
         // The back of a double-sided triangle is in view, not the inside of a solid.
-        if (hit.x < best.x && stops(t, ray)) { best = vec3f(hit.x, select(0.0, hit.y, shades[2u * t].w > 0.0), bitcast<f32>(t)); }
+        let back = select(0.0, hit.y, shades[2u * t].w > 0.0);
+        // Of coincident triangles, such as a face and its reverse, the one in view.
+        if ((hit.x < best.x || back < best.y) && stops(t, ray)) { best = vec3f(hit.x, back, bitcast<f32>(t)); }
       }
     } else {
-      stack[top] = links[2u * n];
-      stack[top + 1u] = n + 1u;
+      // The nearer child along the split axis on top, so that its hits cull the farther one's.
+      let leftFirst = direction[info] >= 0.0;
+      stack[top] = select(n + 1u, n + link, leftFirst);
+      stack[top + 1u] = select(n + link, n + 1u, leftFirst);
       top += 2u;
     }
   }
@@ -273,7 +278,7 @@ export interface Tracing {
 export class Tracer {
   private readonly pipeline: GPUComputePipeline;
   private readonly bvh: BVH;
-  /** The BVH's bounds, links and triangles, the triangles' colours, coverage and emission, the lights, and the light gathered. */
+  /** The BVH's nodes and triangles, the triangles' colours, coverage and emission, the lights, and the light gathered. */
   private readonly scene: GPUBuffer[];
   /** The occluders' mean diffuse colour by area, red, green and blue, and grey, at most 0.9. */
   private readonly reflectance: number[];
@@ -295,7 +300,7 @@ export class Tracer {
       ...[...position, distance, ...color, decay],
       ...[...direction, cone[0], cone[1], size ?? lamp, 0, 0],
     ]);
-    const buffers = [bvh.bounds, bvh.links, bvh.triangles, shades, Float32Array.from(lit), new Float32Array(bvh.order.length * 16)];
+    const buffers = [bvh.nodes, bvh.triangles, shades, Float32Array.from(lit), new Float32Array(bvh.order.length * 16)];
     this.scene = buffers.map((data) => {
       // A binding of vec4s takes at least 16 bytes, so a scene without occluders or lights binds zeros.
       const buffer = device.createBuffer({ size: Math.max(16, data.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -353,7 +358,7 @@ export class Tracer {
         ];
         values.forEach((value, k) => (gathered[8 * i + k] = value + (last ? (value - gathered[8 * i + k]) * rest[k] : 0)));
       });
-      this.device.queue.writeBuffer(this.scene[5], 0, gathered);
+      this.device.queue.writeBuffer(this.scene[4], 0, gathered);
     }
   }
 
@@ -382,10 +387,10 @@ export class Tracer {
     const params = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     try {
       device.queue.writeBuffer(input, 0, points);
-      const [bounds, links, triangles, shades, lights, gathered] = this.scene;
+      const [nodes, triangles, shades, lights, gathered] = this.scene;
       const group = device.createBindGroup({
         layout: this.pipeline.getBindGroupLayout(0),
-        entries: [params, bounds, links, triangles, input, output, shades, lights, gathered].map((buffer, binding) => ({
+        entries: [params, nodes, triangles, input, output, shades, lights, gathered].map((buffer, binding) => ({
           binding,
           resource: { buffer },
         })),

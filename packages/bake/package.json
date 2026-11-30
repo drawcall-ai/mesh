@@ -13,7 +13,8 @@
     "xatlas": "node scripts/xatlas.js"
   },
   "dependencies": {
-    "@drawcall/merge": "workspace:*"
+    "@drawcall/merge": "workspace:*",
+    "three-mesh-bvh": "0.10.0"
   },
   "peerDependencies": {
     "three": ">=0.187.0 <0.188.0"
