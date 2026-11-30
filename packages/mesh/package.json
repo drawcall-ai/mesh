@@ -46,13 +46,13 @@
     "sharp": "0.35.5"
   },
   "peerDependencies": {
-    "@drawcall/cache": "^0.9.0",
+    "@drawcall/cache": "^0.10.1",
     "three": ">=0.187.0 <0.188.0"
   },
   "devDependencies": {
     "@drawcall/bake": "workspace:*",
     "@drawcall/bindless": "workspace:*",
-    "@drawcall/cache": "^0.9.0",
+    "@drawcall/cache": "^0.10.1",
     "@drawcall/merge": "workspace:*",
     "@drawcall/mesh": "link:",
     "@types/node": "^24.13.6",
