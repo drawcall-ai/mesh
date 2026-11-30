@@ -22,9 +22,10 @@ const WIDTH = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 } as const;
  * Builds a merged mesh's glTF by hand rather than through a glTF library, which picks meshoptimizer's filters and bit
  * depths for itself, writes no interleaved views, and writes EXT_meshopt_compression rather than KHR_meshopt_compression:
  * it stores vertex arrays at bit depths of its own choosing (see `Encoding`), a vertex's baked values in one view, and
- * the image files of what was baked in buffer views that DRAWCALL_merged names. Its binary file holds the compressed buffer views and those
- * image files; the uncompressed views live in a fallback buffer of no bytes, as KHR_meshopt_compression lays them out.
- * Every index it returns is that of the object it added. meshoptimizer's encoder and decoder must be ready.
+ * the image files of what was baked in buffer views that DRAWCALL_merged names. Its binary file holds the compressed
+ * buffer views and those image files; the uncompressed views live in a fallback buffer of no bytes, as
+ * KHR_meshopt_compression lays them out. Every index it returns is that of the object it added. meshoptimizer's encoder
+ * and decoder must be ready.
  */
 export class GltfWriter {
   private readonly bufferViews: MergedGltf["bufferViews"] = [];

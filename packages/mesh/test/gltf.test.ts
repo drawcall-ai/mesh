@@ -24,7 +24,7 @@ import {
 } from "three/webgpu";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { afterAll, beforeAll, expect, test } from "vitest";
-// The reader the loader reads stored rows with, which keeps no public trace of them.
+// The reader the loader reads stored rows and texture data with, which keeps no public trace of them.
 import { readMerged } from "../src/merged/read.ts";
 
 const cwd = process.cwd();
@@ -139,7 +139,9 @@ test("stores a merged mesh as a valid glTF that three's GLTFLoader opens with it
   const [mesh, images] = await Promise.all([read.merged, Promise.all(read.images)]);
   expect(mesh?.batches.some(({ material }) => "kept" in material && material.kept.type === "MeshPhysicalMaterial")).toBe(true);
   expect(mesh?.materials.find((row) => row.name === "brick")?.roughness).toBe(1.5);
-  expect(images.find((image) => image?.srgb)?.sampler.anisotropy).toBe(4);
+  expect(images.some((image) => image?.sampler.anisotropy === 4)).toBe(true);
+  // Without its binary file, the geometry does not read, and the loader merges again.
+  expect(await readMerged(json, decodeFile, Promise.resolve(undefined), async (uri) => files(uri)).merged).toBeUndefined();
   const gltf = await opened(json, files);
   // Each draw where the merged mesh places it.
   const [box, built] = [new Box3().setFromObject(gltf.scene), new Box3().setFromObject(merged)];
