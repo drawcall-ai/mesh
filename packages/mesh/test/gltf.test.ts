@@ -140,8 +140,6 @@ test("stores a merged mesh as a valid glTF that three's GLTFLoader opens with it
   expect(mesh?.batches.some(({ material }) => "kept" in material && material.kept.type === "MeshPhysicalMaterial")).toBe(true);
   expect(mesh?.materials.find((row) => row.name === "brick")?.roughness).toBe(1.5);
   expect(images.some((image) => image?.sampler.anisotropy === 4)).toBe(true);
-  // Without its binary file, the geometry does not read, and the loader merges again.
-  expect(await readMerged(json, decodeFile, Promise.resolve(undefined), async (uri) => files(uri)).merged).toBeUndefined();
   const gltf = await opened(json, files);
   // Each draw where the merged mesh places it.
   const [box, built] = [new Box3().setFromObject(gltf.scene), new Box3().setFromObject(merged)];
@@ -158,7 +156,7 @@ test("stores a merged mesh as a valid glTF that three's GLTFLoader opens with it
   expect(named.brick.emissiveIntensity).toBeCloseTo(2.7);
 });
 
-test("fails once, without an unhandled rejection, where a stored binary file is damaged", async () => {
+test("fails once, without an unhandled rejection, where a stored binary file is damaged, and merges again where it is missing", async () => {
   const cache = join(directory, "public/_cache");
   // The gzip-compressed binary file cut in half.
   const entry = (await stored()).find(([, bytes]) => isGzip(bytes));
@@ -174,4 +172,6 @@ test("fails once, without an unhandled rejection, where a stored binary file is 
   // Cut inside the cache's own header, which fails its load while the JSON's is under way.
   await writeFile(join(cache, binary), new Uint8Array(2));
   await expect(load()).rejects.toThrow(/truncated/);
+  await rm(join(cache, binary));
+  await expect(load()).rejects.toThrow(/built again/);
 });
