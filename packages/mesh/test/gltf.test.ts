@@ -27,7 +27,6 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { afterAll, beforeAll, expect, test } from "vitest";
 // The reader the loader reads stored rows with, which keeps no public trace of them.
 import { readMerged } from "../src/merged/read.ts";
-import type { MergedGltf } from "../src/merged/schema.ts";
 
 const cwd = process.cwd();
 let directory = "";
@@ -86,11 +85,11 @@ async function opened(file: Uint8Array, files: (uri: string) => Uint8Array) {
   }
 }
 
-/** `texture`'s uv transform as three draws it, `Matrix3.elements` 0, 3, 6 and 1, 4, 7. */
+/** `texture`'s uv transform as three draws it, `Matrix3.elements` 0, 3, 6 and 1, 4, 7, each -0 as the +0 JSON keeps. */
 function transformOf(texture: Texture): number[] {
   texture.updateMatrix();
   const e = texture.matrix.elements;
-  return [e[0], e[3], e[6], e[1], e[4], e[7]];
+  return [e[0], e[3], e[6], e[1], e[4], e[7]].map((v) => v + 0);
 }
 
 /** A texture rotated with unequal and mirrored repeats, which KHR_texture_transform's order applies differently from three's. */
@@ -119,9 +118,6 @@ function scene(): Group {
   const glass = new Mesh(new PlaneGeometry(1, 1).translate(1, 0.5, 0), new MeshPhysicalMaterial({ name: "glass", transmission: 1, transparent: true }));
   const normalMap = new DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
   normalMap.needsUpdate = true;
-  // An unrotated matrix set by hand, whose +0 three's formula reads back as -0.
-  normalMap.matrixAutoUpdate = false;
-  normalMap.matrix.set(2, 0, 0, 0, 3, 0, 0, 0, 1);
   const tiles = new Mesh(
     new BoxGeometry(0.5, 0.1, 0.5).translate(-1, 0.05, 0),
     new MeshStandardMaterial({ name: "tiles", map: turned(), normalMap, normalScale: new Vector2(1, -1) }),
@@ -140,8 +136,8 @@ test("stores a merged mesh as a valid glTF that three's GLTFLoader opens with it
   const [gzipped] = entries.filter(isGzip);
   const files = await filesOf(new Uint8Array(gunzipSync(gzipped)));
   expect(await errors(json, files)).toEqual([]);
-  // The rows read back exactly as built: a roughness beyond glTF's range, emission brighter than 1, an unequal normal
-  // scale, shadow flags, and the turned texture's transform.
+  // The rows read back as built, with what glTF materials hold only approximately: a roughness beyond glTF's range,
+  // emission brighter than 1, an unequal normal scale, and the turned texture's transform.
   const decodeFile = async (file: Uint8Array) => new Uint8Array(await sharp(file).ensureAlpha().raw().toBuffer());
   const read = await readMerged(json, decodeFile, Promise.resolve(gzipped), async () => undefined).merged;
   const rows = read?.materials;
@@ -154,16 +150,10 @@ test("stores a merged mesh as a valid glTF that three's GLTFLoader opens with it
   expect(rows?.find((row) => row.name === "tiles")).toMatchObject({
     castShadow: true,
     normalScale: [1, -1],
-    maps: { map: { transform: transformOf(turned()) }, normalMap: { transform: [2, 0, 0, 0, 3, 0] } },
+    maps: { map: { transform: transformOf(turned()) } },
   });
-  // Without its binary file, the geometry and the single-colour textures it holds do not read, and the mesh merges again.
-  const webpFile = entries.find((bytes) => new TextDecoder().decode(bytes.subarray(0, 4)) === "RIFF");
-  const missing = readMerged(json, decodeFile, Promise.resolve(undefined), async () => webpFile);
-  expect(await missing.merged).toBeUndefined();
-  const document: MergedGltf = JSON.parse(new TextDecoder().decode(json));
-  const embedded = (document.textures ?? []).map(({ extensions }) => document.images?.[extensions.EXT_texture_webp.source].bufferView !== undefined);
-  expect(embedded.filter(Boolean)).toHaveLength(1);
-  expect((await Promise.all(missing.images)).map((image) => image === undefined)).toEqual(embedded);
+  // Without its binary file, the geometry does not read, and the mesh merges again.
+  expect(await readMerged(json, decodeFile, Promise.resolve(undefined), async () => undefined).merged).toBeUndefined();
   const gltf = await opened(json, files);
   // Each draw where the merged mesh places it.
   const [box, built] = [new Box3().setFromObject(gltf.scene), new Box3().setFromObject(merged)];
@@ -182,7 +172,7 @@ test("stores a merged mesh as a valid glTF that three's GLTFLoader opens with it
 
 test("fails once, without an unhandled rejection, where a stored binary file is damaged", async () => {
   const cache = join(directory, "public/_cache");
-  // The gzip-compressed binary file, which holds the single-colour textures too, cut in half.
+  // The gzip-compressed binary file cut in half.
   const entry = (await stored()).find(([, bytes]) => isGzip(bytes));
   if (!entry) throw new Error("no binary file was stored");
   const [binary, bytes] = entry;

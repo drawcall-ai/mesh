@@ -1,6 +1,5 @@
-import { SRGB, SLOTS, type DrawnBatch, type MaterialData, type MergedData, type TextureImage } from "@drawcall/merge";
+import type { DrawnBatch, MergedData, TextureImage } from "@drawcall/merge";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
-import { samplerOfGltf, standardOfGltf } from "./material.ts";
 import { decodeHalves, decodeMaps } from "./pixels.ts";
 import { ATTRIBUTES, BAKED, EXTENSION, MESHOPT, type DecodeFile, type MergedGltf } from "./schema.ts";
 
@@ -9,8 +8,8 @@ type LoadUri = (uri: string) => Promise<Uint8Array | undefined>;
 
 /**
  * The merged mesh of the glTF JSON `writeMerged` wrote, whose binary file, gzip-compressed, `gzipped` gives and whose
- * other files `load` loads, every one at once: all but its textures, decoded as `merged` resolves, and each texture as
- * its image file arrives and decodes; each undefined where its file is missing, the binary file included.
+ * textures' image files `load` loads, every one at once: all but its textures, decoded as `merged` resolves, and each
+ * texture as its image file arrives and decodes; each undefined where its file is missing.
  */
 export function readMerged(
   file: Uint8Array,
@@ -21,24 +20,10 @@ export function readMerged(
   // The entry's version names the layout `writeMerged` writes.
   const json: MergedGltf = JSON.parse(new TextDecoder().decode(file));
   const bin = gzipped.then((file) => file && gunzip(file));
-  /** Image `index`'s file, at its URI or in the binary file, undefined where it is missing. */
-  const imageOf = async (index: number) => {
-    const image = (json.images ?? [])[index];
-    if (image.uri !== undefined) return load(image.uri);
-    const bytes = await bin;
-    return bytes && viewOf(json, bytes, image.bufferView);
-  };
-  const materials = (json.materials ?? []).map((material): MaterialData => {
-    const { castShadow, receiveShadow, values } = material.extensions[EXTENSION];
-    return { ...standardOfGltf(material), ...values, castShadow, receiveShadow };
-  });
-  // glTF tells colour from data by the slot a texture is read in.
-  const srgb = new Set(materials.flatMap(({ maps }) => SLOTS.flatMap((slot) => (SRGB[slot] && maps[slot] ? [maps[slot].texture] : []))));
-  const images = (json.textures ?? []).map(async (texture, index): Promise<TextureImage | undefined> => {
-    const { width, height, levels, opaque } = texture.extensions[EXTENSION];
-    const sampler = samplerOfGltf((json.samplers ?? [])[texture.sampler]);
-    const bytes = await imageOf(texture.extensions.EXT_texture_webp.source);
-    return bytes && { name: texture.name, srgb: srgb.has(index), width, height, sampler, levels, opaque, pixels: await decodeFile(bytes) };
+  const materials = (json.materials ?? []).map((material) => material.extensions[EXTENSION]);
+  const images = (json.textures ?? []).map(async (texture): Promise<TextureImage | undefined> => {
+    const bytes = await load((json.images ?? [])[texture.extensions.EXT_texture_webp.source].uri);
+    return bytes && { ...texture.extensions[EXTENSION], pixels: await decodeFile(bytes) };
   });
   const merged = (async () => {
     const bytes = await bin;

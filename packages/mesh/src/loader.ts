@@ -99,8 +99,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
           ),
         ),
       );
-    // Every promise awaited at once, so that each has a handler from the start and the first failure fails the load: a
-    // damaged binary file fails the geometry and the textures it holds alike.
+    // Every promise awaited at once, so that each has a handler from the start and the first failure fails the load.
     const [stored, cachedTextures] = await Promise.all([read?.merged, reading, ...(read?.images ?? [])]);
     const textures = cachedTextures?.filter((texture) => texture !== undefined);
     // A cache missing the mesh's JSON, its binary file or some of its textures merges it again.
@@ -151,7 +150,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** The entry of what `dependencies` derive, by name. Bump the version when the build, the bake or a stored layout changes. */
   private entry(dependencies: Record<string, Value>): CacheEntry {
     return new CacheEntry({
-      version: "@drawcall/mesh@21",
+      version: "@drawcall/mesh@22",
       basePath: this.options.basePath,
       dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, { value }])),
     });

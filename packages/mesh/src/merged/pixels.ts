@@ -56,17 +56,18 @@ export async function encodeHalves(texels: Uint16Array, width: number, height: n
   return encodeFile(image, width, height * 2, "exact");
 }
 
+/** The half float of each exponent and mantissa `encodeHalves` writes, by exponent << 8 | mantissa. */
+const HALVES = Uint16Array.from({ length: 1 << 16 }, (_, i) => DataUtils.toHalfFloat(Math.min(65504, ((i & 255) / 255) * 2 ** ((i >> 8) - 128))));
+
 /** The RGBA half floats of an image file `encodeHalves` wrote, alpha 1. */
 export async function decodeHalves(file: Uint8Array, decodeFile: DecodeFile): Promise<Uint16Array<ArrayBuffer>> {
   const image = pixelsOf(await decodeFile(file));
   const count = image.length / 8;
-  // Each half float by its exponent and mantissa.
-  const halves = Uint16Array.from({ length: 1 << 16 }, (_, i) => DataUtils.toHalfFloat(Math.min(65504, ((i & 255) / 255) * 2 ** ((i >> 8) - 128))));
   const one = DataUtils.toHalfFloat(1);
   const texels = new Uint16Array(count * 4);
   for (let t = 0; t < count; t++) {
     const exponent = image[4 * (count + t)] << 8;
-    for (let k = 0; k < 3; k++) texels[4 * t + k] = halves[exponent | image[4 * t + k]];
+    for (let k = 0; k < 3; k++) texels[4 * t + k] = HALVES[exponent | image[4 * t + k]];
     texels[4 * t + 3] = one;
   }
   return texels;
