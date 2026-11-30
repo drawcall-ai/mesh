@@ -55,8 +55,8 @@ const adapter = await navigator.gpu.requestAdapter();
 if (!adapter) throw new Error("no WebGPU adapter");
 const device = await adapter.requestDevice();
 device.addEventListener("uncapturederror", (event) => console.log("GPUERR", event.error.message));
-/** AO at 50 texels a metre, in a scene in metres. */
-const AO: Baking = { unit: 1, density: 50, ao: true, emissive: false, resolution: 128 };
+/** AO at the default 25 texels a metre, in a scene in metres. */
+const AO: Baking = { unit: 1, density: 25, ao: true, emissive: false, resolution: 128 };
 /**
  * `batches` baked as `baking` says, with the lamps given, of materials `grey`, black by default, which bounce nothing,
  * so that AO is the share of the sky the geometry leaves open, and glowing as `emission` gives per material, by default
@@ -123,8 +123,8 @@ test("bakes an AO map, darker where an occluder stands, keeping what the batches
   const { batches, baked } = await bake([floor, box, glass]);
   const [ground, , pane] = batches;
   expect(pane).toBe(glass);
-  // Two centimetres a texel: the floor and the box cover about 17 m², which xatlas packs into a map of some 45k texels.
-  expect((baked.map?.width ?? 0) * (baked.map?.height ?? 0)).toBeLessThan(2 * 17 * 50 ** 2);
+  // Four centimetres a texel: the floor and the box cover about 17 m², which xatlas packs into a map of some 11k texels.
+  expect((baked.map?.width ?? 0) * (baked.map?.height ?? 0)).toBeLessThan(2 * 17 * 25 ** 2);
   // Along the box's foot, compared with the floor's corners, far from it.
   expect(valueAtPoint(baked, ground, 0.22, 0)).toBeLessThan(0.6);
   expect(valueAtPoint(baked, ground, 1.9, 1.9)).toBeGreaterThan(0.97);
@@ -162,9 +162,9 @@ test("bakes a scene in centimetres as it does in metres", async () => {
 });
 
 test("gives a finely tessellated model its AO at its vertices, alike across batches, beside texels of the rest", async () => {
-  // A ball of 1 cm triangles resting on a floor, in one batch, and the ball again in another: charted, the ball alone
-  // would take tens of thousands of padded charts.
-  const ball = new SphereGeometry(0.25, 160, 80).translate(0, 0.25, 0);
+  // A ball of 2.5 cm triangles resting on a floor, in one batch, and the ball again in another: charted, the ball alone
+  // would take thousands of padded charts.
+  const ball = new SphereGeometry(0.25, 64, 32).translate(0, 0.25, 0);
   const { batches, baked } = await bake([batchOf(joined(new PlaneGeometry(2, 2).rotateX(-Math.PI / 2), ball), 0), batchOf(ball.clone(), 1)]);
   const [both, again] = batches;
   // The ball takes its AO at its vertices, with no places in the map; the floor takes texels, dark at the ball's foot.

@@ -238,8 +238,11 @@ test("reflects its probes in a clone and in instanced copies, placed and turned"
 
 test("binds one texture for every reflection probe's cubemap, more than a shader's 16", async () => {
   const room = new Group().add(new Mesh(new BoxGeometry(), new MeshStandardMaterial()));
-  for (let i = 0; i < 20; i++) room.add(new ReflectionProbe(new Box3(new Vector3(i, 0, 0), new Vector3(i + 1, 1, 1))));
-  const merged = await merge(room);
+  for (let i = 0; i < 17; i++) room.add(new ReflectionProbe(new Box3(new Vector3(i, 0, 0), new Vector3(i + 1, 1, 1))));
+  // Their cubemaps as though captured, a texel a face: what is bound matters here, not what is in it.
+  const built = await build(room, renderer);
+  const probes = built.probes && { ...built.probes, faces: { size: 1, skip: 0, lods: 0, levels: built.probes.boxes.map(() => [new Uint16Array(12 * 4)]) } };
+  const merged = new MergedMesh({ ...built, probes, format, textures: blank(built.images) });
   const device = deviceOf(renderer);
   device.pushErrorScope("validation");
   await renderer.compileAsync(new Scene().add(merged), new PerspectiveCamera());

@@ -6,7 +6,11 @@ on:
       - "v*"
 
 jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+
   publish:
+    needs: check
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -20,11 +24,7 @@ jobs:
           registry-url: https://registry.npmjs.org/
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Install browser and software GPU
-        run: |
-          pnpm --filter @drawcall/merge exec playwright install --with-deps chromium-headless-shell
-          sudo apt-get install -y mesa-vulkan-drivers
-      - run: pnpm check
+      - run: pnpm --filter @drawcall/mesh build
       - name: Set release version
         env:
           RELEASE_TAG: ${{ github.ref_name }}

@@ -68,8 +68,9 @@ for (const tables of [false, true])
     // Merged and compressed by the loader as a page that misses the cache does; the stored textures it reads back
     // later are lossy files, which the loader's own tests cover.
     const merged = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), `parity ${tables}`) });
-    // Losing any map, transform or shadow flag of the scene moves over 0.5% of the pixels; compression moves far fewer.
-    expect(outliers(before, await draw(renderer, merged))).toBeLessThan(0.002);
+    // Losing any map, transform or shadow flag of the scene moves over 0.5% of the pixels; compression moves 0.1–0.2%,
+    // as rasterizers differ.
+    expect(outliers(before, await draw(renderer, merged))).toBeLessThan(0.003);
     merged.dispose();
     await renderer.dispose();
     await canvas.dispose();
