@@ -110,7 +110,7 @@ export class GltfWriter {
    */
   texture(image: number, extension: TextureExtension): number {
     const sampler = this.samplers.push(gltfSamplerOf(extension.sampler)) - 1;
-    return this.textures.push({ name: extension.name, sampler, extensions: { EXT_texture_webp: { source: image }, [EXTENSION]: extension } }) - 1;
+    return this.textures.push({ sampler, extensions: { EXT_texture_webp: { source: image }, [EXTENSION]: extension } }) - 1;
   }
 
   /** Table row `row` as `gltfMaterialOf` writes it, with its sides and blending, and whole in DRAWCALL_merged. */

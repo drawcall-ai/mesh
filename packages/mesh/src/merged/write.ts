@@ -1,10 +1,9 @@
-import { rebatch, type BatchData, type BuiltData } from "@drawcall/merge";
+import { rebatch, type BakedMaps, type BatchData, type BuiltData } from "@drawcall/merge";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { MeshoptEncoder } from "meshoptimizer/encoder";
 import { gzipSync } from "node:zlib";
-import { DoubleSide } from "three/webgpu";
+import { DataUtils, DoubleSide } from "three/webgpu";
 import { GltfWriter } from "./gltf.ts";
-import { encodeHalves, encodeMaps } from "./pixels.ts";
 import { ATTRIBUTES, BAKED, BAKED_VALUES, BIN, COMPONENT, EXTENSION, type EncodeFile, type GltfMaterial, type RootExtension } from "./schema.ts";
 
 /** A merged mesh as written: its glTF's JSON and the files it names by URI, stored beside it. */
@@ -67,6 +66,43 @@ async function encodeProbes({ boxes, positions, faces }: NonNullable<BuiltData["
     ),
   );
   return { probes: { boxes, positions, size: faces.size, skip: faces.skip, lods: faces.lods }, levels };
+}
+
+/**
+ * The baked maps' light and occlusion as a lossless image file, a texel's six bytes in two opaque pixels, as browsers
+ * decode them exactly: `height` rows of the first three bytes of its RGB9E5 light, then as many of its last and its
+ * occlusion's half float, low byte first, each 0 where it was not baked.
+ */
+export async function encodeMaps({ width, height, light, occlusion }: BakedMaps, encodeFile: EncodeFile): Promise<Uint8Array> {
+  const count = width * height;
+  const image = new Uint8Array(count * 8).fill(255);
+  for (let t = 0; t < count; t++) {
+    const [word, half] = [light?.[t] ?? 0, occlusion?.[t] ?? 0];
+    image.set([word & 255, (word >>> 8) & 255, (word >>> 16) & 255], 4 * t);
+    image.set([word >>> 24, half & 255, half >>> 8], 4 * (count + t));
+  }
+  return encodeFile(image, width, height * 2, "exact");
+}
+
+/**
+ * RGBA half floats, `width`×`height`, as a lossless image file of shared exponents, as Radiance's RGBE, alpha left
+ * out: `height` rows of the red, green and blue mantissas, then as many of their exponent, a byte each, every texel
+ * opaque, as browsers decode it exactly. A value is its mantissa / 255 times 2 to its exponent less 128.
+ */
+export async function encodeHalves(texels: Uint16Array, width: number, height: number, encodeFile: EncodeFile): Promise<Uint8Array> {
+  const count = width * height;
+  const image = new Uint8Array(count * 8).fill(255);
+  for (let t = 0; t < count; t++) {
+    const rgb = Array.from(texels.subarray(4 * t, 4 * t + 3), DataUtils.fromHalfFloat);
+    const max = Math.max(...rgb);
+    const exponent = max >= 2 ** -100 ? Math.floor(Math.log2(max)) + 1 : -128;
+    image.set(
+      rgb.map((value) => Math.min(255, Math.max(0, Math.round((value / 2 ** exponent) * 255)))),
+      4 * t,
+    );
+    image.set([exponent + 128, 0, 0], 4 * (count + t));
+  }
+  return encodeFile(image, width, height * 2, "exact");
 }
 
 /** `batch` as a node and mesh: a primitive per material of its table, or one of no glTF material for a kept one. */

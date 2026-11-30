@@ -1,25 +1,9 @@
 import type { Baked, BakedMaps } from "@drawcall/merge";
 import { DataUtils } from "three/webgpu";
-import type { DecodeFile, EncodeFile } from "./schema.ts";
+import type { DecodeFile } from "./schema.ts";
 
-// The image files of what a merged mesh baked, which hold floats in lossless 8-bit texels, as browsers decode them
-// exactly.
-
-/**
- * The baked maps' light and occlusion as a lossless image file, a texel's six bytes in two opaque pixels, as browsers
- * decode them exactly: `height` rows of the first three bytes of its RGB9E5 light, then as many of its last and its
- * occlusion's half float, low byte first, each 0 where it was not baked.
- */
-export async function encodeMaps({ width, height, light, occlusion }: BakedMaps, encodeFile: EncodeFile): Promise<Uint8Array> {
-  const count = width * height;
-  const image = new Uint8Array(count * 8).fill(255);
-  for (let t = 0; t < count; t++) {
-    const [word, half] = [light?.[t] ?? 0, occlusion?.[t] ?? 0];
-    image.set([word & 255, (word >>> 8) & 255, (word >>> 16) & 255], 4 * t);
-    image.set([word >>> 24, half & 255, half >>> 8], 4 * (count + t));
-  }
-  return encodeFile(image, width, height * 2, "exact");
-}
+// The floats of what a merged mesh baked from the lossless image files `writeMerged` stores them in, as browsers decode
+// them exactly.
 
 /** The light and occlusion of an image file `encodeMaps` wrote, those `baked`. */
 export async function decodeMaps(file: Uint8Array, baked: Omit<Baked, "maps">, decodeFile: DecodeFile): Promise<Pick<BakedMaps, "light" | "occlusion">> {
@@ -33,27 +17,6 @@ export async function decodeMaps(file: Uint8Array, baked: Omit<Baked, "maps">, d
     if (occlusion) occlusion[t] = image[b + 1] | (image[b + 2] << 8);
   }
   return { light, occlusion };
-}
-
-/**
- * RGBA half floats, `width`×`height`, as a lossless image file of shared exponents, as Radiance's RGBE, alpha left
- * out: `height` rows of the red, green and blue mantissas, then as many of their exponent, a byte each, every texel
- * opaque, as browsers decode it exactly. A value is its mantissa / 255 times 2 to its exponent less 128.
- */
-export async function encodeHalves(texels: Uint16Array, width: number, height: number, encodeFile: EncodeFile): Promise<Uint8Array> {
-  const count = width * height;
-  const image = new Uint8Array(count * 8).fill(255);
-  for (let t = 0; t < count; t++) {
-    const rgb = Array.from(texels.subarray(4 * t, 4 * t + 3), DataUtils.fromHalfFloat);
-    const max = Math.max(...rgb);
-    const exponent = max >= 2 ** -100 ? Math.floor(Math.log2(max)) + 1 : -128;
-    image.set(
-      rgb.map((value) => Math.min(255, Math.max(0, Math.round((value / 2 ** exponent) * 255)))),
-      4 * t,
-    );
-    image.set([exponent + 128, 0, 0], 4 * (count + t));
-  }
-  return encodeFile(image, width, height * 2, "exact");
 }
 
 /** The half float of each exponent and mantissa `encodeHalves` writes, by exponent << 8 | mantissa, built when first read. */

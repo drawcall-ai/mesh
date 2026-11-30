@@ -125,7 +125,7 @@ export interface MergedGltf {
     extensions: { [EXTENSION]: BatchMaterial };
   }[];
   materials?: (GltfMaterial & { extensions: NonNullable<GltfMaterial["extensions"]> & { [EXTENSION]: MaterialData } })[];
-  textures?: { name: string; sampler: number; extensions: { EXT_texture_webp: { source: number }; [EXTENSION]: TextureExtension } }[];
+  textures?: { sampler: number; extensions: { EXT_texture_webp: { source: number }; [EXTENSION]: TextureExtension } }[];
   samplers?: GltfSampler[];
   images?: { uri: string }[];
   accessors: GltfAccessor[];

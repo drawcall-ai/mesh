@@ -20,7 +20,6 @@ import {
   PointLight,
   SRGBColorSpace,
   Texture,
-  Vector2,
   Vector3,
 } from "three/webgpu";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -119,11 +118,7 @@ function scene(): Group {
   const glass = new Mesh(new PlaneGeometry(1, 1).translate(1, 0.5, 0), new MeshPhysicalMaterial({ name: "glass", transmission: 1, transparent: true }));
   const normalMap = new DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
   normalMap.needsUpdate = true;
-  const tiles = new Mesh(
-    new BoxGeometry(0.5, 0.1, 0.5).translate(-1, 0.05, 0),
-    new MeshStandardMaterial({ name: "tiles", map: turned(), normalMap, normalScale: new Vector2(1, -1) }),
-  );
-  tiles.castShadow = true;
+  const tiles = new Mesh(new BoxGeometry(0.5, 0.1, 0.5).translate(-1, 0.05, 0), new MeshStandardMaterial({ name: "tiles", map: turned(), normalMap }));
   const lamp = new PointLight("white", 2, 0, 2);
   lamp.position.set(1, 1.5, 0);
   return new Group().add(ground, box, glass, tiles, lamp, new ReflectionProbe(new Box3(new Vector3(-2, 0, -2), new Vector3(2, 2, 2))));
