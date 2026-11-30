@@ -73,7 +73,7 @@ async function encodeProbes({ boxes, positions, faces }: NonNullable<BuiltData["
  * decode them exactly: `height` rows of the first three bytes of its RGB9E5 light, then as many of its last and its
  * occlusion's half float, low byte first, each 0 where it was not baked.
  */
-export async function encodeMaps({ width, height, light, occlusion }: BakedMaps, encodeFile: EncodeFile): Promise<Uint8Array> {
+async function encodeMaps({ width, height, light, occlusion }: BakedMaps, encodeFile: EncodeFile): Promise<Uint8Array> {
   const count = width * height;
   const image = new Uint8Array(count * 8).fill(255);
   for (let t = 0; t < count; t++) {
@@ -89,7 +89,7 @@ export async function encodeMaps({ width, height, light, occlusion }: BakedMaps,
  * out: `height` rows of the red, green and blue mantissas, then as many of their exponent, a byte each, every texel
  * opaque, as browsers decode it exactly. A value is its mantissa / 255 times 2 to its exponent less 128.
  */
-export async function encodeHalves(texels: Uint16Array, width: number, height: number, encodeFile: EncodeFile): Promise<Uint8Array> {
+async function encodeHalves(texels: Uint16Array, width: number, height: number, encodeFile: EncodeFile): Promise<Uint8Array> {
   const count = width * height;
   const image = new Uint8Array(count * 8).fill(255);
   for (let t = 0; t < count; t++) {

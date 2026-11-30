@@ -101,8 +101,8 @@ function turned(): DataTexture {
 }
 
 /**
- * A box of an anisotropic colour texture, rougher than glTF's range, and tiles of a turned texture on a ground, a transmissive glass kept as
- * it is, a lamp and a probe.
+ * A box of an anisotropic colour texture, rougher than glTF's range, and tiles of a turned texture on a ground, a
+ * transmissive glass kept as it is, a lamp and a probe.
  */
 function scene(): Group {
   const map = new DataTexture(new Uint8Array([200, 80, 60, 255, 120, 40, 30, 255, 120, 40, 30, 255, 200, 80, 60, 255]), 2, 2);
