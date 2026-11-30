@@ -1,15 +1,15 @@
-import type { BatchMaterial, Probes, StandardData } from "@drawcall/merge";
+import type { BatchMaterial, MaterialData, Probes, TextureImage } from "@drawcall/merge";
 
 // A merged mesh as a glTF of separate files: its JSON, the binary file `BIN` of its geometry and what was baked,
-// gzip-compressed, and a WebP file per texture of more than one colour. Its batches are glTF meshes, its table's rows
-// glTF materials and its textures WebP glTF textures, with what only a merged mesh has in the DRAWCALL_merged
-// extension, which these types lay out:
+// gzip-compressed, and a WebP file per texture. Its batches are glTF meshes, its table's rows glTF materials and its
+// textures WebP glTF textures, which viewers draw; what a merged mesh reads back is in the DRAWCALL_merged extension,
+// which these types lay out:
 //
 // - on the root, what was baked, its maps' light and occlusion an image file, and the reflection probes, each level of
 //   their cubemaps an image file, each in a buffer view;
 // - on each mesh, the batch's pipeline state, or the material it keeps as three's JSON;
-// - on each material, the shadow flags of its row, and its values where glTF reads back others;
-// - on each texture, its mip levels and opacity, and its size, which the raw texels Node decodes its image to lack.
+// - on each material, its table row whole, which glTF materials hold only approximately;
+// - on each texture, its image's data but the texels, which the WebP file holds.
 //
 // A batch is one node and mesh, its positions relative to the node's translation, with a primitive per material of the
 // table, each drawing a range of the batch's triangles, so that a viewer draws every material, and a material ID is
@@ -40,21 +40,8 @@ export interface RootExtension {
   probes: (Omit<Probes, "faces"> & { size: number; skip: number; lods: number; views: number[][] }) | null;
 }
 
-/** A material's DRAWCALL_merged: its row's shadow flags, and what its glTF material reads back otherwise. */
-export interface MaterialExtension {
-  castShadow: boolean;
-  receiveShadow: boolean;
-  /** The exact values its glTF material reads back otherwise, its maps whole where any differs. */
-  values?: Partial<StandardData>;
-}
-
 /** A texture's DRAWCALL_merged. */
-export interface TextureExtension {
-  width: number;
-  height: number;
-  levels: number;
-  opaque: boolean;
-}
+export type TextureExtension = Omit<TextureImage, "pixels">;
 
 /** A uv transform as KHR_texture_transform gives it. */
 export interface UvTransform {
@@ -95,13 +82,11 @@ export interface GltfMaterial {
   };
 }
 
-/** A sampler, three's anisotropy in its extras. */
 export interface GltfSampler {
   magFilter: number;
   minFilter: number;
   wrapS: number;
   wrapT: number;
-  extras?: { anisotropy: number };
 }
 
 /** A buffer view's KHR_meshopt_compression: where its compressed bytes lie, and how they decode. */
@@ -139,10 +124,10 @@ export interface MergedGltf {
     primitives: { attributes: Record<string, number>; indices: number; material?: number }[];
     extensions: { [EXTENSION]: BatchMaterial };
   }[];
-  materials?: (GltfMaterial & { extensions: NonNullable<GltfMaterial["extensions"]> & { [EXTENSION]: MaterialExtension } })[];
-  textures?: { name: string; sampler: number; extensions: { EXT_texture_webp: { source: number }; [EXTENSION]: TextureExtension } }[];
+  materials?: (GltfMaterial & { extensions: NonNullable<GltfMaterial["extensions"]> & { [EXTENSION]: MaterialData } })[];
+  textures?: { sampler: number; extensions: { EXT_texture_webp: { source: number }; [EXTENSION]: TextureExtension } }[];
   samplers?: GltfSampler[];
-  images?: ({ uri: string; bufferView?: undefined } | { bufferView: number; uri?: undefined; mimeType: "image/webp" })[];
+  images?: { uri: string }[];
   accessors: GltfAccessor[];
   bufferViews: ({ buffer: number; byteOffset: number; byteLength: number; byteStride?: number; target?: number } & {
     extensions?: { [MESHOPT]: Meshopt };
@@ -157,10 +142,10 @@ export const MESHOPT = "KHR_meshopt_compression";
 export const COMPONENT = { BYTE: 5120, UNSIGNED_BYTE: 5121, UNSIGNED_SHORT: 5123, UNSIGNED_INT: 5125, FLOAT: 5126 } as const;
 
 /**
- * How a vertex attribute is stored: its accessor type and component, and the meshoptimizer filter it is stored
- * through. The exponential filter keeps `bits` of mantissa, one exponent shared by a vertex's components; the
- * octahedral one keeps `bits` of angle and decodes to a signed byte per component, four per vertex,
- * KHR_mesh_quantization's layout.
+ * How a vertex attribute is stored: its accessor type and component, the meshoptimizer filter it is stored through,
+ * and whether its accessor gives the bounds of its values, as glTF asks of positions. The exponential filter keeps
+ * `bits` of mantissa, one exponent shared by a vertex's components; the octahedral one keeps `bits` of angle and
+ * decodes to a signed byte per component, four per vertex, KHR_mesh_quantization's layout.
  */
 export interface Encoding {
   type: GltfAccessor["type"];
@@ -168,6 +153,7 @@ export interface Encoding {
   normalized?: true;
   filter?: Meshopt["filter"];
   bits?: number;
+  bounds?: true;
 }
 
 /**
@@ -177,7 +163,7 @@ export interface Encoding {
  * handedness, as the GPU draws them.
  */
 export const ATTRIBUTES: Record<"position" | "normal" | "tangent" | "uv" | "color", Encoding & { name: string }> = {
-  position: { name: "POSITION", type: "VEC3", componentType: COMPONENT.FLOAT, filter: "EXPONENTIAL", bits: 18 },
+  position: { name: "POSITION", type: "VEC3", componentType: COMPONENT.FLOAT, filter: "EXPONENTIAL", bits: 18, bounds: true },
   normal: { name: "NORMAL", type: "VEC3", componentType: COMPONENT.BYTE, normalized: true, filter: "OCTAHEDRAL", bits: 8 },
   tangent: { name: "TANGENT", type: "VEC4", componentType: COMPONENT.BYTE, normalized: true, filter: "OCTAHEDRAL", bits: 8 },
   uv: { name: "TEXCOORD_0", type: "VEC2", componentType: COMPONENT.FLOAT, filter: "EXPONENTIAL", bits: 20 },
@@ -195,5 +181,5 @@ export const BAKED = {
   bakedBack: { light: "_BAKED_BACK_LIGHT", ao: "_BAKED_BACK_AO" },
 } as const;
 
-/** The bits of mantissa baked values keep. */
-export const BAKED_BITS = 16;
+/** How baked values are stored: 16 bits of mantissa, one exponent shared by a vertex's values. */
+export const BAKED_VALUES: Pick<Encoding, "filter" | "bits"> = { filter: "EXPONENTIAL", bits: 16 };

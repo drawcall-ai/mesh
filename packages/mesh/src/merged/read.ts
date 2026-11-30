@@ -1,7 +1,6 @@
-import { SRGB, SLOTS, type DrawnBatch, type MaterialData, type MergedData, type TextureImage } from "@drawcall/merge";
+import type { Baked, BakedMaps, DrawnBatch, MergedData, TextureImage } from "@drawcall/merge";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
-import { samplerOfGltf, standardOfGltf } from "./material.ts";
-import { decodeHalves, decodeMaps } from "./pixels.ts";
+import { DataUtils } from "three/webgpu";
 import { ATTRIBUTES, BAKED, EXTENSION, MESHOPT, type DecodeFile, type MergedGltf } from "./schema.ts";
 
 /** Loads the file a glTF names at `uri`, relative to it, or undefined where there is none. */
@@ -9,8 +8,8 @@ type LoadUri = (uri: string) => Promise<Uint8Array | undefined>;
 
 /**
  * The merged mesh of the glTF JSON `writeMerged` wrote, whose binary file, gzip-compressed, `gzipped` gives and whose
- * other files `load` loads, every one at once: all but its textures, decoded as `merged` resolves, and each texture as
- * its image file arrives and decodes; each undefined where its file is missing, the binary file included.
+ * textures' image files `load` loads, every one at once: all but its textures, decoded as `merged` resolves, and each
+ * texture as its image file arrives and decodes; each undefined where its file is missing.
  */
 export function readMerged(
   file: Uint8Array,
@@ -21,24 +20,10 @@ export function readMerged(
   // The entry's version names the layout `writeMerged` writes.
   const json: MergedGltf = JSON.parse(new TextDecoder().decode(file));
   const bin = gzipped.then((file) => file && gunzip(file));
-  /** Image `index`'s file, at its URI or in the binary file, undefined where it is missing. */
-  const imageOf = async (index: number) => {
-    const image = (json.images ?? [])[index];
-    if (image.uri !== undefined) return load(image.uri);
-    const bytes = await bin;
-    return bytes && viewOf(json, bytes, image.bufferView);
-  };
-  const materials = (json.materials ?? []).map((material): MaterialData => {
-    const { castShadow, receiveShadow, values } = material.extensions[EXTENSION];
-    return { ...standardOfGltf(material), ...values, castShadow, receiveShadow };
-  });
-  // glTF tells colour from data by the slot a texture is read in.
-  const srgb = new Set(materials.flatMap(({ maps }) => SLOTS.flatMap((slot) => (SRGB[slot] && maps[slot] ? [maps[slot].texture] : []))));
-  const images = (json.textures ?? []).map(async (texture, index): Promise<TextureImage | undefined> => {
-    const { width, height, levels, opaque } = texture.extensions[EXTENSION];
-    const sampler = samplerOfGltf((json.samplers ?? [])[texture.sampler]);
-    const bytes = await imageOf(texture.extensions.EXT_texture_webp.source);
-    return bytes && { name: texture.name, srgb: srgb.has(index), width, height, sampler, levels, opaque, pixels: await decodeFile(bytes) };
+  const materials = (json.materials ?? []).map((material) => material.extensions[EXTENSION]);
+  const images = (json.textures ?? []).map(async (texture): Promise<TextureImage | undefined> => {
+    const bytes = await load((json.images ?? [])[texture.extensions.EXT_texture_webp.source].uri);
+    return bytes && { ...texture.extensions[EXTENSION], pixels: await decodeFile(bytes) };
   });
   const merged = (async () => {
     const bytes = await bin;
@@ -138,4 +123,48 @@ async function gunzip(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
   // Blob takes views of plain ArrayBuffers only.
   const owned = bytes.buffer instanceof ArrayBuffer ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : bytes.slice();
   return new Uint8Array(await new Response(new Blob([owned]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+}
+
+// The floats of what a merged mesh baked from the lossless image files `writeMerged` stores them in, as browsers decode
+// them exactly.
+
+/** The light and occlusion of an image file `encodeMaps` wrote, those `baked`. */
+async function decodeMaps(file: Uint8Array, baked: Omit<Baked, "maps">, decodeFile: DecodeFile): Promise<Pick<BakedMaps, "light" | "occlusion">> {
+  const image = pixelsOf(await decodeFile(file));
+  const count = image.length / 8;
+  const light = baked.light ? new Uint32Array(count) : null;
+  const occlusion = baked.ao ? new Uint16Array(count) : null;
+  for (let t = 0; t < count; t++) {
+    const [a, b] = [4 * t, 4 * (count + t)];
+    if (light) light[t] = (image[a] | (image[a + 1] << 8) | (image[a + 2] << 16) | (image[b] << 24)) >>> 0;
+    if (occlusion) occlusion[t] = image[b + 1] | (image[b + 2] << 8);
+  }
+  return { light, occlusion };
+}
+
+/** The half float of each exponent and mantissa `encodeHalves` writes, by exponent << 8 | mantissa, built when first read. */
+let halves: Uint16Array | undefined;
+
+/** The RGBA half floats of an image file `encodeHalves` wrote, alpha 1. */
+async function decodeHalves(file: Uint8Array, decodeFile: DecodeFile): Promise<Uint16Array<ArrayBuffer>> {
+  const image = pixelsOf(await decodeFile(file));
+  const count = image.length / 8;
+  const one = DataUtils.toHalfFloat(1);
+  halves ??= Uint16Array.from({ length: 1 << 16 }, (_, i) => DataUtils.toHalfFloat(Math.min(65504, ((i & 255) / 255) * 2 ** ((i >> 8) - 128))));
+  const texels = new Uint16Array(count * 4);
+  for (let t = 0; t < count; t++) {
+    const exponent = image[4 * (count + t)] << 8;
+    for (let k = 0; k < 3; k++) texels[4 * t + k] = halves[exponent | image[4 * t + k]];
+    texels[4 * t + 3] = one;
+  }
+  return texels;
+}
+
+/** The RGBA8 texels of a decoded image file, read from a bitmap through a canvas, exact for an opaque one. */
+function pixelsOf(image: Uint8Array | ImageBitmap): Uint8Array {
+  if (image instanceof Uint8Array) return image;
+  const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+  if (!context) throw new Error("@drawcall/mesh: this browser cannot read an image's texels");
+  context.drawImage(image, 0, 0);
+  return new Uint8Array(context.getImageData(0, 0, image.width, image.height).data.buffer);
 }

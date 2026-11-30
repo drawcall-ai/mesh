@@ -1,11 +1,10 @@
-import { rebatch, type BatchData, type BuiltData } from "@drawcall/merge";
+import { rebatch, type BakedMaps, type BatchData, type BuiltData } from "@drawcall/merge";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { MeshoptEncoder } from "meshoptimizer/encoder";
 import { gzipSync } from "node:zlib";
-import { DoubleSide } from "three/webgpu";
+import { DataUtils, DoubleSide } from "three/webgpu";
 import { GltfWriter } from "./gltf.ts";
-import { encodeHalves, encodeMaps } from "./pixels.ts";
-import { ATTRIBUTES, BAKED, BAKED_BITS, BIN, COMPONENT, EXTENSION, type EncodeFile, type GltfMaterial, type RootExtension } from "./schema.ts";
+import { ATTRIBUTES, BAKED, BAKED_VALUES, BIN, COMPONENT, EXTENSION, type EncodeFile, type GltfMaterial, type RootExtension } from "./schema.ts";
 
 /** A merged mesh as written: its glTF's JSON and the files it names by URI, stored beside it. */
 export interface WrittenMerged {
@@ -15,42 +14,23 @@ export interface WrittenMerged {
 
 /**
  * `merged` as a glTF's JSON and the files it names: its binary file and its textures' image files, each of which a
- * page compresses as it arrives. Textures of a single colour, whose files are a few bytes, are in the binary file.
+ * page compresses as it arrives.
  */
 export async function writeMerged(merged: BuiltData, encodeFile: EncodeFile): Promise<WrittenMerged> {
   const { materials, batches, baked, probes, images } = merged;
   await Promise.all([MeshoptEncoder.ready, MeshoptDecoder.ready]);
   const writer = new GltfWriter();
-  const faces = probes?.faces;
-  if (probes && !faces) throw new Error("@drawcall/mesh: a merged mesh's reflection probes were not captured");
+  const bakedMaps = baked?.maps;
   // Every file encoded at once, then added in order, so that the same mesh stores the same bytes.
-  const [textureFiles, mapsFile, levelFiles] = await Promise.all([
-    Promise.all(
-      images.map(async ({ pixels, width, height, srgb }) => {
-        const single = uniform(pixels);
-        return { single, file: await encodeFile(pixels, width, height, single ? "exact" : srgb ? "colour" : "data") };
-      }),
-    ),
-    baked?.maps ? encodeMaps(baked.maps, encodeFile) : null,
-    faces &&
-      Promise.all(
-        faces.levels.map((chain) =>
-          Promise.all(
-            chain.map((texels, level) => {
-              const side = Math.max(1, faces.size >> level);
-              return encodeHalves(texels, side, side * 12, encodeFile);
-            }),
-          ),
-        ),
-      ),
+  const [textureFiles, mapsFile, probeFiles] = await Promise.all([
+    Promise.all(images.map(({ pixels, width, height, srgb }) => encodeFile(pixels, width, height, uniform(pixels) ? "exact" : srgb ? "colour" : "data"))),
+    bakedMaps && encodeMaps(bakedMaps, encodeFile),
+    probes && encodeProbes(probes, encodeFile),
   ]);
-  const files: WrittenMerged["files"] = [];
-  images.forEach((image, index) => {
-    const { single, file } = textureFiles[index];
+  const files = images.map(({ pixels, ...image }, index) => {
     const uri = `${index}.webp`;
-    if (!single) files.push({ uri, file });
-    const texture = { width: image.width, height: image.height, levels: image.levels, opaque: image.opaque };
-    writer.texture(writer.image(single ? file : uri), image.sampler, image.name, texture);
+    writer.texture(writer.image(uri), image);
+    return { uri, file: textureFiles[index] };
   });
   const looks = looksOf(batches);
   // A row's glTF material index is its material ID.
@@ -60,23 +40,69 @@ export async function writeMerged(merged: BuiltData, encodeFile: EncodeFile): Pr
     baked: baked && {
       light: baked.light,
       ao: baked.ao,
-      maps: baked.maps && mapsFile && { width: baked.maps.width, height: baked.maps.height, view: writer.embed(mapsFile), bent: baked.maps.bent },
+      maps: bakedMaps && mapsFile ? { width: bakedMaps.width, height: bakedMaps.height, view: writer.embed(mapsFile), bent: bakedMaps.bent } : null,
     },
-    probes:
-      probes && faces && levelFiles
-        ? {
-            boxes: probes.boxes,
-            positions: probes.positions,
-            size: faces.size,
-            skip: faces.skip,
-            lods: faces.lods,
-            views: levelFiles.map((chain) => chain.map((file) => writer.embed(file))),
-          }
-        : null,
+    probes: probeFiles && { ...probeFiles.probes, views: probeFiles.levels.map((chain) => chain.map((file) => writer.embed(file))) },
   };
   const { json, bin } = writer.gltf(root);
   // gzip-compressed, as meshoptimizer's codecs expect their output to be, whose trailer browsers check as they inflate.
   return { json, files: [{ uri: BIN, file: gzipSync(bin) }, ...files] };
+}
+
+/**
+ * The reflection probes as their extension lays them out but the views, and each level of their cubemaps as an image
+ * file `encodeHalves` wrote.
+ */
+async function encodeProbes({ boxes, positions, faces }: NonNullable<BuiltData["probes"]>, encodeFile: EncodeFile) {
+  if (!faces) throw new Error("@drawcall/mesh: a merged mesh's reflection probes were not captured");
+  const levels = await Promise.all(
+    faces.levels.map((chain) =>
+      Promise.all(
+        chain.map((texels, level) => {
+          const side = Math.max(1, faces.size >> level);
+          return encodeHalves(texels, side, side * 12, encodeFile);
+        }),
+      ),
+    ),
+  );
+  return { probes: { boxes, positions, size: faces.size, skip: faces.skip, lods: faces.lods }, levels };
+}
+
+/**
+ * The baked maps' light and occlusion as a lossless image file, a texel's six bytes in two opaque pixels, as browsers
+ * decode them exactly: `height` rows of the first three bytes of its RGB9E5 light, then as many of its last and its
+ * occlusion's half float, low byte first, each 0 where it was not baked.
+ */
+async function encodeMaps({ width, height, light, occlusion }: BakedMaps, encodeFile: EncodeFile): Promise<Uint8Array> {
+  const count = width * height;
+  const image = new Uint8Array(count * 8).fill(255);
+  for (let t = 0; t < count; t++) {
+    const [word, half] = [light?.[t] ?? 0, occlusion?.[t] ?? 0];
+    image.set([word & 255, (word >>> 8) & 255, (word >>> 16) & 255], 4 * t);
+    image.set([word >>> 24, half & 255, half >>> 8], 4 * (count + t));
+  }
+  return encodeFile(image, width, height * 2, "exact");
+}
+
+/**
+ * RGBA half floats, `width`×`height`, as a lossless image file of shared exponents, as Radiance's RGBE, alpha left
+ * out: `height` rows of the red, green and blue mantissas, then as many of their exponent, a byte each, every texel
+ * opaque, as browsers decode it exactly. A value is its mantissa / 255 times 2 to its exponent less 128.
+ */
+async function encodeHalves(texels: Uint16Array, width: number, height: number, encodeFile: EncodeFile): Promise<Uint8Array> {
+  const count = width * height;
+  const image = new Uint8Array(count * 8).fill(255);
+  for (let t = 0; t < count; t++) {
+    const rgb = Array.from(texels.subarray(4 * t, 4 * t + 3), DataUtils.fromHalfFloat);
+    const max = Math.max(...rgb);
+    const exponent = max >= 2 ** -100 ? Math.floor(Math.log2(max)) + 1 : -128;
+    image.set(
+      rgb.map((value) => Math.min(255, Math.max(0, Math.round((value / 2 ** exponent) * 255)))),
+      4 * t,
+    );
+    image.set([exponent + 128, 0, 0], 4 * (count + t));
+  }
+  return encodeFile(image, width, height * 2, "exact");
 }
 
 /** `batch` as a node and mesh: a primitive per material of its table, or one of no glTF material for a kept one. */
@@ -106,14 +132,14 @@ function writeBatch(writer: GltfWriter, unordered: BatchData): void {
 
 /**
  * The accessors of what was baked at each vertex, `values` interleaved per vertex as light's three then AO's four, of
- * those baked: one view, stored as 16-bit mantissas, of an accessor per kind, which glTF's types of at most four
+ * those baked: one view, stored as `BAKED_VALUES`, of an accessor per kind, which glTF's types of at most four
  * components need.
  */
 function bakedAttributes(writer: GltfWriter, values: Float32Array | null, vertices: number, names: { light: string; ao: string }): Record<string, number> {
   if (!values) return {};
   const channels = values.length / vertices;
   const stride = channels * 4;
-  const view = writer.vertices(values, vertices, stride, BAKED_BITS);
+  const { view } = writer.vertices(values, vertices, stride, BAKED_VALUES);
   const accessor = (byteOffset: number, type: "VEC3" | "VEC4") =>
     writer.accessor({ bufferView: view, byteOffset, componentType: COMPONENT.FLOAT, count: vertices, type });
   // Light's three come first where it was baked, as `channelsOf` orders them.
@@ -170,7 +196,7 @@ function looksOf(batches: BatchData[]): Map<number, Pick<GltfMaterial, "doubleSi
   return looks;
 }
 
-/** Whether every texel of `pixels` has one colour. */
+/** Whether every texel of `pixels` has one colour, whose lossless file is a few bytes. */
 function uniform(pixels: Uint8Array): boolean {
   for (let i = 4; i < pixels.length; i++) if (pixels[i] !== pixels[i % 4]) return false;
   return true;
