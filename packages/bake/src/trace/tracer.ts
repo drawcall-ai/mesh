@@ -91,8 +91,8 @@ fn nearest(origin: vec3f, direction: vec3f, tmax: f32, ray: vec2u) -> vec3f {
         if (hit.x > best.x) { continue; }
         // The back of a double-sided triangle is in view, not the inside of a solid.
         let back = select(0.0, hit.y, shades[2u * t].w > 0.0);
-        // Of triangles met at exactly the same distance, such as an axis-aligned face and its reverse, the one in view,
-        // whatever order the BVH holds them in; where rounding parts them, the nearer.
+        // Of triangles met at exactly the same distance, such as an axis-aligned face and its reverse, the one in view
+        // where both are reached; where rounding parts them, the nearer.
         if ((hit.x < best.x || back < best.y) && stops(t, ray)) { best = vec3f(hit.x, back, bitcast<f32>(t)); }
       }
     } else {

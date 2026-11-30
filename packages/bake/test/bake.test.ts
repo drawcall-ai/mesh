@@ -318,3 +318,11 @@ test("fails on a lamp that opaque surfaces enclose, not on one in an open shade 
   const { batches, baked } = await bake([floor, shade, batchOf(bulb, 2, true)], LIGHT, { lights: [lamp] });
   expect(valueAtPoint(baked, batches[0], 0, 0)).toBeCloseTo(2, 0);
 });
+
+test("fails on more coincident occluders than the BVH holds in one place", async () => {
+  // 70000 copies of a small square's two triangles, over a floor that keeps them whole.
+  const floor = batchOf(new PlaneGeometry(4, 4).rotateX(-Math.PI / 2), 0);
+  const square = batchOf(new PlaneGeometry(0.1, 0.1).translate(0, 0.5, 0), 1);
+  square.index = Uint32Array.from({ length: 35000 * 6 }, (_, i) => square.index[i % 6]);
+  await expect(bake([floor, square])).rejects.toThrow(/crowd one spot too densely for the bake's BVH/);
+});
