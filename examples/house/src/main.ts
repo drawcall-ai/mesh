@@ -87,15 +87,18 @@ try {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
 
+  // The merged meshes, below the base the page is served at, such as /mesh/house/ on GitHub Pages.
+  const basePath = `${import.meta.env.BASE_URL}_cache/`;
+
   // The outside, and the rooms, the inside faces of the walls and windows, both lit by the scene's sky through their AO;
   // the rooms with their lamps baked into a light map, and a reflection probe each.
   let started = performance.now();
   const [house, inside] = await Promise.all([
-    new CachedMeshLoader().loadAsync({
+    new CachedMeshLoader(undefined, { basePath }).loadAsync({
       source: async () => (await import("./house.ts")).outside({ merge: true }),
       bake: { ao: true },
     }),
-    new CachedMeshLoader().loadAsync({
+    new CachedMeshLoader(undefined, { basePath }).loadAsync({
       source: async () => (await import("./house.ts")).rooms({ merge: true }),
       bake: { ao: true },
     }),

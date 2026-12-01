@@ -1,9 +1,14 @@
-name: Publish Package
+name: Release
 
+# Every push to main is checked, then publishes @drawcall/mesh when its version is not on npm yet, and deploys the
+# examples to GitHub Pages. npm trusts this file by name: drawcall-ai/mesh, publish-package.yml, no environment.
 on:
   push:
-    tags:
-      - "v*"
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   check:
@@ -17,26 +22,63 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - name: Find whether the version is new
+        id: version
+        run: |
+          version=$(node -p 'require("./packages/mesh/package.json").version')
+          if [ -z "$(npm view "@drawcall/mesh@$version" version)" ]; then echo "new=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.version.outputs.new
+        uses: pnpm/action-setup@v4
+      - if: steps.version.outputs.new
+        uses: actions/setup-node@v4
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org/
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @drawcall/mesh build
-      - name: Set release version
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          version="${RELEASE_TAG#v}"
-          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "Expected a stable release tag such as v0.1.0" >&2
-            exit 1
-          fi
-          npm --prefix packages/mesh pkg set version="$version"
-      - name: Pack and verify @drawcall/mesh
+      - if: steps.version.outputs.new
+        run: pnpm install --frozen-lockfile && pnpm --filter @drawcall/mesh build
+      - if: steps.version.outputs.new
         run: sh scripts/verify-pack.sh "$RUNNER_TEMP/package"
-      # npm trusted publisher: drawcall-ai/mesh, publish-package.yml, no environment.
-      - name: Publish @drawcall/mesh
+      - if: steps.version.outputs.new
         run: npm publish "$RUNNER_TEMP"/package/*.tgz --access public --tag latest
+
+  pages:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile && pnpm --filter @drawcall/mesh build
+      # The bakes come from the examples' Drawcall project, where local builds store them. The runner has no GPU, not
+      # even a software one, so a bake missing there fails the build instead of taking an hour.
+      - name: Build the examples
+        env:
+          DRAWCALL_AUTH_TOKEN: ${{ secrets.DRAWCALL_AUTH_TOKEN }}
+        run: |
+          for example in house starship; do
+            pnpm --filter @drawcall/mesh-example-$example exec vite build --base /mesh/$example/ --outDir "$RUNNER_TEMP/site/$example"
+          done
+          cp examples/index.html "$RUNNER_TEMP/site/"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    needs: pages
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

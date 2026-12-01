@@ -60,16 +60,19 @@ try {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
 
+  // The merged meshes, below the base the page is served at, such as /mesh/starship/ on GitHub Pages.
+  const basePath = `${import.meta.env.BASE_URL}_cache/`;
+
   // The outside, lit by space through its AO, with what glows, its engines, windows and lights, baked into a light map;
   // and the inside, the bridge and corridor, with their lamps and what glows, its screens and strips, a reflection probe
   // each, and AO through which the canopy lets space in.
   let started = performance.now();
   const loads = await Promise.all([
-    new CachedMeshLoader().loadAsync({
+    new CachedMeshLoader(undefined, { basePath }).loadAsync({
       source: async () => (await import("./hull.ts")).outside(),
       bake: { ao: true, emissive: true },
     }),
-    new CachedMeshLoader().loadAsync({
+    new CachedMeshLoader(undefined, { basePath }).loadAsync({
       source: async () => (await import("./cabin.ts")).inside({ merge: true }),
       bake: { ao: true, emissive: true },
     }),

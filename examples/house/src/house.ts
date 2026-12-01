@@ -30,11 +30,11 @@ import { garden } from "./garden.ts";
 /** Where a part of the house loads from: its textures, and its imported models. */
 function folders() {
   const manager = new LoadingManager();
-  // In Node, as the cache plugin runs the source, public files load from public/. Textures embedded in a model load
-  // from blob: URLs, which stay as they are.
+  // Public files load beside the page, below its base; in Node, as the cache plugin runs the source, from public/.
+  // Textures embedded in a model load from blob: URLs, which stay as they are.
   manager.setURLModifier((url) => (url.startsWith("blob:") ? url : publicURL(new URL(url).pathname)));
   const root = globalThis.location?.href ?? "http://localhost/";
-  return { manager, house: new URL("/suburban-house/", root), models: new URL("/models/", root) };
+  return { manager, house: new URL("suburban-house/", root), models: new URL("models/", root) };
 }
 
 /**
