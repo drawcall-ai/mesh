@@ -57,23 +57,17 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** The merged mesh. It draws with WebGPURenderer on WebGPU only. */
   override async loadAsync({ source, bake }: MeshRequest): Promise<MergedMesh> {
     const baking = bakingOf(bake);
-    // The device that compresses the textures, and its pipelines, get ready while the entries download.
-    const device = encodingDevice(this.platform);
-    const encoder = device.then((gpu) => BlockEncoder.on(gpu));
-    // Handled here until it is awaited, after the JSON or the whole build: a failure fails the load there.
-    encoder.catch(() => {});
+    // The encoder that compresses the textures gets ready while the entries download.
+    const shared = useEncoder(this.platform);
     try {
-      return await this.loadMerged(source, baking, device, encoder);
+      return await this.loadMerged(source, baking, shared.encoder);
     } finally {
-      await encoder.then(
-        (blocks) => blocks.destroy(),
-        () => {},
-      );
+      shared.release();
     }
   }
 
-  /** The merged mesh as the cache holds it, or merged, stored, then compressed by `encoder` on `device`. */
-  private async loadMerged(source: MeshRequest["source"], baking: Baking, device: Promise<GPUDevice>, encoder: Promise<BlockEncoder>): Promise<MergedMesh> {
+  /** The merged mesh as the cache holds it, or merged, stored, then compressed by `encoder`. */
+  private async loadMerged(source: MeshRequest["source"], baking: Baking, encoder: Promise<BlockEncoder>): Promise<MergedMesh> {
     const { session, write, decodeFile } = this.platform;
     // The glTF's JSON, and each file it names by URI, its binary file and its textures' image files, in entries of
     // their own.
@@ -89,15 +83,11 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     const read = json && readMerged(json, decodeFile, bin, (uri) => fileEntry(uri).load());
     const reading =
       read &&
-      device.then((gpu) =>
-        scoped(gpu, () =>
-          Promise.all(
-            read.images.map(async (pending) => {
-              const image = await pending;
-              return image && (await encoder).encode(image);
-            }),
-          ),
-        ),
+      Promise.all(
+        read.images.map(async (pending) => {
+          const image = await pending;
+          return image && (await encoder).encode(image);
+        }),
       );
     // Every promise awaited at once, so that each has a handler from the start and the first failure fails the load.
     const [stored, cachedTextures] = await Promise.all([read?.merged, reading, ...(read?.images ?? [])]);
@@ -115,7 +105,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
       }),
     );
     const blocks = await encoder;
-    const builtTextures = await scoped(await device, () => Promise.all(built.images.map((image) => blocks.encode(image))));
+    const builtTextures = await Promise.all(built.images.map((image) => blocks.encode(image)));
     // The reflection probes captured as the merged mesh stands, lit by what was baked.
     const { probes } = built;
     const merged = probes
@@ -150,7 +140,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** The entry of what `dependencies` derive, by name. Bump the version when the build, the bake or a stored layout changes. */
   private entry(dependencies: Record<string, Value>): CacheEntry {
     return new CacheEntry({
-      version: "@drawcall/mesh@22",
+      version: "@drawcall/mesh@23",
       basePath: this.options.basePath,
       dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, { value }])),
     });
@@ -158,8 +148,8 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
 }
 
 /**
- * `work` on `device`, failing with the first GPU error it caused, which WebGPU otherwise only logs, so that nothing
- * broken is stored. A GPU error wins over `work`'s own, which may follow from it.
+ * `work` on `device`, a session's own, failing with the first GPU error it caused, which WebGPU otherwise only logs, so
+ * that nothing broken is stored. A GPU error wins over `work`'s own, which may follow from it.
  */
 async function scoped<T>(device: GPUDevice, work: () => Promise<T>): Promise<T> {
   device.pushErrorScope("out-of-memory");
@@ -172,6 +162,32 @@ async function scoped<T>(device: GPUDevice, work: () => Promise<T>): Promise<T> 
   const failure = invalid ?? outOfMemory;
   if (failure) throw new Error(`@drawcall/mesh: the GPU failed while merging: ${failure.message}`);
   return done;
+}
+
+/** Per platform, the block encoder the loads in flight share, and how many they are. */
+const encoders = new Map<Platform, { encoder: Promise<BlockEncoder>; loads: number }>();
+
+/**
+ * `platform`'s block encoder for one more load, until it calls `release`: the last load to release it destroys it,
+ * freeing what it holds on the GPU, so that a page between loads keeps none of it.
+ */
+function useEncoder(platform: Platform): { encoder: Promise<BlockEncoder>; release(): void } {
+  const shared = encoders.get(platform) ?? { encoder: encodingDevice(platform).then((device) => BlockEncoder.on(device)), loads: 0 };
+  encoders.set(platform, shared);
+  // Handled here until a load awaits it, after the JSON or the whole build: a failure fails each load there.
+  shared.encoder.catch(() => {});
+  shared.loads++;
+  return {
+    encoder: shared.encoder,
+    release() {
+      if (--shared.loads > 0) return;
+      encoders.delete(platform);
+      shared.encoder.then(
+        (encoder) => encoder.destroy(),
+        () => {},
+      );
+    },
+  };
 }
 
 const devices = new Map<Platform, Promise<GPUDevice>>();

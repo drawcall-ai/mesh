@@ -24,8 +24,8 @@ export const EXTENSION = "DRAWCALL_merged";
  */
 export const BIN = "merged.bin";
 
-/** How an image file is written: lossy colour, data channels lossy at a higher quality, or exactly. */
-type ImageKind = "colour" | "data" | "exact";
+/** How an image file is written: lossy, as textures are, or exactly, as values packed into texels must be. */
+type ImageKind = "lossy" | "exact";
 
 /** Writes RGBA8 `texels`, `width`×`height`, as an image file of `kind`. */
 export type EncodeFile = (texels: Uint8Array, width: number, height: number, kind: ImageKind) => Promise<Uint8Array>;

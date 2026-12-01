@@ -160,11 +160,13 @@ async function decodeHalves(file: Uint8Array, decodeFile: DecodeFile): Promise<U
   return texels;
 }
 
-/** The RGBA8 texels of a decoded image file, read from a bitmap through a canvas, exact for an opaque one. */
+/** The RGBA8 texels of a decoded image file, read from a bitmap through a canvas, exact for an opaque one, closing the bitmap. */
 function pixelsOf(image: Uint8Array | ImageBitmap): Uint8Array {
   if (image instanceof Uint8Array) return image;
-  const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+  const { width, height } = image;
+  const context = new OffscreenCanvas(width, height).getContext("2d");
   if (!context) throw new Error("@drawcall/mesh: this browser cannot read an image's texels");
   context.drawImage(image, 0, 0);
-  return new Uint8Array(context.getImageData(0, 0, image.width, image.height).data.buffer);
+  image.close();
+  return new Uint8Array(context.getImageData(0, 0, width, height).data.buffer);
 }

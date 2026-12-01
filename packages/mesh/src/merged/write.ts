@@ -23,7 +23,7 @@ export async function writeMerged(merged: BuiltData, encodeFile: EncodeFile): Pr
   const bakedMaps = baked?.maps;
   // Every file encoded at once, then added in order, so that the same mesh stores the same bytes.
   const [textureFiles, mapsFile, probeFiles] = await Promise.all([
-    Promise.all(images.map(({ pixels, width, height, srgb }) => encodeFile(pixels, width, height, uniform(pixels) ? "exact" : srgb ? "colour" : "data"))),
+    Promise.all(images.map(({ pixels, width, height }) => encodeFile(pixels, width, height, uniform(pixels) ? "exact" : "lossy"))),
     bakedMaps && encodeMaps(bakedMaps, encodeFile),
     probes && encodeProbes(probes, encodeFile),
   ]);

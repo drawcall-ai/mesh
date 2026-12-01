@@ -42,13 +42,11 @@ export const node: Platform = {
   },
 };
 
-// Lossy WebP subsamples colour differences, which data channels, varying apart from each other, are full of: data
-// repacked from several sources gets its sharper conversion to YUV and a high quality.
+// Lossy WebP at quality 90, below which the file, rather than the page's block compression, loses most of a texture's
+// detail. It subsamples colour differences, which data channels, varying apart from each other, are full of: the
+// sharper conversion to YUV keeps them.
 const encodeFile: EncodeFile = async (texels, width, height, kind) => {
   const image = sharp(texels, { raw: { width, height, channels: 4 } });
-  const file =
-    kind === "exact"
-      ? image.webp({ lossless: true, effort: 4 })
-      : image.webp(kind === "colour" ? { quality: 75, alphaQuality: 100, effort: 4 } : { quality: 90, alphaQuality: 100, smartSubsample: true, effort: 4 });
+  const file = kind === "exact" ? image.webp({ lossless: true, effort: 4 }) : image.webp({ quality: 90, alphaQuality: 100, smartSubsample: true, effort: 4 });
   return new Uint8Array(await file.toBuffer());
 };

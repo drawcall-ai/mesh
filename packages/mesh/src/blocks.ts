@@ -36,6 +36,8 @@ export class BlockEncoder {
   /** How many encodes are under way, and the starts of those waiting for one to end. */
   private running = 0;
   private readonly waiting: (() => void)[] = [];
+  /** The first GPU error of the encodes under way, settled once the last of them ends (see `encode`). */
+  private failure = Promise.withResolvers<GPUError | null>();
 
   private constructor(
     private readonly device: GPUDevice,
@@ -60,21 +62,37 @@ export class BlockEncoder {
   }
 
   /**
-   * `image` as GPU blocks: each of its mip levels, its first uploaded and the rest averaged from it.
-   * Up to RUNNING images encode at once, their work submitted back to back and their blocks read back side by side
-   * rather than one round trip after another; the cap bounds the GPU memory a load takes.
+   * `image` as GPU blocks: each of its mip levels, its first uploaded and the rest averaged from it; its bitmap, if
+   * it has one, closed. Up to RUNNING images encode at once, their work submitted back to back and their blocks read
+   * back side by side rather than one round trip after another; the cap bounds the GPU memory encoding takes.
+   * A device's error scopes catch whatever runs while they are open, so encodes that overlap share one, from the first
+   * to start to the last to end, and its first GPU error, which WebGPU otherwise only logs, fails them all, winning
+   * over an encode's own error, which may follow from it.
    */
   async encode(image: TextureImage): Promise<TextureData> {
-    // A finished encode hands its place to the next waiting.
+    // A finished encode hands its place, in the same scope, to the next waiting.
     if (this.running === RUNNING) await new Promise<void>((start) => this.waiting.push(start));
-    else this.running++;
-    try {
-      return await this.encodeNow(image);
-    } finally {
-      const next = this.waiting.shift();
-      if (next) next();
-      else this.running--;
+    else if (this.running++ === 0) {
+      this.device.pushErrorScope("out-of-memory");
+      this.device.pushErrorScope("validation");
     }
+    const failure = this.failure.promise;
+    const encoded = this.encodeNow(image);
+    await encoded.catch(() => {});
+    const next = this.waiting.shift();
+    if (next) next();
+    else if (--this.running === 0) this.closeScope();
+    const error = await failure;
+    if (error) throw new Error(`@drawcall/mesh: the GPU failed while compressing textures: ${error.message}`);
+    return encoded;
+  }
+
+  /** Close the scope of the encodes that just ended, settling their failure, for the next to open one of their own. */
+  private closeScope(): void {
+    // Validation's scope is the inner one.
+    const errors = [this.device.popErrorScope(), this.device.popErrorScope()];
+    this.failure.resolve(Promise.all(errors).then(([invalid, outOfMemory]) => invalid ?? outOfMemory));
+    this.failure = Promise.withResolvers();
   }
 
   private async encodeNow({ pixels, levels, opaque, ...image }: TextureImage): Promise<TextureData> {
@@ -114,6 +132,7 @@ export class BlockEncoder {
       return { ...image, levels: encoded.map(({ data }) => data) };
     } finally {
       texture.destroy();
+      if (!(pixels instanceof Uint8Array)) pixels.close();
     }
   }
 
