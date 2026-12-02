@@ -159,7 +159,7 @@ test("tells the AO bake how much of each alpha-tested triangle alpha testing kee
   for (const share of cut) for (const kept of share) expect(kept).toBeCloseTo(0.5, 1);
 });
 
-test("lights the surfaces in a reflection probe's box by its baked cubemap, and the rest by the scene's environment", async () => {
+test("lights the triangles whose centre lies in a reflection probe's box by its baked cubemap, and the rest by the scene's environment", async () => {
   // Three mirror floors: in a room whose ceiling glows red, its probe 1 m over the floor, in one whose ceiling glows
   // blue at x = -4, double-sided so that it is a draw of its own, from its own origin, and outside both at x = 4.
   const mirror = (side: Side) => new MeshStandardMaterial({ metalness: 1, roughness: 0, side });

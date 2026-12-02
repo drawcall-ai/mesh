@@ -23,10 +23,10 @@ import { meshToView } from "./material.ts";
 
 /**
  * A reflection probe in a merge's source: a room's own environment, baked into a cubemap captured from the probe's
- * position, as the merged mesh stands lit by its baked light. Triangles of the merged mesh inside its `box` reflect it,
- * projected onto the box so that reflections line up with the room's walls, rather than the scene's environment, which
- * lights the triangles in no probe's box. It stands at the box's centre until moved: capture a room at eye height, away
- * from its lamps, whose light up close would show in every reflection of it.
+ * position, as the merged mesh stands lit by its baked light. Triangles of the merged mesh whose centre lies in or near
+ * its `box` reflect it, projected onto the box so that reflections line up with the room's walls, rather than the
+ * scene's environment, which lights the triangles that took no probe. It stands at the box's centre until moved:
+ * capture a room at eye height, away from its lamps, whose light up close would show in every reflection of it.
  */
 export class ReflectionProbe extends Object3D {
   readonly isReflectionProbe = true;
@@ -72,8 +72,8 @@ export interface ProbeLighting {
 export class ProbeSet {
   private readonly faces: TextureNode = texture(new ExternalTexture());
   /**
-   * Per probe three vec4s: its box's low corner and 0, its high corner and the levels three's prefiltering makes, and
-   * where it captured from and the levels skipped of those, the last two the same for every probe.
+   * Per probe three vec4s: its box's low corner and padding, its high corner and the levels three's prefiltering
+   * makes, and where it captured from and the levels skipped of those, the last two the same for every probe.
    */
   private readonly probes: UniformArrayNode<"vec4">;
   private readonly count: number;
@@ -106,7 +106,7 @@ export class ProbeSet {
     // Its triangle's probe, of the box nearest the triangle's centre, as the merge chose it.
     const probe = attribute<"uint">("probe", "uint").toInt();
     const inside = probe.notEqual(NO_PROBE);
-    // The probe's place in the arrays, the first's outside every box, whose light `inside` leaves out.
+    // The probe's place in the arrays, the first's for a triangle that took none, whose light `inside` leaves out.
     const slot = inside.select(probe, int(0));
     const [lower, upper, capture] = [0, 1, 2].map((k) => probes.element(slot.mul(3).add(k)));
     const [low, high, from] = [lower.xyz, upper.xyz, capture.xyz];
