@@ -73,7 +73,7 @@ test("stores a merged mesh as a glTF, its binary file and each texture's image f
   expect(shape(read)).toEqual(shape(built));
 });
 
-test("reads stored meshes at once, their textures in more than one round of the encoder they share, and again after", async () => {
+test("reads stored meshes at once, more textures than a round of the encoder they share takes, and again once they let it go", async () => {
   const built = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "shared") });
   const reads = () => Promise.all(Array.from({ length: 10 }, () => new CachedMeshLoader().loadAsync({ source: unrun("shared") })));
   for (const read of [...(await reads()), ...(await reads())]) expect(shape(read)).toEqual(shape(built));

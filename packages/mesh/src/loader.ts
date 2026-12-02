@@ -58,11 +58,11 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   override async loadAsync({ source, bake }: MeshRequest): Promise<MergedMesh> {
     const baking = bakingOf(bake);
     // The encoder that compresses the textures gets ready while the entries download.
-    const shared = useEncoder(this.platform);
+    const lease = leaseEncoder(this.platform);
     try {
-      return await this.loadMerged(source, baking, shared.encoder);
+      return await this.loadMerged(source, baking, lease.encoder);
     } finally {
-      shared.release();
+      lease.release();
     }
   }
 
@@ -85,8 +85,8 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
       read &&
       settled(
         read.images.map(async (pending) => {
-          const stored = await pending;
-          return stored && (await encoder).encode(stored.texture, () => decodeFile(stored.file));
+          const entry = await pending;
+          return entry && (await encoder).encode(entry.texture, () => decodeFile(entry.file));
         }),
       );
     const [stored, cachedTextures] = await settled([read?.merged, reading, ...(read?.images ?? [])]);
@@ -183,10 +183,10 @@ interface Shared {
 const encoders = new Map<Platform, Shared>();
 
 /**
- * `platform`'s block encoder for one more load, until it calls `release`: the last load to release it destroys it and
+ * `platform`'s block encoder, leased to one more load until it calls `release`: the last load to release it destroys it and
  * its device, so that a page between loads keeps neither.
  */
-function useEncoder(platform: Platform): { encoder: Promise<BlockEncoder>; release(): void } {
+function leaseEncoder(platform: Platform): { encoder: Promise<BlockEncoder>; release(): void } {
   const shared = encoders.get(platform) ?? share(platform);
   shared.loads++;
   return {
