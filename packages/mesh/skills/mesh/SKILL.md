@@ -83,7 +83,7 @@ merged.traverse((node) => {
 });
 ```
 
-Each draw keeps its positions relative to its own centre: shade by `positionWorld`, as `positionGeometry` matches neither the source nor the world. An opaque draw draws its depth first from a child mesh, which follows the merged material's `positionNode`, `alphaTestNode` and `maskNode`, so discard fragments through those rather than inside another node.
+Each draw keeps its positions relative to its own centre: shade by `positionWorld`, as `positionGeometry` matches neither the source nor the world.
 
 ## Draw it
 

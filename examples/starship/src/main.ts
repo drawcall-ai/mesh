@@ -114,11 +114,7 @@ try {
   const show = (view: View) => {
     original.visible = view === "original";
     merged.visible = !original.visible;
-    for (const { mesh, material, baked } of draws) {
-      mesh.material = view === "baked" ? baked : material;
-      // The depth a merged material draws first, which the baked view's material would not match to the bit.
-      for (const depth of mesh.children) depth.visible = view !== "baked";
-    }
+    for (const { mesh, material, baked } of draws) mesh.material = view === "baked" ? baked : material;
   };
   const go = (place: Place) => {
     const { position, target, fov } = places[place];

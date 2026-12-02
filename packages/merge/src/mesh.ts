@@ -9,7 +9,6 @@ import {
   DataTexture,
   Group,
   HalfFloatType,
-  LessEqualDepth,
   LinearFilter,
   LinearMipmapLinearFilter,
   MaterialLoader,
@@ -23,7 +22,7 @@ import {
   UnsignedInt5999Type,
   type Node,
 } from "three/webgpu";
-import { DepthMaterial, MaterialTable, MergedMaterial } from "./material.ts";
+import { MaterialTable, MergedMaterial } from "./material.ts";
 import { ProbeSet } from "./probes.ts";
 import { type BlockFormat, type DrawnBatch, type MergedData, type TextureData } from "./data.ts";
 
@@ -46,10 +45,9 @@ interface Shared {
 
 /**
  * A merged mesh: a group of a mesh per batch, each one draw. Table batches draw with a `MergedMaterial`, which reads
- * each vertex's material from the table by its `materialId`, with what was baked over them; an opaque one has a child
- * that draws its depth first. A clone, as three clones a group, draws the same geometries, materials, table and baked
- * maps, so that copies of a merged mesh, or a level of detail drawing it, cost nothing more; disposing one frees them
- * for all.
+ * each vertex's material from the table by its `materialId`, with what was baked over them. A clone, as three clones a
+ * group, draws the same geometries, materials, table and baked maps, so that copies of a merged mesh, or a level of
+ * detail drawing it, cost nothing more; disposing one frees them for all.
  */
 export class MergedMesh extends Group {
   private shared: Shared | null = null;
@@ -125,13 +123,6 @@ export class MergedMesh extends Group {
         const ids = new Set(batch.materialId);
         mesh.castShadow = merged.materials.some((m, id) => ids.has(id) && m.castShadow);
         mesh.receiveShadow = merged.materials.some((m, id) => ids.has(id) && m.receiveShadow);
-        // Its depth first, as a child that hides with it.
-        if (depthFirst(material.state, batch.index.length / 3)) {
-          const depth = new Mesh(mesh.geometry, new DepthMaterial(mesh.material));
-          depth.renderOrder = -1;
-          depth.raycast = () => {};
-          mesh.add(depth);
-        }
         this.add(mesh);
       } else {
         const mesh = new Mesh(geometryOf(batch, null), loader.parse(material.kept));
@@ -182,22 +173,6 @@ export class MergedMesh extends Group {
     for (const map of this.shared.maps) map.dispose();
     this.shared.probes?.dispose();
   }
-}
-
-/**
- * Whether a table batch of `state` and `triangles` draws its depth first: an opaque one that writes depth and tests it
- * as three does by default. An alpha-tested one would sample its maps for alpha twice, and one of a few triangles
- * shades too few pixels, either costing more than the shading it saves.
- */
-function depthFirst(state: Record<string, number | boolean>, triangles: number): boolean {
-  return (
-    triangles >= 256 &&
-    !state.transparent &&
-    !state.alphaTested &&
-    state.depthTest !== false &&
-    state.depthWrite !== false &&
-    state.depthFunc === LessEqualDepth
-  );
 }
 
 /**

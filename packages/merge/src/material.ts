@@ -31,7 +31,6 @@ import {
 } from "three/tsl";
 import {
   EnvironmentNode,
-  MeshBasicNodeMaterial,
   Node,
   MeshPhysicalNodeMaterial,
   PhysicalLightingModel,
@@ -264,11 +263,6 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
     return light || probes ? new BakedLighting(light, probes) : super.setupLightingModel();
   }
 
-  override setup(builder: NodeBuilder): void {
-    invariant(builder);
-    super.setup(builder);
-  }
-
   override clone(): this {
     const copy = new MergedMaterial(this.table, this.state, this.vertexColors, this.received).copy(this);
     if (!sameClass(this, copy)) throw new Error("@drawcall/mesh: a subclass of MergedMaterial must clone itself");
@@ -376,58 +370,4 @@ class BakedLighting extends PhysicalLightingModel {
       contextNode(builder, "vec3", "reflectedLight", "indirectDiffuse").addAssign(diffuse);
     }
   }
-}
-
-/**
- * The depth a merged material draws, alone, which its draw draws first: one draw has no order three can sort front to
- * back, and with its depth drawn first it shades each pixel once. It reads the merged material's position, side, polygon
- * offset and what it discards by, `maskNode` and `alphaTestNode`, as they are at each compile, so that nodes added to
- * the merged material later move and cut out its depth alike, until one of them is set on the depth material itself,
- * as a copy of it, such as a clone, sets them all. A discard elsewhere, such as in a colour node, it does not see.
- */
-export class DepthMaterial extends MeshBasicNodeMaterial {
-  /** The changes to its own `version`, which follows the merged material's. */
-  private changes = 0;
-
-  constructor(private readonly source: MergedMaterial) {
-    super();
-    this.colorWrite = false;
-    const own = new Map<string, unknown>();
-    const read = (name: string, value: () => unknown) =>
-      // Its own fields are set once by three's constructors, then read through to the merged material.
-      Object.defineProperty(this, name, { enumerable: true, get: () => (own.has(name) ? own.get(name) : value()), set: (set: unknown) => void own.set(name, set) });
-    for (const name of ["positionNode", "side", "maskNode", "alphaTestNode", "vertexColors", "polygonOffset", "polygonOffsetFactor", "polygonOffsetUnits"] as const)
-      read(name, () => source[name]);
-    // Alpha testing reads the colour's alpha; without it, the colour, and any costly shading added to it, would only
-    // be computed for nothing.
-    read("colorNode", () => (source.alphaTestNode ? source.colorNode : null));
-    read("opacityNode", () => (source.alphaTestNode ? source.opacityNode : null));
-    Object.defineProperty(this, "version", {
-      get: () => source.version + this.changes,
-      set: (version: number) => void (this.changes = version - source.version),
-    });
-  }
-
-  override setup(builder: NodeBuilder): void {
-    invariant(builder);
-    super.setup(builder);
-  }
-
-  override clone(): this {
-    const copy = new DepthMaterial(this.source).copy(this);
-    if (!sameClass(this, copy)) throw new Error("@drawcall/mesh: a subclass of DepthMaterial must clone itself");
-    return copy;
-  }
-}
-
-/**
- * Make the position `builder` builds invariant: a draw's colour is tested against the depth its `DepthMaterial` drew
- * first, and only positions invariant in both pipelines are the same to the bit, which without it some GPUs compute a
- * hair apart, the colour flickering out where its depth falls behind.
- */
-function invariant(builder: NodeBuilder): void {
-  // three reads the flag from the builder's context, which its types leave untyped.
-  const context: unknown = builder.context;
-  if (typeof context !== "object" || context === null) throw new Error("@drawcall/mesh: three's node builder has no context");
-  Reflect.set(context, "invariant", true);
 }
