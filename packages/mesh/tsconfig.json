@@ -5,7 +5,7 @@
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "types": ["@webgpu/types", "node"],
-    // Its imports of @drawcall/webgpu run in Node.
+    // This package's imports of @drawcall/webgpu run in Node.
     "customConditions": ["node"]
   },
   "include": ["src", "test", "tsdown.config.js", "vitest.config.ts"]

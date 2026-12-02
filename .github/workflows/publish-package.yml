@@ -56,8 +56,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile && pnpm --filter @drawcall/mesh build
-      # The bakes come from the examples' Drawcall project, where local builds store them, one entry per load: the build
-      # last warmed, of any branch, is the one stored. The runner has no GPU, and a bake missing there runs on
+      # The bakes come from the examples' Drawcall project, where local builds store them: one entry per key, replaced
+      # by whichever branch last warmed it. The runner has no GPU, and a bake missing there runs on
       # @drawcall/webgpu's CPU renderer until the job times out, so warm both examples at the commit pushed to main.
       - name: Build the examples
         env:
