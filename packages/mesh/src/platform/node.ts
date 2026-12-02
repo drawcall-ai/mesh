@@ -13,7 +13,8 @@ async function peer<T>(name: string, load: () => Promise<T>): Promise<T> {
   try {
     return await load();
   } catch (error) {
-    throw new Error(`@drawcall/mesh: loading in Node needs ${name}; install it as a dev dependency`, { cause: error });
+    if (!(error instanceof Error && "code" in error && error.code === "ERR_MODULE_NOT_FOUND")) throw error;
+    throw new Error(`@drawcall/mesh: loading in Node needs ${name}; install it`, { cause: error });
   }
 }
 const webgpu = () => peer("@drawcall/webgpu", () => import("@drawcall/webgpu"));

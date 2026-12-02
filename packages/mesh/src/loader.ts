@@ -148,8 +148,8 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
 
 /**
  * The values of `promises`, all awaited at once, so that each has a handler from the start, once every one has
- * settled, or the first, in order, of their failures: a load ends with its work, as the encoder it shares outlives
- * none of it.
+ * settled, or the first, in order, of their failures: a load releases the encoder it shares only once none of its
+ * encodes still runs.
  */
 async function settled<T extends readonly unknown[] | []>(promises: T): Promise<{ -readonly [K in keyof T]: Awaited<T[K]> }> {
   await Promise.allSettled(promises);

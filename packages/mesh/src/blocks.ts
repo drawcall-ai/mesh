@@ -1,5 +1,6 @@
 import { ASTC4x4Encoder, BC7Encoder, type Encoder } from "gputex";
 import { blockFormatOf, type BlockFormat, type TextureData, type TextureImage } from "@drawcall/merge";
+import type { DecodeFile } from "./merged/schema.ts";
 
 // Table textures as GPU blocks, encoded by gputex's compute shaders: each image is uploaded once, its missing mip
 // levels averaged on the GPU, sRGB colour as linear light, and every level encoded from there. BC7 and ASTC 4x4 both
@@ -27,15 +28,17 @@ fn fragment(in: Varyings) -> @location(0) vec4f {
 }
 `;
 
-/** Images encoded in one round. */
+/** Textures encoded in one round. */
 const ROUND = 8;
 
 /** gputex's encoder of a block format and a mip pipeline per view format on a device it owns, until `destroy`. */
 export class BlockEncoder {
   private readonly sampler: GPUSampler;
-  /** How many encodes the open round has taken and how many of them are under way, and the starts of those waiting. */
+  /** How many encodes the open round has taken. */
   private admitted = 0;
+  /** How many of them are under way. */
   private running = 0;
+  /** The starts of the encodes waiting for a round. */
   private readonly waiting: (() => void)[] = [];
   /** The open round's first GPU error, settled once its last encode ends (see `encode`). */
   private failure = Promise.withResolvers<GPUError | null>();
@@ -77,7 +80,7 @@ export class BlockEncoder {
    * the round, whichever load asked for it, winning over an encode's own error, which may follow from it. A round's
    * encodes end together, with its last.
    */
-  async encode(texture: Omit<TextureImage, "pixels">, decode: () => Promise<Uint8Array<ArrayBuffer> | ImageBitmap>): Promise<TextureData> {
+  async encode(texture: Omit<TextureImage, "pixels">, decode: () => ReturnType<DecodeFile>): Promise<TextureData> {
     const { width, height, name } = texture;
     const max = this.device.limits.maxTextureDimension2D;
     // Checked here, as the GPU's own error would fail the whole round.
@@ -117,10 +120,7 @@ export class BlockEncoder {
     }
   }
 
-  private async encodeNow(
-    { levels, opaque, ...image }: Omit<TextureImage, "pixels">,
-    decode: () => Promise<Uint8Array<ArrayBuffer> | ImageBitmap>,
-  ): Promise<TextureData> {
+  private async encodeNow({ levels, opaque, ...image }: Omit<TextureImage, "pixels">, decode: () => ReturnType<DecodeFile>): Promise<TextureData> {
     const { device } = this;
     const { width, height, srgb } = image;
     const view = srgb ? "rgba8unorm-srgb" : "rgba8unorm";
@@ -136,8 +136,11 @@ export class BlockEncoder {
       if (source instanceof Uint8Array) device.queue.writeTexture({ texture }, source, { bytesPerRow: width * 4 }, { width, height });
       else {
         // Copied as the call is made, so the bitmap is let go at once.
-        device.queue.copyExternalImageToTexture({ source }, { texture }, { width, height });
-        source.close();
+        try {
+          device.queue.copyExternalImageToTexture({ source }, { texture }, { width, height });
+        } finally {
+          source.close();
+        }
       }
       const commands = device.createCommandEncoder();
       for (let level = 1; level < levels; level++) {
