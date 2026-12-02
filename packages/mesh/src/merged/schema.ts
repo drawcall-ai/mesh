@@ -1,4 +1,4 @@
-import type { BatchMaterial, MaterialData, Probes, TextureImage } from "@drawcall/merge";
+import type { BatchMaterial, MaterialData, Probes, TextureHeader } from "@drawcall/merge";
 
 // A merged mesh as a glTF of separate files: its JSON, the binary file `BIN` of its geometry and what was baked,
 // gzip-compressed, and a WebP file per texture. Its batches are glTF meshes, its table's rows glTF materials and its
@@ -24,8 +24,8 @@ export const EXTENSION = "DRAWCALL_merged";
  */
 export const BIN = "merged.bin";
 
-/** How an image file is written: lossy colour, data channels lossy at a higher quality, or exactly. */
-type ImageKind = "colour" | "data" | "exact";
+/** How an image file is written: lossy, as textures are, or exactly, as values packed into texels must be. */
+type ImageKind = "lossy" | "exact";
 
 /** Writes RGBA8 `texels`, `width`×`height`, as an image file of `kind`. */
 export type EncodeFile = (texels: Uint8Array, width: number, height: number, kind: ImageKind) => Promise<Uint8Array>;
@@ -39,9 +39,6 @@ export interface RootExtension {
   /** The reflection probes, their cubemaps' levels as image files in buffer views, per probe and level. */
   probes: (Omit<Probes, "faces"> & { size: number; skip: number; lods: number; views: number[][] }) | null;
 }
-
-/** A texture's DRAWCALL_merged. */
-export type TextureExtension = Omit<TextureImage, "pixels">;
 
 /** A uv transform as KHR_texture_transform gives it. */
 export interface UvTransform {
@@ -125,7 +122,7 @@ export interface MergedGltf {
     extensions: { [EXTENSION]: BatchMaterial };
   }[];
   materials?: (GltfMaterial & { extensions: NonNullable<GltfMaterial["extensions"]> & { [EXTENSION]: MaterialData } })[];
-  textures?: { sampler: number; extensions: { EXT_texture_webp: { source: number }; [EXTENSION]: TextureExtension } }[];
+  textures?: { sampler: number; extensions: { EXT_texture_webp: { source: number }; [EXTENSION]: TextureHeader } }[];
   samplers?: GltfSampler[];
   images?: { uri: string }[];
   accessors: GltfAccessor[];

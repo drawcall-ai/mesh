@@ -176,24 +176,22 @@ export interface TextureData {
   levels: Uint8Array[];
 }
 
-/** A table texture as baked, before block compression for a GPU: RGBA8 texels, `width`×`height` in rows from v = 0. */
-export interface TextureImage extends Omit<TextureData, "levels"> {
+/** All of a table texture before block compression for a GPU but its texels. */
+export interface TextureHeader extends Omit<TextureData, "levels"> {
   /** The mip levels it draws with: its first alone, or every level down to 1×1, which the GPU averages from the first. */
   levels: number;
   /** Whether every texel's alpha is 1, which encodes faster. */
   opaque: boolean;
-  /** Its first level's RGBA8 texels, or the bitmap a page decoded them to. */
-  pixels: Uint8Array<ArrayBuffer> | ImageBitmap;
 }
 
-/** A table texture as built. */
-export type BuiltImage = TextureImage & {
-  /** Its first level's RGBA8 texels. */
+/** A table texture as baked, with its texels. */
+export interface TextureImage extends TextureHeader {
+  /** Its first level's RGBA8 texels, `width`×`height` in rows from v = 0. */
   pixels: Uint8Array<ArrayBuffer>;
-};
+}
 
 /** A merged mesh as built, its textures as images that are block-compressed for the GPU that draws them. */
-export type BuiltData = Omit<MergedData, "format" | "textures" | "batches"> & { batches: BatchData[]; images: BuiltImage[] };
+export type BuiltData = Omit<MergedData, "format" | "textures" | "batches"> & { batches: BatchData[]; images: TextureImage[] };
 
 /**
  * What one draw draws with: the table, under pipeline state of its own, or a material kept as it was, as its JSON,

@@ -1,4 +1,4 @@
-import type { Baked, BakedMaps, DrawnBatch, MergedData, TextureImage } from "@drawcall/merge";
+import type { Baked, BakedMaps, DrawnBatch, MergedData, TextureHeader } from "@drawcall/merge";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { DataUtils } from "three/webgpu";
 import { ATTRIBUTES, BAKED, EXTENSION, MESHOPT, type DecodeFile, type MergedGltf } from "./schema.ts";
@@ -6,24 +6,30 @@ import { ATTRIBUTES, BAKED, EXTENSION, MESHOPT, type DecodeFile, type MergedGltf
 /** Loads the file a glTF names at `uri`, relative to it, or undefined where there is none. */
 type LoadUri = (uri: string) => Promise<Uint8Array | undefined>;
 
+/** A stored table texture: its header, and the image file that holds its texels. */
+export interface StoredTexture {
+  header: TextureHeader;
+  file: Uint8Array;
+}
+
 /**
  * The merged mesh of the glTF JSON `writeMerged` wrote, whose binary file, gzip-compressed, `gzipped` gives and whose
  * textures' image files `load` loads, every one at once: all but its textures, decoded as `merged` resolves, and each
- * texture as its image file arrives and decodes; each undefined where its file is missing.
+ * texture as its image file arrives, left for its encode to decode; each undefined where its file is missing.
  */
 export function readMerged(
   file: Uint8Array,
   decodeFile: DecodeFile,
   gzipped: Promise<Uint8Array | undefined>,
   load: LoadUri,
-): { merged: Promise<Omit<MergedData, "format" | "textures"> | undefined>; images: Promise<TextureImage | undefined>[] } {
+): { merged: Promise<Omit<MergedData, "format" | "textures"> | undefined>; textures: Promise<StoredTexture | undefined>[] } {
   // The entry's version names the layout `writeMerged` writes.
   const json: MergedGltf = JSON.parse(new TextDecoder().decode(file));
   const bin = gzipped.then((file) => file && gunzip(file));
   const materials = (json.materials ?? []).map((material) => material.extensions[EXTENSION]);
-  const images = (json.textures ?? []).map(async (texture): Promise<TextureImage | undefined> => {
-    const bytes = await load((json.images ?? [])[texture.extensions.EXT_texture_webp.source].uri);
-    return bytes && { ...texture.extensions[EXTENSION], pixels: await decodeFile(bytes) };
+  const textures = (json.textures ?? []).map(async (texture): Promise<StoredTexture | undefined> => {
+    const file = await load((json.images ?? [])[texture.extensions.EXT_texture_webp.source].uri);
+    return file && { header: texture.extensions[EXTENSION], file };
   });
   const merged = (async () => {
     const bytes = await bin;
@@ -57,7 +63,7 @@ export function readMerged(
       },
     };
   })();
-  return { merged, images };
+  return { merged, textures };
 }
 
 /** Buffer view `index` of `json`, in binary file `bin`, decoded where meshoptimizer compressed it. */
@@ -160,11 +166,16 @@ async function decodeHalves(file: Uint8Array, decodeFile: DecodeFile): Promise<U
   return texels;
 }
 
-/** The RGBA8 texels of a decoded image file, read from a bitmap through a canvas, exact for an opaque one. */
+/** The RGBA8 texels of a decoded image file, read from a bitmap through a canvas, exact for an opaque one, closing the bitmap. */
 function pixelsOf(image: Uint8Array | ImageBitmap): Uint8Array {
   if (image instanceof Uint8Array) return image;
-  const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
-  if (!context) throw new Error("@drawcall/mesh: this browser cannot read an image's texels");
-  context.drawImage(image, 0, 0);
-  return new Uint8Array(context.getImageData(0, 0, image.width, image.height).data.buffer);
+  const { width, height } = image;
+  try {
+    const context = new OffscreenCanvas(width, height).getContext("2d");
+    if (!context) throw new Error("@drawcall/mesh: this browser cannot read an image's texels");
+    context.drawImage(image, 0, 0);
+    return new Uint8Array(context.getImageData(0, 0, width, height).data.buffer);
+  } finally {
+    image.close();
+  }
 }

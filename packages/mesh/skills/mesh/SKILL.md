@@ -22,7 +22,7 @@ const merged = await new CachedMeshLoader().loadAsync({
 scene.add(merged);
 ```
 
-Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: it merges and bakes each load in Node during development and builds, and pages read the result without running `source`. Write one literal load per scene, with `source` inline and importing what it uses dynamically, as the cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` explains; editing the source's modules or the `bake` option bakes again. Under a Vite `base`, pass the cache's URL: ``new CachedMeshLoader(undefined, { basePath: `${import.meta.env.BASE_URL}_cache/` })``. A page that misses bakes the scene on its own GPU, blocking its main thread for seconds at a time, so let the plugin warm every load.
+Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: it merges and bakes each load in Node during development and builds, which needs the optional peer dependencies `@drawcall/webgpu` and `sharp` installed, and pages read the result without running `source`. Write one literal load per scene, with `source` inline and importing what it uses dynamically, as the cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` explains; editing the source's modules or the `bake` option bakes again. Under a Vite `base`, pass the cache's URL: ``new CachedMeshLoader(undefined, { basePath: `${import.meta.env.BASE_URL}_cache/` })``. A page that misses bakes the scene on its own GPU, blocking its main thread for seconds at a time, so let the plugin warm every load.
 
 ## Build the source
 

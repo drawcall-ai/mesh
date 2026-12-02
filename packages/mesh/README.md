@@ -4,6 +4,7 @@ Merge a static three.js scene into as few draw calls as possible, and bake once 
 
 ```sh
 npm install @drawcall/mesh three @drawcall/cache
+npm install -D @drawcall/webgpu sharp
 ```
 
 ```ts
@@ -19,6 +20,6 @@ const mesh = await new CachedMeshLoader().loadAsync({
 scene.add(mesh);
 ```
 
-Add the [@drawcall/cache](https://github.com/drawcall-ai/cache) Vite plugin to the app. It finds every load in the app's source and merges it in Node during development and `vite build`, so pages read the merged mesh instead of building it.
+Add the [@drawcall/cache](https://github.com/drawcall-ai/cache) Vite plugin to the app. It finds every load in the app's source and merges it in Node, through `@drawcall/webgpu` and `sharp`, during development and `vite build`, so pages read the merged mesh instead of building it.
 
 The [mesh skill](https://github.com/drawcall-ai/mesh/blob/main/packages/mesh/skills/mesh/SKILL.md), which ships with the package at `skills/mesh/SKILL.md`, covers what a source may contain, what merges into one draw, what to bake, and shading merged materials further.

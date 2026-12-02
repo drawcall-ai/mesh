@@ -1,5 +1,3 @@
-import { createCanvas, requestAdapter } from "@drawcall/webgpu";
-import sharp from "sharp";
 import { WebGPURenderer } from "three/webgpu";
 import { writeMerged } from "../merged/write.ts";
 import type { EncodeFile } from "../merged/schema.ts";
@@ -8,19 +6,36 @@ import { encoding, type Platform } from "./platform.ts";
 let sessions: Promise<unknown> = Promise.resolve();
 
 /**
+ * Optional peer dependency `name`, imported by `load` when a load first merges or reads in Node, so that Node code that
+ * only imports this package, such as a server's, needs none of them.
+ */
+async function peer<T>(name: string, load: () => Promise<T>): Promise<T> {
+  try {
+    return await load();
+  } catch (error) {
+    // Node's own words for the package itself missing, rather than one it imports.
+    const missing = error instanceof Error && "code" in error && error.code === "ERR_MODULE_NOT_FOUND" && error.message.includes(`'${name}'`);
+    if (!missing) throw error;
+    throw new Error(`@drawcall/mesh: loading in Node needs ${name}; install it`, { cause: error });
+  }
+}
+const webgpu = () => peer("@drawcall/webgpu", () => import("@drawcall/webgpu"));
+const sharp = async () => (await peer("sharp", () => import("sharp"))).default;
+
+/**
  * Loading in Node, as the cache plugin runs it: on @drawcall/webgpu's adapter, the GPU or its CPU renderer, whose
  * canvas also gives three's loaders the image decoding and globals of a browser, with sharp for texture files. Builds
  * take turns: a canvas installs those globals for the process.
  */
 export const node: Platform = {
   async device() {
-    const adapter = await requestAdapter();
+    const adapter = await (await webgpu()).requestAdapter();
     if (!adapter) throw new Error("@drawcall/mesh: @drawcall/webgpu found no adapter");
     return adapter.requestDevice({ requiredFeatures: encoding(adapter.features) });
   },
   session(build) {
     const run = sessions.then(async () => {
-      const canvas = await createCanvas(1, 1);
+      const canvas = await (await webgpu()).createCanvas(1, 1);
       const renderer = new WebGPURenderer({ canvas });
       try {
         await renderer.init();
@@ -36,19 +51,17 @@ export const node: Platform = {
   write: (merged) => writeMerged(merged, encodeFile),
   // RGBA8 texels off sharp's pooled buffer, which may be shared.
   async decodeFile(file) {
-    const { data, info } = await sharp(file).toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const { data, info } = await (await sharp())(file).toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     if (info.channels !== 4) throw new Error(`@drawcall/mesh: a texture file decoded to ${info.channels} channels, not 4`);
     return Uint8Array.from(data);
   },
 };
 
-// Lossy WebP subsamples colour differences, which data channels, varying apart from each other, are full of: data
-// repacked from several sources gets its sharper conversion to YUV and a high quality.
+// Lossy WebP at quality 90, below which the file, rather than the page's block compression, loses most of a texture's
+// detail. It subsamples colour differences, which data channels, varying apart from each other, are full of: the
+// sharper conversion to YUV keeps them.
 const encodeFile: EncodeFile = async (texels, width, height, kind) => {
-  const image = sharp(texels, { raw: { width, height, channels: 4 } });
-  const file =
-    kind === "exact"
-      ? image.webp({ lossless: true, effort: 4 })
-      : image.webp(kind === "colour" ? { quality: 75, alphaQuality: 100, effort: 4 } : { quality: 90, alphaQuality: 100, smartSubsample: true, effort: 4 });
+  const image = (await sharp())(texels, { raw: { width, height, channels: 4 } });
+  const file = kind === "exact" ? image.webp({ lossless: true, effort: 4 }) : image.webp({ quality: 90, alphaQuality: 100, smartSubsample: true, effort: 4 });
   return new Uint8Array(await file.toBuffer());
 };

@@ -5,7 +5,7 @@ import type { WrittenMerged } from "../merged/write.ts";
 
 /** What loading needs from where it runs: its GPU, a renderer to build with, decoding image files, and writing entries. */
 export interface Platform {
-  /** A device with the texture compression of the adapter, whose blocks textures are encoded in, on that device. */
+  /** A new device, which the caller owns and destroys, with the adapter's texture compression, which textures are encoded to. */
   device(): Promise<GPUDevice>;
   /** Run `build`, the source included, with a WebGPURenderer of its own. */
   session<T>(build: (renderer: WebGPURenderer) => Promise<T>): Promise<T>;

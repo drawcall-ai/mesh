@@ -1,5 +1,5 @@
 import { MirroredRepeatWrapping, RepeatWrapping } from "three/webgpu";
-import type { BatchData, BuiltImage, MaterialData } from "../data.ts";
+import type { BatchData, TextureImage, MaterialData } from "../data.ts";
 
 /** Samples along a side of a triangle at most, in a lattice of as many squared over it. */
 const MOST = 8;
@@ -10,7 +10,7 @@ const MOST = 8;
  * over it about once per texel of the map, which `images` holds as baked. Null for a batch that tests no alpha, whose
  * triangles are whole.
  */
-export function coverageOf({ material, uv, color, materialId, index }: BatchData, materials: MaterialData[], images: BuiltImage[]): Float32Array | null {
+export function coverageOf({ material, uv, color, materialId, index }: BatchData, materials: MaterialData[], images: TextureImage[]): Float32Array | null {
   if (!("state" in material) || !material.state.alphaTested || !materialId) return null;
   const coverage = new Float32Array(index.length / 3);
   for (let t = 0; t < coverage.length; t++) {
@@ -74,7 +74,7 @@ function wrap(s: number, mode: number): number {
  * holds as baked, and less what is metal, its metalness times the mean of its metalness map, which reflects no diffuse
  * light. Vertex colours multiply it per vertex.
  */
-export function albedoOf(materials: MaterialData[], images: BuiltImage[]): [number, number, number][] {
+export function albedoOf(materials: MaterialData[], images: TextureImage[]): [number, number, number][] {
   const mean = meanOf(images);
   return materials.map(({ color, metalness, maps }) => {
     const [r, g, b] = maps.map ? mean(maps.map.texture) : [1, 1, 1];
@@ -84,7 +84,7 @@ export function albedoOf(materials: MaterialData[], images: BuiltImage[]): [numb
 }
 
 /** Per material, its mean emitted radiance, linear: its emission times the mean of its emissive map, which `images` holds as baked. */
-export function emissionOf(materials: MaterialData[], images: BuiltImage[]): [number, number, number][] {
+export function emissionOf(materials: MaterialData[], images: TextureImage[]): [number, number, number][] {
   const mean = meanOf(images);
   return materials.map(({ emissive, maps }) => {
     const [r, g, b] = maps.emissiveMap ? mean(maps.emissiveMap.texture) : [1, 1, 1];
@@ -93,7 +93,7 @@ export function emissionOf(materials: MaterialData[], images: BuiltImage[]): [nu
 }
 
 /** The mean linear values of a map of `images` by its index, colour decoded from sRGB, each map averaged once. */
-function meanOf(images: BuiltImage[]): (texture: number) => number[] {
+function meanOf(images: TextureImage[]): (texture: number) => number[] {
   const means = new Map<number, number[]>();
   return (texture) => {
     let mean = means.get(texture);

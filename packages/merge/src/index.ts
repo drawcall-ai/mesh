@@ -20,6 +20,7 @@ export {
   type MergedData,
   type TextureData,
   type TextureImage,
+  type TextureHeader,
   type StandardData,
   type MaterialData,
   type MapData,

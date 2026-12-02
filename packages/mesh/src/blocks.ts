@@ -1,5 +1,5 @@
 import { ASTC4x4Encoder, BC7Encoder, type Encoder } from "gputex";
-import { blockFormatOf, type BlockFormat, type TextureData, type TextureImage } from "@drawcall/merge";
+import { blockFormatOf, type BlockFormat, type TextureData, type TextureHeader } from "@drawcall/merge";
 
 // Table textures as GPU blocks, encoded by gputex's compute shaders: each image is uploaded once, its missing mip
 // levels averaged on the GPU, sRGB colour as linear light, and every level encoded from there. BC7 and ASTC 4x4 both
@@ -27,15 +27,20 @@ fn fragment(in: Varyings) -> @location(0) vec4f {
 }
 `;
 
-/** Images encoded at once. */
-const RUNNING = 8;
+/** The most textures one round encodes. */
+const ROUND = 8;
 
-/** gputex's encoder of a block format and a mip pipeline per view format on one device, until `destroy`. */
+/** gputex's encoder of a block format and a mip pipeline per view format on a device it owns, until `destroy`. */
 export class BlockEncoder {
   private readonly sampler: GPUSampler;
-  /** How many encodes are under way, and the starts of those waiting for one to end. */
+  /** How many encodes the open round has taken. */
+  private admitted = 0;
+  /** How many of them are under way. */
   private running = 0;
+  /** The starts of the encodes waiting for a round. */
   private readonly waiting: (() => void)[] = [];
+  /** The open round's first GPU error, settled once its last encode ends (see `encode`). */
+  private failure = Promise.withResolvers<GPUError | null>();
 
   private constructor(
     private readonly device: GPUDevice,
@@ -47,41 +52,78 @@ export class BlockEncoder {
     this.sampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
   }
 
-  /** An encoder on `device` to the block format it samples, its pipelines compiled. */
+  /** An encoder to the block format `device` samples, its pipelines compiled; it owns `device`, destroying it if it fails. */
   static async on(device: GPUDevice): Promise<BlockEncoder> {
-    const format = blockFormatOf(device.features);
-    const module = device.createShaderModule({ code: HALVE });
-    const pipeline = (format: GPUTextureFormat) =>
-      device.createRenderPipelineAsync({ layout: "auto", vertex: { module }, fragment: { module, targets: [{ format }] } });
-    const [unorm, srgb] = await Promise.all([pipeline("rgba8unorm"), pipeline("rgba8unorm-srgb")]);
-    const encoder = format === "bc7" ? new BC7Encoder({ device }) : new ASTC4x4Encoder({ device });
-    await encoder.ready();
-    return new BlockEncoder(device, { rgba8unorm: unorm, "rgba8unorm-srgb": srgb }, format, encoder);
-  }
-
-  /**
-   * `image` as GPU blocks: each of its mip levels, its first uploaded and the rest averaged from it.
-   * Up to RUNNING images encode at once, their work submitted back to back and their blocks read back side by side
-   * rather than one round trip after another; the cap bounds the GPU memory a load takes.
-   */
-  async encode(image: TextureImage): Promise<TextureData> {
-    // A finished encode hands its place to the next waiting.
-    if (this.running === RUNNING) await new Promise<void>((start) => this.waiting.push(start));
-    else this.running++;
     try {
-      return await this.encodeNow(image);
-    } finally {
-      const next = this.waiting.shift();
-      if (next) next();
-      else this.running--;
+      const format = blockFormatOf(device.features);
+      const module = device.createShaderModule({ code: HALVE });
+      const pipeline = (format: GPUTextureFormat) =>
+        device.createRenderPipelineAsync({ layout: "auto", vertex: { module }, fragment: { module, targets: [{ format }] } });
+      const [unorm, srgb] = await Promise.all([pipeline("rgba8unorm"), pipeline("rgba8unorm-srgb")]);
+      const encoder = format === "bc7" ? new BC7Encoder({ device }) : new ASTC4x4Encoder({ device });
+      await encoder.ready();
+      return new BlockEncoder(device, { rgba8unorm: unorm, "rgba8unorm-srgb": srgb }, format, encoder);
+    } catch (error) {
+      device.destroy();
+      throw error;
     }
   }
 
-  private async encodeNow({ pixels, levels, opaque, ...image }: TextureImage): Promise<TextureData> {
+  /**
+   * The texture of `header` as GPU blocks: each of its mip levels, its first, which `decode` gives as RGBA8 texels or a bitmap of them,
+   * uploaded and the rest averaged from it.
+   * Textures encode in rounds of up to ROUND, in the order asked, their work submitted back to back and their blocks
+   * read back side by side rather than one round trip after another; each is decoded only once its round takes it, so
+   * that the cap bounds the memory encoding takes. A device's error scopes catch whatever runs while they are open,
+   * whoever ran it, so a round shares one: its first GPU error, which WebGPU otherwise only logs, fails every encode of
+   * the round, whichever load asked for it, winning over an encode's own error, which may follow from it. A round's
+   * encodes end together, with its last. Texels of another size than the header's fail their encode alone.
+   */
+  async encode(header: TextureHeader, decode: () => Promise<Uint8Array<ArrayBuffer> | ImageBitmap>): Promise<TextureData> {
+    const { width, height, name } = header;
+    const max = this.device.limits.maxTextureDimension2D;
+    // Checked here, as the GPU's own error would fail the whole round.
+    if (Math.max(width, height) > max) throw new Error(`@drawcall/mesh: texture "${name}" is ${width}x${height}, above this device's ${max}`);
+    // The round that closes takes those waiting.
+    if (this.admitted === ROUND) await new Promise<void>((start) => this.waiting.push(start));
+    else this.admit();
+    const failure = this.failure.promise;
+    const encoded = this.encodeNow(header, decode);
+    await encoded.catch(() => {});
+    if (--this.running === 0) this.closeRound();
+    const error = await failure;
+    if (error) throw new Error(`@drawcall/mesh: the GPU failed while compressing textures: ${error.message}`);
+    return encoded;
+  }
+
+  /** Take an encode into the open round, opening it for the first. */
+  private admit(): void {
+    if (this.admitted === 0) {
+      this.device.pushErrorScope("out-of-memory");
+      this.device.pushErrorScope("validation");
+    }
+    this.admitted++;
+    this.running++;
+  }
+
+  /** Close the round whose encodes just ended, settling their failure, and open the next with those waiting. */
+  private closeRound(): void {
+    // Validation's scope is the inner one.
+    const errors = [this.device.popErrorScope(), this.device.popErrorScope()];
+    this.failure.resolve(Promise.all(errors).then(([invalid, outOfMemory]) => invalid ?? outOfMemory));
+    this.failure = Promise.withResolvers();
+    this.admitted = 0;
+    for (const start of this.waiting.splice(0, ROUND)) {
+      this.admit();
+      start();
+    }
+  }
+
+  private async encodeNow({ levels, opaque, ...data }: TextureHeader, decode: () => Promise<Uint8Array<ArrayBuffer> | ImageBitmap>): Promise<TextureData> {
     const { device } = this;
-    const { width, height, srgb } = image;
+    const { width, height, srgb, name } = data;
     const view = srgb ? "rgba8unorm-srgb" : "rgba8unorm";
-    const texture = device.createTexture({
+    const uploaded = device.createTexture({
       size: { width, height },
       format: "rgba8unorm",
       viewFormats: [view],
@@ -89,20 +131,34 @@ export class BlockEncoder {
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
     });
     try {
-      if (pixels instanceof Uint8Array) device.queue.writeTexture({ texture }, pixels, { bytesPerRow: width * 4 }, { width, height });
-      else device.queue.copyExternalImageToTexture({ source: pixels }, { texture }, { width, height });
+      const source = await decode();
+      // Checked here, as the GPU's own error would fail the whole round.
+      const [decodedWidth, decodedHeight] = source instanceof Uint8Array ? [width, source.length / (4 * width)] : [source.width, source.height];
+      if (decodedWidth !== width || decodedHeight !== height) {
+        if (!(source instanceof Uint8Array)) source.close();
+        throw new Error(`@drawcall/mesh: texture "${name}" decoded to other than its ${width}x${height} texels`);
+      }
+      if (source instanceof Uint8Array) device.queue.writeTexture({ texture: uploaded }, source, { bytesPerRow: width * 4 }, { width, height });
+      else {
+        // Copied as the call is made, so the bitmap is let go at once.
+        try {
+          device.queue.copyExternalImageToTexture({ source }, { texture: uploaded }, { width, height });
+        } finally {
+          source.close();
+        }
+      }
       const commands = device.createCommandEncoder();
       for (let level = 1; level < levels; level++) {
         const pipeline = this.halving[view];
         const bindGroup = device.createBindGroup({
           layout: pipeline.getBindGroupLayout(0),
           entries: [
-            { binding: 0, resource: texture.createView({ format: view, baseMipLevel: level - 1, mipLevelCount: 1 }) },
+            { binding: 0, resource: uploaded.createView({ format: view, baseMipLevel: level - 1, mipLevelCount: 1 }) },
             { binding: 1, resource: this.sampler },
           ],
         });
         const pass = commands.beginRenderPass({
-          colorAttachments: [{ view: texture.createView({ format: view, baseMipLevel: level, mipLevelCount: 1 }), loadOp: "clear", storeOp: "store" }],
+          colorAttachments: [{ view: uploaded.createView({ format: view, baseMipLevel: level, mipLevelCount: 1 }), loadOp: "clear", storeOp: "store" }],
         });
         pass.setPipeline(pipeline);
         pass.setBindGroup(0, bindGroup);
@@ -110,14 +166,16 @@ export class BlockEncoder {
         pass.end();
       }
       device.queue.submit([commands.finish()]);
-      const { levels: encoded } = await this.encoder.encodeMipChainFromTexture(texture, { opaque });
-      return { ...image, levels: encoded.map(({ data }) => data) };
+      const { levels: encoded } = await this.encoder.encodeMipChainFromTexture(uploaded, { opaque });
+      return { ...data, levels: encoded.map(({ data }) => data) };
     } finally {
-      texture.destroy();
+      uploaded.destroy();
     }
   }
 
+  /** Destroy the encoder and its device. */
   destroy(): void {
     this.encoder.destroy();
+    this.device.destroy();
   }
 }

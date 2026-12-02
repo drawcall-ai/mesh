@@ -58,9 +58,12 @@ export class MergedMesh extends Group {
   constructor(merged?: MergedData) {
     super();
     if (!merged) return;
+    // No function made here names `merged`: the nodes made here would keep all of it alive, the texels and blocks that
+    // the GPU holds once uploaded among it.
+    const { format } = merged;
     const table = new MaterialTable(
       merged.materials,
-      merged.textures.map((texture) => textureOf(merged.format, texture)),
+      merged.textures.map((texture) => textureOf(format, texture)),
     );
     const { baked } = merged;
     const maps = baked?.maps;
@@ -253,7 +256,8 @@ function geometryOf(batch: DrawnBatch, baked: MergedData["baked"]): BufferGeomet
 
 /**
  * A baked map as a texture its materials bind: light as RGB9E5, filtered without mip levels, as light is seen up close;
- * occlusion as half floats, with mip levels the GPU averages, as AO is seen from afar.
+ * occlusion as half floats, with mip levels the GPU averages, as AO is seen from afar. Its texels are let go once
+ * uploaded, as only the GPU reads them.
  */
 function mapTexture(texels: Uint32Array<ArrayBuffer> | Uint16Array<ArrayBuffer>, width: number, height: number, kind: "light" | "occlusion"): DataTexture {
   const light = kind === "light";
@@ -265,6 +269,9 @@ function mapTexture(texels: Uint32Array<ArrayBuffer> | Uint16Array<ArrayBuffer>,
     minFilter: light ? LinearFilter : LinearMipmapLinearFilter,
     generateMipmaps: !light,
   });
+  texture.onUpdate = () => {
+    texture.image.data = null;
+  };
   texture.needsUpdate = true;
   return texture;
 }
