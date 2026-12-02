@@ -54,26 +54,26 @@ type CapturedProbes = Probes & { faces: NonNullable<Probes["faces"]> };
  * scales by the scene's.
  */
 export interface ProbeLighting {
-  /** Whether the fragment's triangle lies in a probe's box. */
+  /** Whether the fragment's triangle took a probe. */
   inside: Node<"bool">;
   lamps: Node<"vec3">;
   sky: Node<"vec3">;
 }
 
 /**
- * The baked reflection probes of a merged mesh, as its materials light by them: each triangle inside a probe's box
+ * The baked reflection probes of a merged mesh, as its materials light by them: each triangle that took a probe
  * reflects the probe's prefiltered cubemaps, along its view projected onto the box, so that reflections line up with
  * its walls. Every probe's faces are one texture array, twelve layers a probe, so that a shader binds one texture and
  * sampler however many probes there are, within the 16 a device without resource tables allows; their boxes are one
  * uniform array, which a shader indexes by each vertex's probe, so that its size does not depend on the number of
- * probes, and merged meshes with as many probes share their shaders. Positions and directions are in the merged mesh's space, as baked, so that
- * the mesh may move as a whole or be drawn as copies.
+ * probes, and merged meshes with as many probes share their shaders. Positions and directions are in the merged mesh's
+ * space, as baked, so that the mesh may move as a whole or be drawn as copies.
  */
 export class ProbeSet {
   private readonly faces: TextureNode = texture(new ExternalTexture());
   /**
-   * Per probe three vec4s: its box's low corner, its high corner and the levels three's prefiltering makes,
-   * and where it captured from and the levels skipped of those, the last two the same for every probe.
+   * Per probe three vec4s: its box's low corner and 0, its high corner and the levels three's prefiltering makes, and
+   * where it captured from and the levels skipped of those, the last two the same for every probe.
    */
   private readonly probes: UniformArrayNode<"vec4">;
   private readonly count: number;

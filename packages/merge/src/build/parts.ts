@@ -15,7 +15,7 @@ import {
   Vector3,
   type Object3D,
 } from "three/webgpu";
-import type { LightData, Probes } from "../data.ts";
+import { NO_PROBE, type LightData, type Probes } from "../data.ts";
 import type { ReflectionProbe } from "../probes.ts";
 
 /** One drawn range of a source mesh: a geometry group, or the whole geometry, with its material and placement. */
@@ -150,27 +150,27 @@ export const trianglesOf = ({ start, count }: Part): number[] => Array.from({ le
 const MARGIN = 0.25;
 
 /**
- * `part`'s triangles, by their first index, by the reflection probe of `boxes` they lie in, or null for those in none:
- * the probe of the box nearest a triangle's centre, within the box's margin; a box that holds it is 0 away, so that a
- * window between two rooms takes the nearer's.
+ * `part`'s triangles, by their first index, by the reflection probe of `boxes` they take, or `NO_PROBE`: the probe of
+ * the box nearest a triangle's centre, within the box's margin; a box that holds it is 0 away, so that a window between
+ * two rooms takes the nearer's.
  */
-export function trianglesByProbe(part: Part, boxes: number[][]): Map<number | null, number[]> {
+export function trianglesByProbe(part: Part, boxes: number[][]): Map<number, number[]> {
   const { geometry, matrix } = part;
   const position = geometry.getAttribute("position");
   const index = geometry.index;
-  const byProbe = new Map<number | null, number[]>();
+  const margins = boxes.map((box) => MARGIN * Math.min(box[3] - box[0], box[4] - box[1], box[5] - box[2]));
+  const byProbe = new Map<number, number[]>();
   const corner = new Vector3();
   const centre = new Vector3();
   for (const first of trianglesOf(part)) {
     centre.set(0, 0, 0);
     for (let k = 0; k < 3; k++) centre.add(corner.fromBufferAttribute(position, index ? index.getX(first + k) : first + k));
     centre.divideScalar(3).applyMatrix4(matrix);
-    let probe: number | null = null;
+    let probe = NO_PROBE;
     let nearest = Infinity;
     boxes.forEach((box, i) => {
       const away = Math.hypot(...[0, 1, 2].map((k) => Math.max(box[k] - centre.getComponent(k), centre.getComponent(k) - box[k + 3], 0)));
-      const margin = MARGIN * Math.min(box[3] - box[0], box[4] - box[1], box[5] - box[2]);
-      if (away > margin || away >= nearest) return;
+      if (away > margins[i] || away >= nearest) return;
       probe = i;
       nearest = away;
     });

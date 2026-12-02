@@ -50,7 +50,7 @@ export class BatchBuilder {
    * Add `part`'s `triangles`, by their first index, in world space, their vertices of material `id` and, in a table
    * batch, of reflection probe `probe`.
    */
-  add(part: Part, id: number, triangles: number[], probe: number | null): void {
+  add(part: Part, id: number, triangles: number[], probe: number): void {
     const { geometry, matrix } = part;
     const position = geometry.getAttribute("position");
     // Unlit materials read no normals; lit ones without them three lights as facing up, which merging would not keep.
@@ -82,7 +82,7 @@ export class BatchBuilder {
       if (this.table) {
         this.uv.push(uv ? uv.getX(source) : 0, uv ? uv.getY(source) : 0);
         this.materialId.push(id);
-        this.probe.push(probe ?? NO_PROBE);
+        this.probe.push(probe);
       }
       // three multiplies colour and opacity by a vertex colour's four components, or by its three and 1.
       const rgba = [color?.getX(source) ?? 1, color?.getY(source) ?? 1, color?.getZ(source) ?? 1, color && color.itemSize === 4 ? color.getW(source) : 1];

@@ -161,14 +161,14 @@ function bakedAttributes(writer: GltfWriter, values: Float32Array | null, vertic
  * meshoptimizer's codecs store such a batch in fewer bytes. A group's vertices are its own, so each is reordered alone.
  */
 function grouped(batch: BatchData): { batch: BatchData; ranges: { material: number; probe: number; start: number; count: number }[] } {
-  const { materialId, probe } = batch;
+  const { materialId: ids, probe: probes } = batch;
   const triangles = batch.index.length / 3;
   const groups = new Map<string, { material: number; probe: number; triangles: number[] }>();
   for (let t = 0; t < triangles; t++) {
     const vertex = batch.index[3 * t];
-    const [material, room] = [materialId?.[vertex] ?? 0, probe?.[vertex] ?? NO_PROBE];
-    let group = groups.get(`${material} ${room}`);
-    if (!group) groups.set(`${material} ${room}`, (group = { material, probe: room, triangles: [] }));
+    const [material, probe] = [ids?.[vertex] ?? 0, probes?.[vertex] ?? NO_PROBE];
+    let group = groups.get(`${material} ${probe}`);
+    if (!group) groups.set(`${material} ${probe}`, (group = { material, probe, triangles: [] }));
     group.triangles.push(t);
   }
   const index = new Uint32Array(batch.index.length);

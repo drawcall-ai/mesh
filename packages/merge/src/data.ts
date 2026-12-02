@@ -120,7 +120,7 @@ export interface BakeOutput {
  */
 export const channelsOf = ({ light, ao }: { light: boolean; ao: boolean }): number => (light ? 3 : 0) + (ao ? 4 : 0);
 
-/** A vertex's `probe` where its triangle lies in no probe's box. */
+/** A vertex's `probe` where its triangle took no probe. */
 export const NO_PROBE = 0xffff;
 
 /** A standard material as a table row and a glTF material hold it: its factors and the textures of its slots. */
@@ -214,8 +214,8 @@ export interface BatchData {
   /** Each vertex's material ID, for table batches. */
   materialId: Uint16Array | null;
   /**
-   * Each vertex's reflection probe, by its index into `Probes`, or `NO_PROBE`: its triangle's, which its vertices share;
-   * for table batches with a triangle in a probe's box.
+   * Each vertex's reflection probe, by its index into `Probes.boxes`, or `NO_PROBE`: its triangle's, which its vertices
+   * share; for table batches with a triangle that took a probe.
    */
   probe: Uint16Array | null;
   /** Each vertex's place in the baked map, normalized: 0 to 65535 for 0 to 1, for table batches that sample it. */

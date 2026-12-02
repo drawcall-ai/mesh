@@ -330,7 +330,13 @@ test("binds at most the 8 vertex buffers WebGPU allows, whatever a batch carries
   const vertices = batch.position.length / 3;
   // Red light and open sky at every vertex, front and back, over a map they override.
   const values = Float32Array.from({ length: vertices * 7 }, (_, i) => [1, 0, 0, 1, 0, 0, 0][i % 7]);
-  Object.assign(batch, { baked: values, bakedBack: values.slice(), bakedUv: new Uint16Array(vertices * 2), bakedBackUv: new Uint16Array(vertices * 2) });
+  Object.assign(batch, {
+    baked: values,
+    bakedBack: values.slice(),
+    bakedUv: new Uint16Array(vertices * 2),
+    bakedBackUv: new Uint16Array(vertices * 2),
+    probe: new Uint16Array(vertices),
+  });
   const maps = { width: 4, height: 4, light: new Uint32Array(16), occlusion: new Uint16Array(16), bent: null };
   const merged = new MergedMesh({ ...built, baked: { light: true, ao: true, maps }, format, textures: blank(built.images) });
   const mesh = merged.children.find((child) => child instanceof Mesh && child.material instanceof MergedMaterial);

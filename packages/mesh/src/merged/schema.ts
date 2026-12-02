@@ -14,7 +14,7 @@ import type { BatchMaterial, MaterialData, Probes, TextureHeader } from "@drawca
 // A batch is one node and mesh, its positions relative to the node's translation, with a primitive per material of the
 // table, each drawing a range of the batch's triangles, so that a viewer draws every material, and a material ID is
 // the material of the primitive that draws a vertex; a kept material's batch has one primitive of no glTF material. A
-// table batch's triangles in a reflection probe's box draw in primitives of their own, which name the probe in the
+// table batch's triangles that took a reflection probe draw in primitives of their own, which name the probe in the
 // DRAWCALL_merged extension. What was baked at its vertices is in attributes of its own.
 
 export const EXTENSION = "DRAWCALL_merged";
