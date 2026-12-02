@@ -25,7 +25,7 @@ import { meshToView } from "./material.ts";
  * A reflection probe in a merge's source: a room's own environment, baked into a cubemap captured from the probe's
  * position, as the merged mesh stands lit by its baked light. Triangles of the merged mesh inside its `box` reflect it,
  * projected onto the box so that reflections line up with the room's walls, rather than the scene's environment, which
- * lights the surfaces in no probe's box. It stands at the box's centre until moved: capture a room at eye height, away
+ * lights the triangles in no probe's box. It stands at the box's centre until moved: capture a room at eye height, away
  * from its lamps, whose light up close would show in every reflection of it.
  */
 export class ReflectionProbe extends Object3D {
@@ -49,9 +49,9 @@ export class ReflectionProbe extends Object3D {
 type CapturedProbes = Probes & { faces: NonNullable<Probes["faces"]> };
 
 /**
- * How a fragment takes the probes' light: the radiance its triangle's probe reflects at it, along its reflection as three bends it
- * toward the normal with roughness, that of the baked light and that of a sky of irradiance 1, which scales by the
- * scene's.
+ * How a fragment takes the probes' light: the radiance its triangle's probe reflects at it, along its reflection as
+ * three bends it toward the normal with roughness, that of the baked light and that of a sky of irradiance 1, which
+ * scales by the scene's.
  */
 export interface ProbeLighting {
   /** Whether the fragment's triangle took a probe, from one of its vertices in or near the probe's box. */
