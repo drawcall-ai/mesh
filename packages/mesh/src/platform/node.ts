@@ -25,7 +25,7 @@ const sharp = async () => (await peer("sharp", () => import("sharp"))).default;
 /**
  * Loading in Node, as the cache plugin runs it: on @drawcall/webgpu's adapter, the GPU or its CPU renderer, with the
  * browser globals and image decoding that importing @drawcall/webgpu installs for three's loaders, and sharp for
- * texture files. Builds take turns: in parallel they finish no sooner and hold more of the GPU's memory at once.
+ * texture files. Builds take turns: in parallel they finish about as soon and hold more of the GPU's memory at once.
  */
 export const node: Platform = {
   async device() {
