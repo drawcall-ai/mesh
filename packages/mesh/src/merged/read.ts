@@ -1,14 +1,14 @@
-import type { Baked, BakedMaps, DrawnBatch, MergedData } from "@drawcall/merge";
+import type { Baked, BakedMaps, DrawnBatch, MergedData, TextureHeader } from "@drawcall/merge";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { DataUtils } from "three/webgpu";
-import { ATTRIBUTES, BAKED, EXTENSION, MESHOPT, type DecodeFile, type MergedGltf, type TextureExtension } from "./schema.ts";
+import { ATTRIBUTES, BAKED, EXTENSION, MESHOPT, type DecodeFile, type MergedGltf } from "./schema.ts";
 
 /** Loads the file a glTF names at `uri`, relative to it, or undefined where there is none. */
 type LoadUri = (uri: string) => Promise<Uint8Array | undefined>;
 
 /** A stored table texture: its data but the texels, and the image file that holds them. */
 export interface StoredTexture {
-  texture: TextureExtension;
+  texture: TextureHeader;
   file: Uint8Array;
 }
 

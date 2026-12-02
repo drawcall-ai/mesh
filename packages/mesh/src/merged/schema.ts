@@ -1,4 +1,4 @@
-import type { BatchMaterial, MaterialData, Probes, TextureImage } from "@drawcall/merge";
+import type { BatchMaterial, MaterialData, Probes, TextureHeader } from "@drawcall/merge";
 
 // A merged mesh as a glTF of separate files: its JSON, the binary file `BIN` of its geometry and what was baked,
 // gzip-compressed, and a WebP file per texture. Its batches are glTF meshes, its table's rows glTF materials and its
@@ -41,7 +41,7 @@ export interface RootExtension {
 }
 
 /** A texture's DRAWCALL_merged. */
-export type TextureExtension = Omit<TextureImage, "pixels">;
+export type TextureExtension = TextureHeader;
 
 /** A uv transform as KHR_texture_transform gives it. */
 export interface UvTransform {

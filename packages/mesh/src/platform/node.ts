@@ -13,7 +13,9 @@ async function peer<T>(name: string, load: () => Promise<T>): Promise<T> {
   try {
     return await load();
   } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "ERR_MODULE_NOT_FOUND")) throw error;
+    // Node's own words for the package itself missing, rather than one it imports.
+    const missing = error instanceof Error && "code" in error && error.code === "ERR_MODULE_NOT_FOUND" && error.message.includes(`'${name}'`);
+    if (!missing) throw error;
     throw new Error(`@drawcall/mesh: loading in Node needs ${name}; install it`, { cause: error });
   }
 }
