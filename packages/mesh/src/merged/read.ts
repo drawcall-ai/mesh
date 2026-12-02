@@ -6,9 +6,9 @@ import { ATTRIBUTES, BAKED, EXTENSION, MESHOPT, type DecodeFile, type MergedGltf
 /** Loads the file a glTF names at `uri`, relative to it, or undefined where there is none. */
 type LoadUri = (uri: string) => Promise<Uint8Array | undefined>;
 
-/** A stored table texture: its data but the texels, and the image file that holds them. */
+/** A stored table texture: its header, and the image file that holds its texels. */
 export interface StoredTexture {
-  texture: TextureHeader;
+  header: TextureHeader;
   file: Uint8Array;
 }
 
@@ -22,14 +22,14 @@ export function readMerged(
   decodeFile: DecodeFile,
   gzipped: Promise<Uint8Array | undefined>,
   load: LoadUri,
-): { merged: Promise<Omit<MergedData, "format" | "textures"> | undefined>; images: Promise<StoredTexture | undefined>[] } {
+): { merged: Promise<Omit<MergedData, "format" | "textures"> | undefined>; textures: Promise<StoredTexture | undefined>[] } {
   // The entry's version names the layout `writeMerged` writes.
   const json: MergedGltf = JSON.parse(new TextDecoder().decode(file));
   const bin = gzipped.then((file) => file && gunzip(file));
   const materials = (json.materials ?? []).map((material) => material.extensions[EXTENSION]);
-  const images = (json.textures ?? []).map(async (texture): Promise<StoredTexture | undefined> => {
+  const textures = (json.textures ?? []).map(async (texture): Promise<StoredTexture | undefined> => {
     const file = await load((json.images ?? [])[texture.extensions.EXT_texture_webp.source].uri);
-    return file && { texture: texture.extensions[EXTENSION], file };
+    return file && { header: texture.extensions[EXTENSION], file };
   });
   const merged = (async () => {
     const bytes = await bin;
@@ -63,7 +63,7 @@ export function readMerged(
       },
     };
   })();
-  return { merged, images };
+  return { merged, textures };
 }
 
 /** Buffer view `index` of `json`, in binary file `bin`, decoded where meshoptimizer compressed it. */

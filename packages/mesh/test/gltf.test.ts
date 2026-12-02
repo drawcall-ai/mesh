@@ -136,10 +136,10 @@ test("stores a merged mesh as a valid glTF that three's GLTFLoader opens with it
   // draw: the box's roughness beyond glTF's range, and its colour texture's anisotropy, which glTF samplers lack.
   const decodeFile = async (file: Uint8Array) => new Uint8Array(await sharp(file).ensureAlpha().raw().toBuffer());
   const read = readMerged(json, decodeFile, Promise.resolve(gzipped), async (uri) => files(uri));
-  const [mesh, images] = await Promise.all([read.merged, Promise.all(read.images)]);
+  const [mesh, textures] = await Promise.all([read.merged, Promise.all(read.textures)]);
   expect(mesh?.batches.some(({ material }) => "kept" in material && material.kept.type === "MeshPhysicalMaterial")).toBe(true);
   expect(mesh?.materials.find((row) => row.name === "brick")?.roughness).toBe(1.5);
-  expect(images.some((image) => image?.texture.sampler.anisotropy === 4)).toBe(true);
+  expect(textures.some((texture) => texture?.header.sampler.anisotropy === 4)).toBe(true);
   const gltf = await opened(json, files);
   // Each draw where the merged mesh places it.
   const [box, built] = [new Box3().setFromObject(gltf.scene), new Box3().setFromObject(merged)];

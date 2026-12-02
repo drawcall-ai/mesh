@@ -176,7 +176,7 @@ export interface TextureData {
   levels: Uint8Array[];
 }
 
-/** All of a table texture before block compression for a GPU but its texels, `width`×`height` in rows from v = 0. */
+/** All of a table texture before block compression for a GPU but its texels. */
 export interface TextureHeader extends Omit<TextureData, "levels"> {
   /** The mip levels it draws with: its first alone, or every level down to 1×1, which the GPU averages from the first. */
   levels: number;
@@ -186,7 +186,7 @@ export interface TextureHeader extends Omit<TextureData, "levels"> {
 
 /** A table texture as baked, with its texels. */
 export interface TextureImage extends TextureHeader {
-  /** Its first level's RGBA8 texels. */
+  /** Its first level's RGBA8 texels, `width`×`height` in rows from v = 0. */
   pixels: Uint8Array<ArrayBuffer>;
 }
 

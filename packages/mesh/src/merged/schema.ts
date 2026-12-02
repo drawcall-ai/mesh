@@ -40,9 +40,6 @@ export interface RootExtension {
   probes: (Omit<Probes, "faces"> & { size: number; skip: number; lods: number; views: number[][] }) | null;
 }
 
-/** A texture's DRAWCALL_merged. */
-export type TextureExtension = TextureHeader;
-
 /** A uv transform as KHR_texture_transform gives it. */
 export interface UvTransform {
   offset: [number, number];
@@ -125,7 +122,7 @@ export interface MergedGltf {
     extensions: { [EXTENSION]: BatchMaterial };
   }[];
   materials?: (GltfMaterial & { extensions: NonNullable<GltfMaterial["extensions"]> & { [EXTENSION]: MaterialData } })[];
-  textures?: { sampler: number; extensions: { EXT_texture_webp: { source: number }; [EXTENSION]: TextureExtension } }[];
+  textures?: { sampler: number; extensions: { EXT_texture_webp: { source: number }; [EXTENSION]: TextureHeader } }[];
   samplers?: GltfSampler[];
   images?: { uri: string }[];
   accessors: GltfAccessor[];

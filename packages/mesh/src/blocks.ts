@@ -52,7 +52,7 @@ export class BlockEncoder {
     this.sampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
   }
 
-  /** An encoder on `device`, which it then owns, destroying it if it fails, to the block format it samples, its pipelines compiled. */
+  /** An encoder to the block format `device` samples, its pipelines compiled; it owns `device`, destroying it if it fails. */
   static async on(device: GPUDevice): Promise<BlockEncoder> {
     try {
       const format = blockFormatOf(device.features);
@@ -70,17 +70,17 @@ export class BlockEncoder {
   }
 
   /**
-   * `texture` as GPU blocks: each of its mip levels, its first, which `decode` gives as RGBA8 texels or a bitmap of them,
+   * The texture of `header` as GPU blocks: each of its mip levels, its first, which `decode` gives as RGBA8 texels or a bitmap of them,
    * uploaded and the rest averaged from it.
    * Textures encode in rounds of up to ROUND, in the order asked, their work submitted back to back and their blocks
    * read back side by side rather than one round trip after another; each is decoded only once its round takes it, so
    * that the cap bounds the memory encoding takes. A device's error scopes catch whatever runs while they are open,
    * whoever ran it, so a round shares one: its first GPU error, which WebGPU otherwise only logs, fails every encode of
    * the round, whichever load asked for it, winning over an encode's own error, which may follow from it. A round's
-   * encodes end together, with its last.
+   * encodes end together, with its last. Texels of another size than the header's fail their encode alone.
    */
-  async encode(texture: TextureHeader, decode: () => Promise<Uint8Array<ArrayBuffer> | ImageBitmap>): Promise<TextureData> {
-    const { width, height, name } = texture;
+  async encode(header: TextureHeader, decode: () => Promise<Uint8Array<ArrayBuffer> | ImageBitmap>): Promise<TextureData> {
+    const { width, height, name } = header;
     const max = this.device.limits.maxTextureDimension2D;
     // Checked here, as the GPU's own error would fail the whole round.
     if (Math.max(width, height) > max) throw new Error(`@drawcall/mesh: texture "${name}" is ${width}x${height}, above this device's ${max}`);
@@ -88,7 +88,7 @@ export class BlockEncoder {
     if (this.admitted === ROUND) await new Promise<void>((start) => this.waiting.push(start));
     else this.admit();
     const failure = this.failure.promise;
-    const encoded = this.encodeNow(texture, decode);
+    const encoded = this.encodeNow(header, decode);
     await encoded.catch(() => {});
     if (--this.running === 0) this.closeRound();
     const error = await failure;
@@ -119,11 +119,11 @@ export class BlockEncoder {
     }
   }
 
-  private async encodeNow({ levels, opaque, ...image }: TextureHeader, decode: () => Promise<Uint8Array<ArrayBuffer> | ImageBitmap>): Promise<TextureData> {
+  private async encodeNow({ levels, opaque, ...data }: TextureHeader, decode: () => Promise<Uint8Array<ArrayBuffer> | ImageBitmap>): Promise<TextureData> {
     const { device } = this;
-    const { width, height, srgb } = image;
+    const { width, height, srgb, name } = data;
     const view = srgb ? "rgba8unorm-srgb" : "rgba8unorm";
-    const texture = device.createTexture({
+    const uploaded = device.createTexture({
       size: { width, height },
       format: "rgba8unorm",
       viewFormats: [view],
@@ -132,11 +132,17 @@ export class BlockEncoder {
     });
     try {
       const source = await decode();
-      if (source instanceof Uint8Array) device.queue.writeTexture({ texture }, source, { bytesPerRow: width * 4 }, { width, height });
+      // Checked here, as the GPU's own error would fail the whole round.
+      const [decodedWidth, decodedHeight] = source instanceof Uint8Array ? [width, source.length / (4 * width)] : [source.width, source.height];
+      if (decodedWidth !== width || decodedHeight !== height) {
+        if (!(source instanceof Uint8Array)) source.close();
+        throw new Error(`@drawcall/mesh: texture "${name}" decoded to other than its ${width}x${height} texels`);
+      }
+      if (source instanceof Uint8Array) device.queue.writeTexture({ texture: uploaded }, source, { bytesPerRow: width * 4 }, { width, height });
       else {
         // Copied as the call is made, so the bitmap is let go at once.
         try {
-          device.queue.copyExternalImageToTexture({ source }, { texture }, { width, height });
+          device.queue.copyExternalImageToTexture({ source }, { texture: uploaded }, { width, height });
         } finally {
           source.close();
         }
@@ -147,12 +153,12 @@ export class BlockEncoder {
         const bindGroup = device.createBindGroup({
           layout: pipeline.getBindGroupLayout(0),
           entries: [
-            { binding: 0, resource: texture.createView({ format: view, baseMipLevel: level - 1, mipLevelCount: 1 }) },
+            { binding: 0, resource: uploaded.createView({ format: view, baseMipLevel: level - 1, mipLevelCount: 1 }) },
             { binding: 1, resource: this.sampler },
           ],
         });
         const pass = commands.beginRenderPass({
-          colorAttachments: [{ view: texture.createView({ format: view, baseMipLevel: level, mipLevelCount: 1 }), loadOp: "clear", storeOp: "store" }],
+          colorAttachments: [{ view: uploaded.createView({ format: view, baseMipLevel: level, mipLevelCount: 1 }), loadOp: "clear", storeOp: "store" }],
         });
         pass.setPipeline(pipeline);
         pass.setBindGroup(0, bindGroup);
@@ -160,10 +166,10 @@ export class BlockEncoder {
         pass.end();
       }
       device.queue.submit([commands.finish()]);
-      const { levels: encoded } = await this.encoder.encodeMipChainFromTexture(texture, { opaque });
-      return { ...image, levels: encoded.map(({ data }) => data) };
+      const { levels: encoded } = await this.encoder.encodeMipChainFromTexture(uploaded, { opaque });
+      return { ...data, levels: encoded.map(({ data }) => data) };
     } finally {
-      texture.destroy();
+      uploaded.destroy();
     }
   }
 

@@ -1,4 +1,4 @@
-import type { MaterialData } from "@drawcall/merge";
+import type { MaterialData, TextureHeader } from "@drawcall/merge";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { MeshoptEncoder } from "meshoptimizer/encoder";
 import { gltfMaterialOf, gltfSamplerOf } from "./material.ts";
@@ -8,7 +8,6 @@ import {
   EXTENSION,
   MESHOPT,
   type RootExtension,
-  type TextureExtension,
   type Encoding,
   type GltfAccessor,
   type GltfMaterial,
@@ -109,7 +108,7 @@ export class GltfWriter {
    * A texture of WebP image `image` through EXT_texture_webp, the only source glTF gives it, its data `extension` in
    * DRAWCALL_merged.
    */
-  texture(image: number, extension: TextureExtension): number {
+  texture(image: number, extension: TextureHeader): number {
     const sampler = this.samplers.push(gltfSamplerOf(extension.sampler)) - 1;
     return this.textures.push({ sampler, extensions: { EXT_texture_webp: { source: image }, [EXTENSION]: extension } }) - 1;
   }

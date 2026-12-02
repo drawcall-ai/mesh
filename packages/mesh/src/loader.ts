@@ -74,7 +74,8 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     const jsonEntry = this.entry({ source, baking, part: "gltf" });
     const fileEntry = (uri: string) => this.entry({ source, baking, part: "file", uri });
     // The binary file downloads beside the JSON; once the JSON arrives, every texture downloads beside the binary file
-    // and is compressed as soon as it decodes, while the geometry decodes once its file arrives.
+    // and is decoded and compressed once a round of the encoder takes it, while the geometry decodes once its file
+    // arrives.
     const bin = fileEntry(BIN).load();
     // Handled here: where the JSON is stored, the read awaits it, a failure failing the load there; where it is not, the
     // mesh merges again and the binary file's load is moot.
@@ -84,12 +85,12 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     const reading =
       read &&
       settled(
-        read.images.map(async (pending) => {
-          const entry = await pending;
-          return entry && (await encoder).encode(entry.texture, () => decodeFile(entry.file));
+        read.textures.map(async (pending) => {
+          const texture = await pending;
+          return texture && (await encoder).encode(texture.header, () => decodeFile(texture.file));
         }),
       );
-    const [stored, cachedTextures] = await settled([read?.merged, reading, ...(read?.images ?? [])]);
+    const [stored, cachedTextures] = await settled([read?.merged, reading, ...(read?.textures ?? [])]);
     const textures = cachedTextures?.filter((texture) => texture !== undefined);
     // A cache missing the mesh's JSON, its binary file or some of its textures merges it again.
     if (stored && textures && textures.length === cachedTextures?.length) return new MergedMesh({ ...stored, format: (await encoder).format, textures });
@@ -104,7 +105,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
       }),
     );
     const blocks = await encoder;
-    const builtTextures = await settled(built.images.map(({ pixels, ...texture }) => blocks.encode(texture, async () => pixels)));
+    const builtTextures = await settled(built.images.map(({ pixels, ...header }) => blocks.encode(header, async () => pixels)));
     // The reflection probes captured as the merged mesh stands, lit by what was baked.
     const { probes } = built;
     const merged = probes
@@ -174,13 +175,13 @@ async function scoped<T>(device: GPUDevice, work: () => Promise<T>): Promise<T> 
 }
 
 /** A block encoder that the loads in flight share, and how many they are. */
-interface Shared {
+interface SharedEncoder {
   encoder: Promise<BlockEncoder>;
   loads: number;
 }
 
 /** Per platform, the encoder its loads in flight share. */
-const encoders = new Map<Platform, Shared>();
+const encoders = new Map<Platform, SharedEncoder>();
 
 /**
  * `platform`'s block encoder, leased to one more load until it calls `release`: the last load to release it destroys it and
@@ -206,8 +207,8 @@ function leaseEncoder(platform: Platform): { encoder: Promise<BlockEncoder>; rel
  * A new encoder on a device of `platform`'s own, shared until it is forgotten: once its last load releases it, its
  * request fails, such as while the GPU process restarts, or its device is lost, the next load gets a new one.
  */
-function share(platform: Platform): Shared {
-  const shared: Shared = {
+function share(platform: Platform): SharedEncoder {
+  const shared: SharedEncoder = {
     encoder: platform.device().then((device) => {
       device.lost.then(() => forget(platform, shared));
       return BlockEncoder.on(device);
@@ -220,6 +221,6 @@ function share(platform: Platform): Shared {
   return shared;
 }
 
-function forget(platform: Platform, shared: Shared): void {
+function forget(platform: Platform, shared: SharedEncoder): void {
   if (encoders.get(platform) === shared) encoders.delete(platform);
 }
