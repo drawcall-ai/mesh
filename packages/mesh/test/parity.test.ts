@@ -60,7 +60,8 @@ for (const tables of [false, true])
   test.skipIf(tables && noTables)(`draws like its source, sampling through ${tables ? "resource tables" : "texture arrays"}`, async () => {
     // Texture arrays on three's own device, as most pages have it; resource tables on one with every feature.
     const canvas = await createCanvas(192, 192);
-    const renderer = new WebGPURenderer({ canvas, ...(tables ? { device: await bindlessDevice() } : {}) });
+    // @types/three types the canvas as the DOM's, which the Node canvas implements as far as the renderer uses it.
+    const renderer = new WebGPURenderer({ canvas: canvas as unknown as HTMLCanvasElement, ...(tables ? { device: await bindlessDevice() } : {}) });
     await renderer.init();
     renderer.shadowMap.enabled = true;
     expect(bindless(renderer).tables).toBe(tables);

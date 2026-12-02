@@ -2,7 +2,8 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { createCanvas } from "@drawcall/webgpu";
+// Browser globals, which decode images, as importing @drawcall/webgpu installs them.
+import "@drawcall/webgpu";
 import { CachedMeshLoader, ReflectionProbe } from "@drawcall/mesh";
 import { validateBytes } from "gltf-validator";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
@@ -73,15 +74,9 @@ async function errors(file: Uint8Array, files: (uri: string) => Uint8Array): Pro
 
 /** glTF `file` as three's GLTFLoader opens it, the files it names `files`. */
 async function opened(file: Uint8Array, files: (uri: string) => Uint8Array) {
-  // Browser globals, which decode images, as @drawcall/webgpu's canvas installs them.
-  const canvas = await createCanvas(1, 1);
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   loader.manager.setURLModifier((url) => (url.startsWith("http://localhost/") ? URL.createObjectURL(new Blob([files(url.slice(17)).slice()])) : url));
-  try {
-    return await loader.parseAsync(file.slice().buffer, "http://localhost/");
-  } finally {
-    await canvas.dispose();
-  }
+  return loader.parseAsync(file.slice().buffer, "http://localhost/");
 }
 
 /** `texture`'s uv transform as three draws it, `Matrix3.elements` 0, 3, 6 and 1, 4, 7. */

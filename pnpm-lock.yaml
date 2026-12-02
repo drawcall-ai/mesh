@@ -52,8 +52,8 @@ importers:
         version: 0.187.0
     devDependencies:
       '@drawcall/webgpu':
-        specifier: ^0.2.1
-        version: 0.2.1(@types/node@24.19.4)
+        specifier: ^0.3.0
+        version: 0.3.0(@types/node@24.19.4)
       '@types/node':
         specifier: ^24.13.6
         version: 24.19.4
@@ -92,8 +92,8 @@ importers:
         version: 0.187.0
     devDependencies:
       '@drawcall/webgpu':
-        specifier: ^0.2.1
-        version: 0.2.1(@types/node@24.19.4)
+        specifier: ^0.3.0
+        version: 0.3.0(@types/node@24.19.4)
       '@types/node':
         specifier: ^24.13.6
         version: 24.19.4
@@ -231,8 +231,8 @@ importers:
         specifier: 'link:'
         version: 'link:'
       '@drawcall/webgpu':
-        specifier: ^0.2.1
-        version: 0.2.1(@types/node@24.19.4)
+        specifier: ^0.3.0
+        version: 0.3.0(@types/node@24.19.4)
       '@types/node':
         specifier: ^24.13.6
         version: 24.19.4
@@ -285,48 +285,48 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  '@drawcall/webgpu-darwin-arm64@0.2.1':
-    resolution: {integrity: sha512-oWSqF2VfHp07yfg0ajkigtpY1Dt2nf8arrRL3qtpE/KpuGfb74qF9u9X5Id4Xbh7gmJaW0LDN/Fzd9ANH1f5vw==}
+  '@drawcall/webgpu-darwin-arm64@0.3.0':
+    resolution: {integrity: sha512-5ahm9HDUgePp+M8hEH08VNNwOtDlOZPC/oaRr7T2Ah/q8xruoDW42LKrp6DAESbxG8xky6YySf8IG0buCleYow==}
     cpu: [arm64]
     os: [darwin]
 
-  '@drawcall/webgpu-darwin-x64@0.2.1':
-    resolution: {integrity: sha512-gY47D3zofLH/IyRX/Pnhrqlrup0uW4loC83shPsawUX0hVRqIV+BWYLMX+fOV2GPHogiNIt7wQX46j8a/byjuw==}
+  '@drawcall/webgpu-darwin-x64@0.3.0':
+    resolution: {integrity: sha512-P0N40SQunP+AeR9Xh385qhMPtHUIZ+uFIQsn07J1fodDpOBsFdU+4hPwSQLXx6hAbFeiDhnkA2nVE1RuJG8WkA==}
     cpu: [x64]
     os: [darwin]
 
-  '@drawcall/webgpu-linux-arm64@0.2.1':
-    resolution: {integrity: sha512-28WE1Ysv1pB8veTVXJyHMpG+PuJ4tXehE/qPARCSDATiiYit8ixelaZlw4xeKnFUWyETUhH8nxg6jr9DDKLocg==}
+  '@drawcall/webgpu-linux-arm64@0.3.0':
+    resolution: {integrity: sha512-gDbDZEtSI0S3J+AITihQZYOeAlH267JU1GDONo+k/xEN4TaoAeWO21Bo8XTf2gCF5T7vFn9YQN9Z+kM46bjgGg==}
     cpu: [arm64]
     os: [linux]
 
-  '@drawcall/webgpu-linux-x64@0.2.1':
-    resolution: {integrity: sha512-SoiVjq+d8+uIUlxWgKEIqOfrvSy1k3KedcOqrvP3s67J8oF1Nd2ur32hFg/8IvhhpEm+NGF7GIjk3GTlxNSb0g==}
+  '@drawcall/webgpu-linux-x64@0.3.0':
+    resolution: {integrity: sha512-zZQc1GJFJMbVUkgSzatRySiymOAkW1+/D7PyrhDvlhq0yLbHm/xYztXWiOMjt3j9ydC93EAM4hB3g8U7TagbIA==}
     cpu: [x64]
     os: [linux]
 
-  '@drawcall/webgpu-linuxmusl-arm64@0.2.1':
-    resolution: {integrity: sha512-vz/BAAQO+8960aenEVKm8a/i0asPwKzQYZJxMQ+hHWv8/ar87PF27OrettiYCbEMPN8AcALUTHckvjFhWDEzOA==}
+  '@drawcall/webgpu-linuxmusl-arm64@0.3.0':
+    resolution: {integrity: sha512-vwjrckuZljURsZOkUpI/I4XCsflhLHurKHYlEX7AYiN0koLgvnqvyVmufbS9tN14IspTZBmV2X5pbr1IhxjDkQ==}
     cpu: [arm64]
     os: [linux]
 
-  '@drawcall/webgpu-linuxmusl-x64@0.2.1':
-    resolution: {integrity: sha512-hY2Mkksn0kwTNpTP7i6ocwW8+fuXRVs1Yd5emcDXRQ5tYERqX4cKYdOB7yL2mnjECJ+aPUCXwCQgBwlt0LlM3g==}
+  '@drawcall/webgpu-linuxmusl-x64@0.3.0':
+    resolution: {integrity: sha512-IAWwxD8kJJ37o9eS2mXpvvCNA74NncyqgFcyTYsDr+vj7Pw/3jL41lDTxST3K7sMBulPD+YTozAFP8oKODj3QQ==}
     cpu: [x64]
     os: [linux]
 
-  '@drawcall/webgpu-win32-arm64@0.2.1':
-    resolution: {integrity: sha512-b0kylwLRUQ7DRaYr4mF7T+nlyl4tlFvHeUjPELJb5U33KReq8FfAMR2VBp/Phn3D4WEpl7lkYFI7lZwVaTXzCA==}
+  '@drawcall/webgpu-win32-arm64@0.3.0':
+    resolution: {integrity: sha512-K7t8qjJ1S/4sGhQ6bAt0EcIIS6CLLG367TYHb5+aeIYgeUNVhIeKyoxeZTEtQ2TEkOnUVVYX2JbhMHr9Rszoww==}
     cpu: [arm64]
     os: [win32]
 
-  '@drawcall/webgpu-win32-x64@0.2.1':
-    resolution: {integrity: sha512-igr2YXJyfsZF54wqDDeawG0MgEPPVf44MXXWXlhyQSHBljulsj+e13QoYiFkE/2sFiV0tbf4cECLXOkbqPwF9g==}
+  '@drawcall/webgpu-win32-x64@0.3.0':
+    resolution: {integrity: sha512-cDNsi++Tvd2SE1YM58kGUQggyeJw+b+TAUKUWBI2Y/h3zQi5CNVdH9Z/89dcAT04XUr59oJsyIf+LfMeNFMPmQ==}
     cpu: [x64]
     os: [win32]
 
-  '@drawcall/webgpu@0.2.1':
-    resolution: {integrity: sha512-yXPZiGK4ZPbF7vImCeNQ4wXu/KS5XmEJ8BIfI49tg5GZUlI5cE9rMKVtYrIMESjmzyK1RO/6RCCEnQIFR59Idw==}
+  '@drawcall/webgpu@0.3.0':
+    resolution: {integrity: sha512-N2Kcpac7TkP74DgFMDsdqQWjw0oz3q64YxNFMDgNZ1bU1Ur0vs6D91VdmvK9B+7feziPpsNdVGr6oS9ZWpXMUA==}
     engines: {node: '>=22'}
 
   '@emnapi/runtime@1.11.3':
@@ -1346,43 +1346,44 @@ snapshots:
     transitivePeerDependencies:
       - '@opentelemetry/api'
 
-  '@drawcall/webgpu-darwin-arm64@0.2.1':
+  '@drawcall/webgpu-darwin-arm64@0.3.0':
     optional: true
 
-  '@drawcall/webgpu-darwin-x64@0.2.1':
+  '@drawcall/webgpu-darwin-x64@0.3.0':
     optional: true
 
-  '@drawcall/webgpu-linux-arm64@0.2.1':
+  '@drawcall/webgpu-linux-arm64@0.3.0':
     optional: true
 
-  '@drawcall/webgpu-linux-x64@0.2.1':
+  '@drawcall/webgpu-linux-x64@0.3.0':
     optional: true
 
-  '@drawcall/webgpu-linuxmusl-arm64@0.2.1':
+  '@drawcall/webgpu-linuxmusl-arm64@0.3.0':
     optional: true
 
-  '@drawcall/webgpu-linuxmusl-x64@0.2.1':
+  '@drawcall/webgpu-linuxmusl-x64@0.3.0':
     optional: true
 
-  '@drawcall/webgpu-win32-arm64@0.2.1':
+  '@drawcall/webgpu-win32-arm64@0.3.0':
     optional: true
 
-  '@drawcall/webgpu-win32-x64@0.2.1':
+  '@drawcall/webgpu-win32-x64@0.3.0':
     optional: true
 
-  '@drawcall/webgpu@0.2.1(@types/node@24.19.4)':
+  '@drawcall/webgpu@0.3.0(@types/node@24.19.4)':
     dependencies:
+      '@webgpu/types': 0.1.74
       detect-libc: 2.1.2
       sharp: 0.35.5(@types/node@24.19.4)
     optionalDependencies:
-      '@drawcall/webgpu-darwin-arm64': 0.2.1
-      '@drawcall/webgpu-darwin-x64': 0.2.1
-      '@drawcall/webgpu-linux-arm64': 0.2.1
-      '@drawcall/webgpu-linux-x64': 0.2.1
-      '@drawcall/webgpu-linuxmusl-arm64': 0.2.1
-      '@drawcall/webgpu-linuxmusl-x64': 0.2.1
-      '@drawcall/webgpu-win32-arm64': 0.2.1
-      '@drawcall/webgpu-win32-x64': 0.2.1
+      '@drawcall/webgpu-darwin-arm64': 0.3.0
+      '@drawcall/webgpu-darwin-x64': 0.3.0
+      '@drawcall/webgpu-linux-arm64': 0.3.0
+      '@drawcall/webgpu-linux-x64': 0.3.0
+      '@drawcall/webgpu-linuxmusl-arm64': 0.3.0
+      '@drawcall/webgpu-linuxmusl-x64': 0.3.0
+      '@drawcall/webgpu-win32-arm64': 0.3.0
+      '@drawcall/webgpu-win32-x64': 0.3.0
     transitivePeerDependencies:
       - '@types/node'
 

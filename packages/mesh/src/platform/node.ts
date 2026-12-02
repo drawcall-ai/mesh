@@ -23,9 +23,9 @@ const webgpu = () => peer("@drawcall/webgpu", () => import("@drawcall/webgpu"));
 const sharp = async () => (await peer("sharp", () => import("sharp"))).default;
 
 /**
- * Loading in Node, as the cache plugin runs it: on @drawcall/webgpu's adapter, the GPU or its CPU renderer, whose
- * canvas also gives three's loaders the image decoding and globals of a browser, with sharp for texture files. Builds
- * take turns: a canvas installs those globals for the process.
+ * Loading in Node, as the cache plugin runs it: on @drawcall/webgpu's adapter, the GPU or its CPU renderer, which
+ * also gives three's loaders the image decoding and globals of a browser, with sharp for texture files. Builds take
+ * turns, each on a canvas of its own.
  */
 export const node: Platform = {
   async device() {
@@ -36,7 +36,8 @@ export const node: Platform = {
   session(build) {
     const run = sessions.then(async () => {
       const canvas = await (await webgpu()).createCanvas(1, 1);
-      const renderer = new WebGPURenderer({ canvas });
+      // @types/three types the canvas as the DOM's, which the Node canvas implements as far as the renderer uses it.
+      const renderer = new WebGPURenderer({ canvas: canvas as unknown as HTMLCanvasElement });
       try {
         await renderer.init();
         return await build(renderer);
