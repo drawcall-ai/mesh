@@ -4,7 +4,9 @@
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "types": ["@webgpu/types", "node"]
+    "types": ["@webgpu/types", "node"],
+    // This package's imports of @drawcall/webgpu run in Node.
+    "customConditions": ["node"]
   },
   "include": ["src", "test", "tsdown.config.js", "vitest.config.ts"]
 }
