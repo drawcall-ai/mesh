@@ -9,7 +9,7 @@ import {
   type Object3D,
   type WebGPURenderer,
 } from "three/webgpu";
-import { NO_PROBE, channelsOf, type BakeInput, type Baked, type BakeOutput, type BuiltData, type BatchData, type TextureImage } from "../data.ts";
+import { channelsOf, type BakeInput, type Baked, type BakeOutput, type BuiltData, type BatchData, type TextureImage } from "../data.ts";
 import { draw } from "./draw.ts";
 import { albedoOf, coverageOf, emissionOf } from "./coverage.ts";
 import { BatchBuilder } from "./batch.ts";
@@ -54,7 +54,7 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
       for (const [probe, triangles] of trianglesByProbe(part, probes.boxes)) builder.add(part, id, triangles, probe);
     } else {
       const kept = () => ({ kept: keptJSON(material, part.name, batches.size), castShadow, receiveShadow });
-      batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept(), false)).add(part, 0, trianglesOf(part), NO_PROBE);
+      batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept(), false)).add(part, 0, trianglesOf(part));
     }
   }
   const built = [...batches.values()].map((builder) => builder.build());

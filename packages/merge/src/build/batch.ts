@@ -48,9 +48,9 @@ export class BatchBuilder {
 
   /**
    * Add `part`'s `triangles`, by their first index, in world space, their vertices of material `id` and, in a table
-   * batch, of reflection probe `probe`.
+   * batch, of reflection probe `probe`, if any.
    */
-  add(part: Part, id: number, triangles: number[], probe: number): void {
+  add(part: Part, id: number, triangles: number[], probe = NO_PROBE): void {
     const { geometry, matrix } = part;
     const position = geometry.getAttribute("position");
     // Unlit materials read no normals; lit ones without them three lights as facing up, which merging would not keep.

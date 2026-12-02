@@ -119,7 +119,7 @@ export interface MergedGltf {
   scenes: { nodes: number[] }[];
   nodes: { mesh: number; translation: number[] }[];
   meshes: {
-    primitives: { attributes: Record<string, number>; indices: number; material?: number; extensions?: { [EXTENSION]: { probe: number } } }[];
+    primitives: { attributes: Record<string, number>; indices: number; material?: number; extensions?: { [EXTENSION]?: { probe: number } } }[];
     extensions: { [EXTENSION]: BatchMaterial };
   }[];
   materials?: (GltfMaterial & { extensions: NonNullable<GltfMaterial["extensions"]> & { [EXTENSION]: MaterialData } })[];

@@ -107,13 +107,13 @@ function readBatch(json: MergedGltf, view: (index: number) => Uint8Array, mesh: 
       for (let i = start; i < start + triangles[p].count; i++) materialId[index[i]] = primitive.material;
     });
   // Each vertex's probe, its primitive's.
-  const probed = mesh.primitives.some((primitive) => primitive.extensions);
-  const probe = probed ? new Uint16Array(position.length / 3).fill(NO_PROBE) : null;
+  const probes = mesh.primitives.map((primitive) => primitive.extensions?.[EXTENSION]?.probe);
+  const probe = probes.some((p) => p !== undefined) ? new Uint16Array(position.length / 3).fill(NO_PROBE) : null;
   if (probe)
-    mesh.primitives.forEach(({ extensions }, p) => {
-      if (!extensions) return;
+    probes.forEach((value, p) => {
+      if (value === undefined) return;
       const start = (triangles[p].byteOffset ?? 0) / 4;
-      for (let i = start; i < start + triangles[p].count; i++) probe[index[i]] = extensions[EXTENSION].probe;
+      for (let i = start; i < start + triangles[p].count; i++) probe[index[i]] = value;
     });
   // A side's baked values: the one view of its light and AO accessors.
   const baked = (names: { light: string; ao: string }) => floats(values(names.light) ?? values(names.ao));
