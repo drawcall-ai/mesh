@@ -139,7 +139,7 @@ test("stores a merged mesh as a valid glTF that three's GLTFLoader opens with it
   const [mesh, images] = await Promise.all([read.merged, Promise.all(read.images)]);
   expect(mesh?.batches.some(({ material }) => "kept" in material && material.kept.type === "MeshPhysicalMaterial")).toBe(true);
   expect(mesh?.materials.find((row) => row.name === "brick")?.roughness).toBe(1.5);
-  expect(images.some((image) => image?.sampler.anisotropy === 4)).toBe(true);
+  expect(images.some((image) => image?.texture.sampler.anisotropy === 4)).toBe(true);
   const gltf = await opened(json, files);
   // Each draw where the merged mesh places it.
   const [box, built] = [new Box3().setFromObject(gltf.scene), new Box3().setFromObject(merged)];

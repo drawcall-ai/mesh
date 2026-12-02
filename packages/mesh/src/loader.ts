@@ -83,10 +83,10 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     const read = json && readMerged(json, decodeFile, bin, (uri) => fileEntry(uri).load());
     const reading =
       read &&
-      Promise.all(
+      settled(
         read.images.map(async (pending) => {
-          const image = await pending;
-          return image && (await encoder).encode(image);
+          const stored = await pending;
+          return stored && (await encoder).encode(stored.texture, () => decodeFile(stored.file));
         }),
       );
     const [stored, cachedTextures] = await settled([read?.merged, reading, ...(read?.images ?? [])]);
@@ -104,7 +104,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
       }),
     );
     const blocks = await encoder;
-    const builtTextures = await settled(built.images.map((image) => blocks.encode(image)));
+    const builtTextures = await settled(built.images.map(({ pixels, ...texture }) => blocks.encode(texture, async () => pixels)));
     // The reflection probes captured as the merged mesh stands, lit by what was baked.
     const { probes } = built;
     const merged = probes
@@ -147,8 +147,9 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
 }
 
 /**
- * The values of `promises`, all awaited at once, so that each has a handler from the start, failing with the first
- * failure once every one has settled: a load ends with its work, as the encoder it shares outlives none of it.
+ * The values of `promises`, all awaited at once, so that each has a handler from the start, once every one has
+ * settled, or the first, in order, of their failures: a load ends with its work, as the encoder it shares outlives
+ * none of it.
  */
 async function settled<T extends readonly unknown[] | []>(promises: T): Promise<{ -readonly [K in keyof T]: Awaited<T[K]> }> {
   await Promise.allSettled(promises);

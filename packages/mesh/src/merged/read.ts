@@ -1,29 +1,35 @@
-import type { Baked, BakedMaps, DrawnBatch, MergedData, TextureImage } from "@drawcall/merge";
+import type { Baked, BakedMaps, DrawnBatch, MergedData } from "@drawcall/merge";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { DataUtils } from "three/webgpu";
-import { ATTRIBUTES, BAKED, EXTENSION, MESHOPT, type DecodeFile, type MergedGltf } from "./schema.ts";
+import { ATTRIBUTES, BAKED, EXTENSION, MESHOPT, type DecodeFile, type MergedGltf, type TextureExtension } from "./schema.ts";
 
 /** Loads the file a glTF names at `uri`, relative to it, or undefined where there is none. */
 type LoadUri = (uri: string) => Promise<Uint8Array | undefined>;
 
+/** A stored table texture: its data but the texels, and the image file that holds them. */
+export interface StoredTexture {
+  texture: TextureExtension;
+  file: Uint8Array;
+}
+
 /**
  * The merged mesh of the glTF JSON `writeMerged` wrote, whose binary file, gzip-compressed, `gzipped` gives and whose
  * textures' image files `load` loads, every one at once: all but its textures, decoded as `merged` resolves, and each
- * texture as its image file arrives and decodes; each undefined where its file is missing.
+ * texture as its image file arrives, left for its encode to decode; each undefined where its file is missing.
  */
 export function readMerged(
   file: Uint8Array,
   decodeFile: DecodeFile,
   gzipped: Promise<Uint8Array | undefined>,
   load: LoadUri,
-): { merged: Promise<Omit<MergedData, "format" | "textures"> | undefined>; images: Promise<TextureImage | undefined>[] } {
+): { merged: Promise<Omit<MergedData, "format" | "textures"> | undefined>; images: Promise<StoredTexture | undefined>[] } {
   // The entry's version names the layout `writeMerged` writes.
   const json: MergedGltf = JSON.parse(new TextDecoder().decode(file));
   const bin = gzipped.then((file) => file && gunzip(file));
   const materials = (json.materials ?? []).map((material) => material.extensions[EXTENSION]);
-  const images = (json.textures ?? []).map(async (texture): Promise<TextureImage | undefined> => {
-    const bytes = await load((json.images ?? [])[texture.extensions.EXT_texture_webp.source].uri);
-    return bytes && { ...texture.extensions[EXTENSION], pixels: await decodeFile(bytes) };
+  const images = (json.textures ?? []).map(async (texture): Promise<StoredTexture | undefined> => {
+    const file = await load((json.images ?? [])[texture.extensions.EXT_texture_webp.source].uri);
+    return file && { texture: texture.extensions[EXTENSION], file };
   });
   const merged = (async () => {
     const bytes = await bin;

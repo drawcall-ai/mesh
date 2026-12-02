@@ -182,18 +182,12 @@ export interface TextureImage extends Omit<TextureData, "levels"> {
   levels: number;
   /** Whether every texel's alpha is 1, which encodes faster. */
   opaque: boolean;
-  /** Its first level's RGBA8 texels, or the bitmap a page decoded them to. */
-  pixels: Uint8Array<ArrayBuffer> | ImageBitmap;
-}
-
-/** A table texture as built. */
-export type BuiltImage = TextureImage & {
   /** Its first level's RGBA8 texels. */
   pixels: Uint8Array<ArrayBuffer>;
-};
+}
 
 /** A merged mesh as built, its textures as images that are block-compressed for the GPU that draws them. */
-export type BuiltData = Omit<MergedData, "format" | "textures" | "batches"> & { batches: BatchData[]; images: BuiltImage[] };
+export type BuiltData = Omit<MergedData, "format" | "textures" | "batches"> & { batches: BatchData[]; images: TextureImage[] };
 
 /**
  * What one draw draws with: the table, under pipeline state of its own, or a material kept as it was, as its JSON,
