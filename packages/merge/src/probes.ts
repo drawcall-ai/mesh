@@ -14,6 +14,7 @@ import {
   texture,
   uniform,
   uniformArray,
+  varying,
   vec2,
   vec3,
 } from "three/tsl";
@@ -23,7 +24,7 @@ import { meshToView } from "./material.ts";
 
 /**
  * A reflection probe in a merge's source: a room's own environment, baked into a cubemap captured from the probe's
- * position, as the merged mesh stands lit by its baked light. Surfaces of the merged mesh inside its `box` reflect it,
+ * position, as the merged mesh stands lit by its baked light. Triangles of the merged mesh inside its `box` reflect it,
  * projected onto the box so that reflections line up with the room's walls, rather than the scene's environment, which
  * lights the surfaces in no probe's box. It stands at the box's centre until moved: capture a room at eye height, away
  * from its lamps, whose light up close would show in every reflection of it.
@@ -67,7 +68,7 @@ export interface ProbeLighting {
 const MARGIN = 0.25;
 
 /**
- * The baked reflection probes of a merged mesh, as its materials light by them: each fragment inside a probe's box
+ * The baked reflection probes of a merged mesh, as its materials light by them: each triangle inside a probe's box
  * reflects the probe's prefiltered cubemaps, along its view projected onto the box, so that reflections line up with
  * its walls. Every probe's faces are one texture array, twelve layers a probe, so that a shader binds one texture and
  * sampler however many probes there are, within the 16 a device without resource tables allows; their boxes are one
@@ -111,23 +112,27 @@ export class ProbeSet {
    */
   lighting(origin: number[]): ProbeLighting {
     const { probes } = this;
-    // Where the fragment is in the merged mesh, from its geometry, which a placement of the mesh or of its copies leaves.
+    // Where the vertex or fragment is in the merged mesh, from its geometry, which a placement of the mesh or of its
+    // copies leaves.
     const position = positionGeometry.add(uniform(new Vector3().fromArray(origin)));
-    // The probe of the box nearest the fragment, if within its margin, or -1: a box that holds it is 0 away, and a
-    // window between two rooms takes the nearer's.
-    const probe = Fn(() => {
-      const found = int(-1).toVar();
-      const nearest = float(1e30).toVar();
-      Loop(this.count, ({ i }) => {
-        const [lower, upper] = [0, 1].map((k) => probes.element(i.mul(3).add(k)));
-        const away = lower.xyz.sub(position).max(position.sub(upper.xyz)).max(0).length();
-        If(away.lessThanEqual(lower.w).and(away.lessThan(nearest)), () => {
-          found.assign(i);
-          nearest.assign(away);
+    // The probe of the box nearest the vertex, if within its margin, or -1: a box that holds it is 0 away, and a window
+    // between two rooms takes the nearer's. Searched per vertex, as per fragment it costs more than the rest of the
+    // probe's lighting: a triangle takes one of its vertices' probe, unblended.
+    const probe = varying(
+      Fn(() => {
+        const found = int(-1).toVar();
+        const nearest = float(1e30).toVar();
+        Loop(this.count, ({ i }) => {
+          const [lower, upper] = [0, 1].map((k) => probes.element(i.mul(3).add(k)));
+          const away = lower.xyz.sub(position).max(position.sub(upper.xyz)).max(0).length();
+          If(away.lessThanEqual(lower.w).and(away.lessThan(nearest)), () => {
+            found.assign(i);
+            nearest.assign(away);
+          });
         });
-      });
-      return found;
-    })();
+        return found;
+      })(),
+    );
     const inside = probe.greaterThanEqual(0);
     // The probe's place in the arrays, the first's outside every box, whose light `inside` leaves out.
     const slot = inside.select(probe, int(0));
