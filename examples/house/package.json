@@ -11,6 +11,7 @@
   "dependencies": {
     "@drawcall/cache": "^0.10.1",
     "@drawcall/mesh": "workspace:*",
+    "@drawcall/mesh-example-headset": "workspace:*",
     "seedrandom": "^3.0.5",
     "three": "^0.187.0"
   },

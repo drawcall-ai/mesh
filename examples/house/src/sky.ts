@@ -77,6 +77,8 @@ export class Daylight {
     // Its map's texels are about a centimetre across: depth tested two of them out along the normal, a surface does not
     // shadow itself in stripes, which crawl as the camera moves.
     sun.shadow.normalBias = 0.02;
+    // Drawn again only when the sun moves or what casts shadows changes, which sets `needsUpdate`: the garden stands still.
+    sun.shadow.autoUpdate = false;
     scene.add(sun);
     scene.backgroundNode = radiance(positionWorldDirection, this.zenith, this.horizon, this.ground.rgb);
     scene.fogNode = fog(this.horizon, rangeFogFactor(60, 400));
@@ -107,6 +109,7 @@ export class Daylight {
     }
     this.sun.intensity = sun || moon;
     this.sun.visible = this.sun.intensity > 0;
+    this.sun.shadow.needsUpdate = true;
     // Dimming with the sun, and after it sets through twilight to night, 12° down.
     const day = height > 0 ? Math.min(1, 0.04 + 1.5 * height) : 0.04 * MathUtils.smoothstep(height, sinDeg(-12), 0);
     const irradiance = SKY * Math.max(NIGHT, day);

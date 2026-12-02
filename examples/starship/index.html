@@ -102,6 +102,9 @@
         flex-direction: column;
         gap: 8px;
       }
+      .group[hidden] {
+        display: none;
+      }
       .label {
         font: 600 11px/1 var(--text);
         letter-spacing: 0.08em;
@@ -216,6 +219,9 @@
             <button data-value="bridge">Bridge</button>
             <button data-value="corridor">Corridor</button>
           </div>
+        </div>
+        <div class="group" id="headset" hidden>
+          <div class="seg"><button id="vr">Enter VR</button></div>
         </div>
         <div class="group">
           <div class="label">Before and after</div>

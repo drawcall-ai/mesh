@@ -18,6 +18,21 @@ importers:
         specifier: ^4.1.11
         version: 4.1.12(@types/node@24.19.4)(@vitest/browser-playwright@4.1.12)(vite@8.4.0(@types/node@24.19.4))
 
+  examples/headset:
+    devDependencies:
+      '@types/three':
+        specifier: ^0.187.0
+        version: 0.187.0
+      '@webgpu/types':
+        specifier: ^0.1.74
+        version: 0.1.74
+      three:
+        specifier: ^0.187.0
+        version: 0.187.0
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
   examples/house:
     dependencies:
       '@drawcall/cache':
@@ -26,6 +41,9 @@ importers:
       '@drawcall/mesh':
         specifier: workspace:*
         version: link:../../packages/mesh
+      '@drawcall/mesh-example-headset':
+        specifier: workspace:*
+        version: link:../headset
       seedrandom:
         specifier: ^3.0.5
         version: 3.0.5
@@ -66,6 +84,9 @@ importers:
       '@drawcall/mesh':
         specifier: workspace:*
         version: link:../../packages/mesh
+      '@drawcall/mesh-example-headset':
+        specifier: workspace:*
+        version: link:../headset
       three:
         specifier: ^0.187.0
         version: 0.187.0
