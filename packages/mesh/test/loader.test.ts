@@ -73,6 +73,12 @@ test("stores a merged mesh as a glTF, its binary file and each texture's image f
   expect(shape(read)).toEqual(shape(built));
 });
 
+test("reads stored meshes at once, their textures in more than one round of the encoder they share, and again after", async () => {
+  const built = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "shared") });
+  const reads = () => Promise.all(Array.from({ length: 10 }, () => new CachedMeshLoader().loadAsync({ source: unrun("shared") })));
+  for (const read of [...(await reads()), ...(await reads())]) expect(shape(read)).toEqual(shape(built));
+});
+
 test("bakes AO into a map over the merged mesh, stored apart from the mesh without it, and reads it back", async () => {
   const plain = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "ao") });
   const before = (await saved()).length;

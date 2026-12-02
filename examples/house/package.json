@@ -15,10 +15,12 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@drawcall/webgpu": "^0.2.1",
     "@types/node": "^24.13.6",
     "@types/seedrandom": "^3.0.8",
     "@types/three": "^0.187.0",
     "@webgpu/types": "^0.1.74",
+    "sharp": "0.35.5",
     "typescript": "^5.9.3",
     "vite": "^8.3.5"
   },

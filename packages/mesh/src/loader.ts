@@ -89,8 +89,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
           return image && (await encoder).encode(image);
         }),
       );
-    // Every promise awaited at once, so that each has a handler from the start and the first failure fails the load.
-    const [stored, cachedTextures] = await Promise.all([read?.merged, reading, ...(read?.images ?? [])]);
+    const [stored, cachedTextures] = await settled([read?.merged, reading, ...(read?.images ?? [])]);
     const textures = cachedTextures?.filter((texture) => texture !== undefined);
     // A cache missing the mesh's JSON, its binary file or some of its textures merges it again.
     if (stored && textures && textures.length === cachedTextures?.length) return new MergedMesh({ ...stored, format: (await encoder).format, textures });
@@ -105,7 +104,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
       }),
     );
     const blocks = await encoder;
-    const builtTextures = await Promise.all(built.images.map((image) => blocks.encode(image)));
+    const builtTextures = await settled(built.images.map((image) => blocks.encode(image)));
     // The reflection probes captured as the merged mesh stands, lit by what was baked.
     const { probes } = built;
     const merged = probes
@@ -148,6 +147,15 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
 }
 
 /**
+ * The values of `promises`, all awaited at once, so that each has a handler from the start, failing with the first
+ * failure once every one has settled: a load ends with its work, as the encoder it shares outlives none of it.
+ */
+async function settled<T extends readonly unknown[] | []>(promises: T): Promise<{ -readonly [K in keyof T]: Awaited<T[K]> }> {
+  await Promise.allSettled(promises);
+  return Promise.all(promises);
+}
+
+/**
  * `work` on `device`, a session's own, failing with the first GPU error it caused, which WebGPU otherwise only logs, so
  * that nothing broken is stored. A GPU error wins over `work`'s own, which may follow from it.
  */
@@ -164,24 +172,27 @@ async function scoped<T>(device: GPUDevice, work: () => Promise<T>): Promise<T> 
   return done;
 }
 
-/** Per platform, the block encoder the loads in flight share, and how many they are. */
-const encoders = new Map<Platform, { encoder: Promise<BlockEncoder>; loads: number }>();
+/** A block encoder that the loads in flight share, and how many they are. */
+interface Shared {
+  encoder: Promise<BlockEncoder>;
+  loads: number;
+}
+
+/** Per platform, the encoder its loads in flight share. */
+const encoders = new Map<Platform, Shared>();
 
 /**
- * `platform`'s block encoder for one more load, until it calls `release`: the last load to release it destroys it,
- * freeing what it holds on the GPU, so that a page between loads keeps none of it.
+ * `platform`'s block encoder for one more load, until it calls `release`: the last load to release it destroys it and
+ * its device, so that a page between loads keeps neither.
  */
 function useEncoder(platform: Platform): { encoder: Promise<BlockEncoder>; release(): void } {
-  const shared = encoders.get(platform) ?? { encoder: encodingDevice(platform).then((device) => BlockEncoder.on(device)), loads: 0 };
-  encoders.set(platform, shared);
-  // Handled here until a load awaits it, after the JSON or the whole build: a failure fails each load there.
-  shared.encoder.catch(() => {});
+  const shared = encoders.get(platform) ?? share(platform);
   shared.loads++;
   return {
     encoder: shared.encoder,
     release() {
       if (--shared.loads > 0) return;
-      encoders.delete(platform);
+      forget(platform, shared);
       shared.encoder.then(
         (encoder) => encoder.destroy(),
         () => {},
@@ -190,18 +201,24 @@ function useEncoder(platform: Platform): { encoder: Promise<BlockEncoder>; relea
   };
 }
 
-const devices = new Map<Platform, Promise<GPUDevice>>();
+/**
+ * A new encoder on a device of `platform`'s own, shared until it is forgotten: once its last load releases it, its
+ * request fails, such as while the GPU process restarts, or its device is lost, the next load gets a new one.
+ */
+function share(platform: Platform): Shared {
+  const shared: Shared = {
+    encoder: platform.device().then((device) => {
+      device.lost.then(() => forget(platform, shared));
+      return BlockEncoder.on(device);
+    }),
+    loads: 0,
+  };
+  // Handled here until a load awaits it, after the JSON or the whole build: a failure fails each load there.
+  shared.encoder.catch(() => forget(platform, shared));
+  encoders.set(platform, shared);
+  return shared;
+}
 
-/** `platform`'s device for compressing textures, one for every load, until it is lost. */
-function encodingDevice(platform: Platform): Promise<GPUDevice> {
-  let device = devices.get(platform);
-  if (!device) {
-    devices.set(platform, (device = platform.device()));
-    // A failed request, such as while the GPU process restarts, or a lost device, is replaced at the next load.
-    device.then(
-      (gpu) => gpu.lost.then(() => devices.delete(platform)),
-      () => devices.delete(platform),
-    );
-  }
-  return device;
+function forget(platform: Platform, shared: Shared): void {
+  if (encoders.get(platform) === shared) encoders.delete(platform);
 }
