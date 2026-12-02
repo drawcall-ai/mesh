@@ -100,7 +100,7 @@ export class ProbeSet {
       ]),
       "vec4",
     );
-    // One buffer that every draw of the set binds, written once a render rather than for each draw.
+    // One buffer per shader stage that every draw of the set binds, written once a render rather than for each draw.
     this.probes.setGroup(renderGroup);
     this.size = size;
     this.levels = levels;
@@ -112,8 +112,7 @@ export class ProbeSet {
    */
   lighting(origin: number[]): ProbeLighting {
     const { probes } = this;
-    // Where the vertex or fragment is in the merged mesh, from its geometry, which a placement of the mesh or of its
-    // copies leaves.
+    // Where the point is in the merged mesh, from its geometry, which a placement of the mesh or of its copies leaves.
     const position = positionGeometry.add(uniform(new Vector3().fromArray(origin)));
     // The probe of the box nearest the vertex, if within its margin, or -1: a box that holds it is 0 away, and a window
     // between two rooms takes the nearer's. Searched per vertex, as per fragment it costs more than the rest of the
