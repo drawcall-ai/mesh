@@ -1,0 +1,19 @@
+{
+  "name": "@drawcall/mesh-example-headset",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/headset.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "@webgpu/types": "^0.1.74",
+    "three": "^0.187.0",
+    "typescript": "^5.9.3"
+  }
+}

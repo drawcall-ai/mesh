@@ -1,4 +1,5 @@
 import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice, materialId, type MergedMesh } from "@drawcall/mesh";
+import { Headset } from "@drawcall/mesh-example-headset";
 import { Fn, If, mix, pass, smoothstep, uniform, uniformArray, uv, vec3, vec4 } from "three/tsl";
 import {
   Box3,
@@ -34,6 +35,14 @@ const $ = (id: string) => {
   return element;
 };
 const status = $("status");
+const report = (text: string) => {
+  status.className = "status";
+  status.textContent = text;
+};
+const fail = (doing: string) => (error: unknown) => {
+  status.className = "status err";
+  status.textContent = `Could not ${doing} (${error instanceof Error ? error.message : String(error)}).`;
+};
 const canvas = $("stage");
 if (!(canvas instanceof HTMLCanvasElement)) throw new Error("#stage is not a canvas");
 
@@ -80,7 +89,8 @@ const roomLight = (sky: Color, view: View) =>
     .add(new Color(LAMP).multiplyScalar(0.0025));
 
 try {
-  const renderer = new WebGPURenderer({ canvas, device: await bindlessDevice() });
+  const renderer = new WebGPURenderer({ canvas, device: await bindlessDevice({ xrCompatible: true }) });
+  renderer.xr.enabled = true;
   await renderer.init();
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.toneMapping = NeutralToneMapping;
@@ -92,7 +102,7 @@ try {
 
   // The outside, and the rooms, the inside faces of the walls and windows, both lit by the scene's sky through their AO;
   // the rooms with their lamps baked into a light map, and a reflection probe each.
-  let started = performance.now();
+  const started = performance.now();
   const [house, inside] = await Promise.all([
     new CachedMeshLoader(undefined, { basePath }).loadAsync({
       source: async () => (await import("./house.ts")).outside({ merge: true }),
@@ -105,10 +115,8 @@ try {
   ]);
   const loaded = { merged: performance.now() - started, original: 0 };
   const merged = new Group().add(house, inside);
-  started = performance.now();
-  // The scene as it was, for comparison: its lamps live lights, without shadows.
-  const original = new Group().add(...(await Promise.all([outside({ merge: false }), rooms({ merge: false })])));
-  loaded.original = performance.now() - started;
+  // The scene as it was, for comparison, loaded when first shown: its lamps live lights, without shadows.
+  const original = new Group();
   // The fields beyond the garden's lawn, fading into the haze, which the merged and the original views share.
   const fields = new Mesh(new CircleGeometry(400, 64).rotateX(-Math.PI / 2), new MeshStandardMaterial({ color: LAWN, roughness: 1 }));
   fields.position.y = -0.02;
@@ -148,41 +156,54 @@ try {
   }
 
   // A photograph of the scene, antialiased: exposed for where the camera is, its brightest lamps and windows glowing
-  // into their surroundings, as much as a lamp seen up close at most, its corners darkened, then tone mapped.
+  // into their surroundings, as much as a lamp seen up close at most, its corners darkened, then tone mapped. In a
+  // headset, exposed and tone mapped alone.
   const exposure = uniform(new Color());
   const pipeline = new RenderPipeline(renderer);
   const exposed = pass(scene, camera, { samples: 4 }).getTextureNode().mul(exposure);
   const vignette = mix(1, 0.75, smoothstep(0.3, 0.8, uv().sub(0.5).length()));
   pipeline.outputNode = exposed.add(bloom(exposed.min(16), 0.07, 0, 1)).mul(vignette);
+  const headset = await Headset.find(renderer, exposure.rgb, fail("show the scene in VR"));
 
   let view: View = "merged";
-  /** Expose for the light where the camera is: a room's inside it, the garden's outside, eased over the 40 cm of its walls. */
-  const expose = () => {
-    const near = Math.min(...boxes.map(({ box }) => box.distanceToPoint(camera.position)));
-    const inside = 1 - MathUtils.smoothstep(near, 0, 0.4);
-    exposure.value.lerpColors(exposureFor(daylight.sky.clone().add(daylight.sunlight)), exposureFor(roomLight(daylight.sky, view)), inside);
+  /** The exposures for the garden's light and a room's, at the hour and for the view shown. */
+  const exposures = { outside: new Color(), inside: new Color() };
+  const meter = () => {
+    exposures.outside.copy(exposureFor(daylight.sky.clone().add(daylight.sunlight)));
+    exposures.inside.copy(exposureFor(roomLight(daylight.sky, view)));
   };
-  controls.addEventListener("change", expose);
+  /** Expose for the light at `at`: a room's inside it, the garden's outside, eased over the 40 cm of its walls. */
+  const expose = (at: Vector3) => {
+    let near = Infinity;
+    for (const { box } of boxes) near = Math.min(near, box.distanceToPoint(at));
+    exposure.value.lerpColors(exposures.outside, exposures.inside, 1 - MathUtils.smoothstep(near, 0, 0.4));
+  };
   const show = (next: View) => {
-    view = next;
+    // The merged scene stands in while the original loads.
+    view = next === "original" && original.children.length === 0 ? "merged" : next;
     original.visible = view === "original";
     merged.visible = !original.visible;
     fields.visible = view !== "baked";
     for (const { mesh, material, baked } of draws) mesh.material = view === "baked" ? baked : material;
-    expose();
+    daylight.sun.shadow.needsUpdate = true;
+    meter();
   };
-  const go = (place: Place) => {
-    const { position, target, fov } = places[place];
-    camera.position.fromArray(position);
-    controls.target.fromArray(target);
-    camera.fov = fov;
-    camera.updateProjectionMatrix();
+  const place = (viewer: PerspectiveCamera, name: Place) => {
+    const { position, target, fov } = places[name];
+    viewer.position.fromArray(position);
+    viewer.lookAt(new Vector3().fromArray(target));
+    viewer.fov = fov;
+    viewer.updateProjectionMatrix();
+  };
+  const go = (name: Place) => {
+    place(camera, name);
+    controls.target.fromArray(places[name].target);
     controls.update();
   };
   const setHour = (hour: number) => {
     daylight.set(hour);
     sky.value = luma(daylight.sky);
-    expose();
+    meter();
     const minutes = Math.round(hour * 60);
     $("hour-value").textContent = `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
   };
@@ -199,53 +220,43 @@ try {
   setHour(Number(hour.value));
 
   // Before and after, outside and in the living room: draw calls, CPU time per frame, memory, and the time to load and
-  // draw the first frame. Each frame draws into a target without the post-processing both share, through a camera of
-  // its own, as three renders a shadow map once per frame and camera.
+  // draw the first frame, the original's once it is shown. Each frame draws into a target without the post-processing
+  // both share, through a camera of the measurements' own.
+  const bench = camera.clone();
   const target = new RenderTarget(canvas.width, canvas.height, { type: HalfFloatType, samples: 4 });
   const frames = (count: number) => {
     renderer.setRenderTarget(target);
-    for (let i = 0; i < count; i++) renderer.render(scene, camera.clone());
+    for (let i = 0; i < count; i++) renderer.render(scene, bench);
     renderer.setRenderTarget(null);
   };
   const finished = () => renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1);
+  /** The time to compile and draw the first frame of `next`, from outside. */
   const first = async (next: View) => {
+    target.setSize(canvas.width, canvas.height);
+    bench.aspect = camera.aspect;
     show(next);
+    place(bench, "outside");
     const start = performance.now();
-    await renderer.compileAsync(scene, camera);
+    renderer.setRenderTarget(target);
+    try {
+      await renderer.compileAsync(scene, bench);
+    } finally {
+      renderer.setRenderTarget(null);
+    }
     frames(1);
     await finished();
     return performance.now() - start;
   };
-  go("outside");
-  const firstFrame = { original: await first("original"), merged: 0 };
-  // The textures three holds beyond the bindless ones, from here: the rooms' light map and their probes' cubemaps.
+  // The textures three holds beyond the bindless ones, from a frame without the house: the sky's and the sun's shadow
+  // map, which the merged scene's first frame would otherwise make.
+  place(bench, "outside");
+  merged.visible = false;
+  frames(1);
+  await finished();
   const held = renderer.info.memory.texturesSize;
-  firstFrame.merged = await first("merged");
-  const looks = (["original", "merged"] as const).flatMap((view) => (["outside", "inside"] as const).map((place) => ({ view, place })));
-  const look = ({ view, place }: (typeof looks)[number]) => {
-    show(view);
-    go(place);
-  };
-  const calls = looks.map((next) => {
-    look(next);
-    renderer.render(scene, camera);
-    renderer.info.reset();
-    renderer.render(scene, camera);
-    return renderer.info.render.drawCalls;
-  });
-  // Medians of 9 runs of 20 frames, the looks taking turns, as one timed alone, or first, would carry the warming of what it draws.
-  const runs = looks.map((): number[] => []);
-  for (let run = 0; run < 9; run++)
-    for (const [i, next] of looks.entries()) {
-      look(next);
-      frames(2);
-      await finished();
-      const start = performance.now();
-      frames(20);
-      runs[i].push((performance.now() - start) / 20);
-      await finished();
-    }
-  const cpu = runs.map((times) => times.sort((a, b) => a - b)[4]);
+  const firstFrame = { merged: await first("merged"), original: 0 };
+  // The rooms' light map and their probes' cubemaps.
+  const lit = renderer.info.memory.texturesSize - held;
   /**
    * The geometry and texture memory of `object`: each array once, as attributes interleaved in one buffer share it, and
    * each image as three uploads it, as RGBA8 with every mip level, a third more.
@@ -262,21 +273,93 @@ try {
     return { geometry: sum([...arrays].map((array) => array.byteLength)), textures: sum([...images].map(({ width, height }) => (width * height * 16) / 3)) };
   };
   const [ms, mb] = [(time: number) => `${time.toFixed(2)} ms`, (size: number) => `${(size / 2 ** 20).toFixed(1)} MB`];
-  const rows = [
-    ["", "Original", "Merged"],
-    ["Draw calls, outside / inside", `${calls[0]} / ${calls[1]}`, `${calls[2]} / ${calls[3]}`],
-    ["CPU per frame", `${ms(cpu[0])} / ${ms(cpu[1])}`, `${ms(cpu[2])} / ${ms(cpu[3])}`],
-    ["Texture memory", mb(memory(original).textures), mb(bindless(renderer).byteLength + renderer.info.memory.texturesSize - held)],
-    ["Geometry memory", mb(memory(original).geometry), mb(memory(merged).geometry)],
-    ["Load + first frame", ...(["original", "merged"] as const).map((view) => `${Math.round(loaded[view])} + ${Math.round(firstFrame[view])} ms`)],
-  ];
-  $("stats").innerHTML = rows
-    .map((row, i) => `<tr>${row.map((cell, c) => `<td class="${c ? "num" : ""}${i ? "" : " head"}">${cell}</td>`).join("")}</tr>`)
-    .join("");
-  status.textContent = `${calls[2]} draw calls instead of ${calls[0]}`;
-  target.dispose();
+  /** Measures the views loaded, taking turns, and fills the table; the original's column waits for it to be shown. */
+  const measure = async () => {
+    const views = original.children.length > 0 ? (["original", "merged"] as const) : (["merged"] as const);
+    const looks = views.flatMap((view) => (["outside", "inside"] as const).map((name) => ({ view, name })));
+    const look = ({ view, name }: (typeof looks)[number]) => {
+      show(view);
+      place(bench, name);
+    };
+    const calls = looks.map((next) => {
+      look(next);
+      renderer.render(scene, bench);
+      renderer.info.reset();
+      renderer.render(scene, bench);
+      return renderer.info.render.drawCalls;
+    });
+    // Medians of 9 runs of 20 frames, the looks taking turns, as one timed alone, or first, would carry the warming of what it draws.
+    const runs = looks.map((): number[] => []);
+    for (let run = 0; run < 9; run++)
+      for (const [i, next] of looks.entries()) {
+        look(next);
+        frames(2);
+        await finished();
+        const start = performance.now();
+        frames(20);
+        runs[i].push((performance.now() - start) / 20);
+        await finished();
+      }
+    // Its memory freed until the next measurement, which allocates it again.
+    target.dispose();
+    const labels = ["Draw calls, outside / inside", "CPU per frame", "Texture memory", "Geometry memory", "Load + first frame"];
+    /** The table's column for `view`, dashes before it is loaded. */
+    const column = (view: "original" | "merged") => {
+      const at = looks.flatMap((next, i) => (next.view === view ? [i] : []));
+      if (at.length === 0) return labels.map(() => "—");
+      const [root, textures] = view === "merged" ? [merged, bindless(renderer).byteLength + lit] : [original, memory(original).textures];
+      return [
+        at.map((i) => calls[i]).join(" / "),
+        at.map((i) => ms(runs[i].sort((a, b) => a - b)[4])).join(" / "),
+        mb(textures),
+        mb(memory(root).geometry),
+        `${Math.round(loaded[view])} + ${Math.round(firstFrame[view])} ms`,
+      ];
+    };
+    const columns = [column("original"), column("merged")];
+    const rows = [["", "Original", "Merged"], ...labels.map((label, row) => [label, ...columns.map((cells) => cells[row])])];
+    $("stats").innerHTML = rows
+      .map((row, i) => `<tr>${row.map((cell, c) => `<td class="${c ? "num" : ""}${i ? "" : " head"}">${cell}</td>`).join("")}</tr>`)
+      .join("");
+    const drawn = (view: "original" | "merged") => calls[looks.findIndex((next) => next.view === view)];
+    report(views.length > 1 ? `${drawn("merged")} draw calls instead of ${drawn("original")}` : `${drawn("merged")} draw calls`);
+  };
+  await measure();
 
-  // The controls.
+  /** The view the controls show, which the measurements, while they run, leave for the views they measure. */
+  let chosen: View = "merged";
+  /** While the original is measured, the page draws nothing, as its frames would be timed with the measurements'. */
+  let measuring = false;
+  /** Whether the original is loading or loaded, which a failure to load or measure it clears for another try. */
+  let requested = false;
+  const vr = $("vr");
+  if (!(vr instanceof HTMLButtonElement)) throw new Error("#vr is not a button");
+  /**
+   * Loads and measures the original, the headset and the hour waiting meanwhile, as the headset's frames would wait for
+   * the measurements and a new hour would redraw the shadows inside them.
+   */
+  const loadOriginal = async () => {
+    requested = true;
+    report("Loading the original…");
+    vr.disabled = hour.disabled = true;
+    try {
+      if (original.children.length === 0) {
+        const start = performance.now();
+        original.add(...(await Promise.all([outside({ merge: false }), rooms({ merge: false })])));
+        loaded.original = performance.now() - start;
+      }
+      measuring = true;
+      firstFrame.original = await first("original");
+      await measure();
+    } catch (error) {
+      requested = false;
+      throw error;
+    } finally {
+      measuring = false;
+      vr.disabled = hour.disabled = false;
+      show(chosen);
+    }
+  };
   const choose = <T extends string>(group: string, apply: (value: T) => void, values: readonly T[]) => {
     const buttons = $(group).querySelectorAll<HTMLButtonElement>("button");
     const pick = (value: T) => {
@@ -289,15 +372,32 @@ try {
     });
     pick(values[0]);
   };
-  choose("show", show, ["merged", "original", "baked"]);
+  choose(
+    "show",
+    (next: View) => {
+      chosen = next;
+      if (!measuring) show(next);
+      if (next === "original" && !requested) loadOriginal().catch(fail("load the original"));
+    },
+    ["merged", "original", "baked"],
+  );
   choose("camera", go, ["outside", "inside"]);
   hour.addEventListener("input", () => setHour(Number(hour.value)));
+  $("headset").hidden = !headset;
+  vr.addEventListener("click", () => headset?.enter(camera).catch(fail("enter VR")));
+  const head = new Vector3();
   renderer.setAnimationLoop(() => {
+    if (measuring) return;
+    if (headset?.presenting) {
+      expose(headset.camera.getWorldPosition(head));
+      headset.render(scene);
+      return;
+    }
     controls.update();
+    expose(camera.position);
     pipeline.render();
   });
 } catch (error) {
-  status.className = "status err";
-  status.textContent = `Could not load the house (${error instanceof Error ? error.message : String(error)}).`;
+  fail("load the house")(error);
   throw error;
 }

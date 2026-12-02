@@ -1,5 +1,6 @@
 import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice, type MergedMesh } from "@drawcall/mesh";
-import { mix, pass, smoothstep, uniform, uv, vec4 } from "three/tsl";
+import { Headset } from "@drawcall/mesh-example-headset";
+import { mix, pass, smoothstep, uniform, uv, vec3, vec4 } from "three/tsl";
 import {
   Group,
   HalfFloatType,
@@ -29,6 +30,14 @@ const $ = (id: string) => {
   return element;
 };
 const status = $("status");
+const report = (text: string) => {
+  status.className = "status";
+  status.textContent = text;
+};
+const fail = (doing: string) => (error: unknown) => {
+  status.className = "status err";
+  status.textContent = `Could not ${doing} (${error instanceof Error ? error.message : String(error)}).`;
+};
 const canvas = $("stage");
 if (!(canvas instanceof HTMLCanvasElement)) throw new Error("#stage is not a canvas");
 
@@ -53,7 +62,8 @@ const exposureAt = (at: Vector3) =>
   exposures.reduce((total, { box, exposure }) => total * (exposure / OUTSIDE) ** (1 - MathUtils.smoothstep(box.distanceToPoint(at), 0, 0.5)), OUTSIDE);
 
 try {
-  const renderer = new WebGPURenderer({ canvas, device: await bindlessDevice() });
+  const renderer = new WebGPURenderer({ canvas, device: await bindlessDevice({ xrCompatible: true }) });
+  renderer.xr.enabled = true;
   await renderer.init();
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.toneMapping = NeutralToneMapping;
@@ -84,7 +94,7 @@ try {
   const original = new Group().add(outside(), inside({ merge: false }));
   loaded.original = performance.now() - started;
   scene.add(original, merged, exhaust());
-  space(scene, renderer);
+  const sun = space(scene, renderer);
 
   // Each merged draw, with a material showing what was baked alone, as a light grey surface shows it: the light map's
   // light and space's through the AO.
@@ -103,18 +113,19 @@ try {
   }
 
   // A photograph of the scene, antialiased: exposed for where the camera is, its engines, screens and the star glowing
-  // into their surroundings, its corners darkened, then tone mapped.
+  // into their surroundings, its corners darkened, then tone mapped. In a headset, exposed and tone mapped alone.
   const exposure = uniform(OUTSIDE);
   const pipeline = new RenderPipeline(renderer);
   const exposed = pass(scene, camera, { samples: 4 }).getTextureNode().mul(exposure);
   const vignette = mix(1, 0.65, smoothstep(0.3, 0.85, uv().sub(0.5).length()));
   pipeline.outputNode = exposed.add(bloom(exposed.min(30), 0.14, 0.3, 0.9)).mul(vignette);
-  controls.addEventListener("change", () => (exposure.value = exposureAt(camera.position)));
+  const headset = await Headset.find(renderer, vec3(exposure), fail("show the scene in VR"));
 
   const show = (view: View) => {
     original.visible = view === "original";
     merged.visible = !original.visible;
     for (const { mesh, material, baked } of draws) mesh.material = view === "baked" ? baked : material;
+    sun.shadow.needsUpdate = true;
   };
   const go = (place: Place) => {
     const { position, target, fov } = places[place];
@@ -134,19 +145,23 @@ try {
   resize();
 
   // Before and after, outside and on the bridge: draw calls, CPU time per frame, memory, and the time to load and draw
-  // the first frame. Each frame draws into a target without the post-processing both share, through a camera of its
-  // own, as three renders a shadow map once per frame and camera.
+  // the first frame. Each frame draws into a target without the post-processing both share.
   const target = new RenderTarget(canvas.width, canvas.height, { type: HalfFloatType, samples: 4 });
   const frames = (count: number) => {
     renderer.setRenderTarget(target);
-    for (let i = 0; i < count; i++) renderer.render(scene, camera.clone());
+    for (let i = 0; i < count; i++) renderer.render(scene, camera);
     renderer.setRenderTarget(null);
   };
   const finished = () => renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1);
   const first = async (view: View) => {
     show(view);
     const start = performance.now();
-    await renderer.compileAsync(scene, camera);
+    renderer.setRenderTarget(target);
+    try {
+      await renderer.compileAsync(scene, camera);
+    } finally {
+      renderer.setRenderTarget(null);
+    }
     frames(1);
     await finished();
     return performance.now() - start;
@@ -208,7 +223,7 @@ try {
   $("stats").innerHTML = rows
     .map((row, i) => `<tr>${row.map((cell, c) => `<td class="${c ? "num" : ""}${i ? "" : " head"}">${cell}</td>`).join("")}</tr>`)
     .join("");
-  status.textContent = `${calls[2]} draw calls instead of ${calls[0]}`;
+  report(`${calls[2]} draw calls instead of ${calls[0]}`);
   target.dispose();
 
   // The controls.
@@ -226,12 +241,20 @@ try {
   };
   choose("show", show, ["merged", "original", "baked"]);
   choose("camera", go, ["outside", "bridge", "corridor"]);
+  $("headset").hidden = !headset;
+  $("vr").addEventListener("click", () => headset?.enter(camera).catch(fail("enter VR")));
+  const head = new Vector3();
   renderer.setAnimationLoop(() => {
+    if (headset?.presenting) {
+      exposure.value = exposureAt(headset.camera.getWorldPosition(head));
+      headset.render(scene);
+      return;
+    }
     controls.update();
+    exposure.value = exposureAt(camera.position);
     pipeline.render();
   });
 } catch (error) {
-  status.className = "status err";
-  status.textContent = `Could not load the ship (${error instanceof Error ? error.message : String(error)}).`;
+  fail("load the ship")(error);
   throw error;
 }

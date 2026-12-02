@@ -102,6 +102,9 @@
         flex-direction: column;
         gap: 8px;
       }
+      .group[hidden] {
+        display: none;
+      }
       .label {
         font: 600 11px/1 var(--text);
         letter-spacing: 0.08em;
@@ -218,6 +221,9 @@
             <button data-value="outside">Outside</button>
             <button data-value="inside">Living room</button>
           </div>
+        </div>
+        <div class="group" id="headset" hidden>
+          <div class="seg"><button id="vr">Enter VR</button></div>
         </div>
         <div class="group">
           <label class="label" for="hour">Time of day <span id="hour-value"></span></label>
