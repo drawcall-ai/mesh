@@ -2,19 +2,22 @@ import { deviceOf } from "@drawcall/bindless";
 import {
   Fn,
   If,
-  bool,
+  Loop,
   float,
   int,
   min,
   normalView,
   positionGeometry,
   positionViewDirection,
+  renderGroup,
   roughness,
   texture,
+  uniform,
+  uniformArray,
   vec2,
   vec3,
 } from "three/tsl";
-import { Box3, ExternalTexture, Object3D, type Node, type TextureNode } from "three/webgpu";
+import { Box3, ExternalTexture, Object3D, Vector3, Vector4, type Node, type TextureNode, type UniformArrayNode } from "three/webgpu";
 import type { Probes } from "./data.ts";
 import { meshToView } from "./material.ts";
 
@@ -67,90 +70,96 @@ const MARGIN = 0.25;
  * The baked reflection probes of a merged mesh, as its materials light by them: each fragment inside a probe's box
  * reflects the probe's prefiltered cubemaps, along its view projected onto the box, so that reflections line up with
  * its walls. Every probe's faces are one texture array, twelve layers a probe, so that a shader binds one texture and
- * sampler however many probes there are, within the 16 a device without resource tables allows. Positions and
- * directions are in the merged mesh's space, as baked, so that the mesh may move as a whole or be drawn as copies.
+ * sampler however many probes there are, within the 16 a device without resource tables allows; their boxes are one
+ * uniform array, which a shader loops over, so that its size does not depend on the number of probes, and merged meshes
+ * with as many probes share their shaders. Positions and directions are in the merged mesh's space, as baked, so that
+ * the mesh may move as a whole or be drawn as copies.
  */
 export class ProbeSet {
   private readonly faces: TextureNode = texture(new ExternalTexture());
+  /**
+   * Per probe three vec4s: its box's low corner and margin, its high corner and the levels three's prefiltering makes,
+   * and where it captured from and the levels skipped of those, the last two the same for every probe.
+   */
+  private readonly probes: UniformArrayNode<"vec4">;
+  private readonly count: number;
+  /** The faces' size in texels. */
+  private readonly size: number;
+  /** The faces' texels, until uploaded. */
+  private levels: Uint16Array<ArrayBuffer>[][] | null;
   private gpu: GPUTexture | null = null;
 
-  constructor(private readonly probes: CapturedProbes) {}
+  constructor({ boxes, positions, faces: { size, skip, lods, levels } }: CapturedProbes) {
+    this.count = boxes.length;
+    this.probes = uniformArray(
+      boxes.flatMap((box, i) => [
+        new Vector4(box[0], box[1], box[2], MARGIN * Math.min(box[3] - box[0], box[4] - box[1], box[5] - box[2])),
+        new Vector4(box[3], box[4], box[5], lods),
+        new Vector4(...positions[i], skip),
+      ]),
+      "vec4",
+    );
+    // One buffer that every draw of the set binds, written once a render rather than for each draw.
+    this.probes.setGroup(renderGroup);
+    this.size = size;
+    this.levels = levels;
+  }
 
-  /** How the probes light the fragments of a batch drawn from `origin`, the place its positions are relative to. */
+  /**
+   * How the probes light the fragments of a batch drawn from `origin`, the place its positions are relative to, which
+   * its shader reads as a uniform, so that batches alike in all else share their shaders.
+   */
   lighting(origin: number[]): ProbeLighting {
-    const { boxes, positions, faces } = this.probes;
+    const { probes } = this;
     // Where the fragment is in the merged mesh, from its geometry, which a placement of the mesh or of its copies leaves.
-    const position = positionGeometry.add(vec3(...origin));
-    const merged = (direction: Node<"vec3">) => meshToView.transpose().mul(direction).normalize();
+    const position = positionGeometry.add(uniform(new Vector3().fromArray(origin)));
     // The probe of the box nearest the fragment, if within its margin, or -1: a box that holds it is 0 away, and a
     // window between two rooms takes the nearer's.
     const probe = Fn(() => {
       const found = int(-1).toVar();
       const nearest = float(1e30).toVar();
-      boxes.forEach((box, i) => {
-        const margin = MARGIN * Math.min(box[3] - box[0], box[4] - box[1], box[5] - box[2]);
-        const [low, high] = [vec3(box[0], box[1], box[2]), vec3(box[3], box[4], box[5])];
-        const away = low.sub(position).max(position.sub(high)).max(0).length();
-        If(away.lessThanEqual(margin).and(away.lessThan(nearest)), () => {
+      Loop(this.count, ({ i }) => {
+        const [lower, upper] = [0, 1].map((k) => probes.element(i.mul(3).add(k)));
+        const away = lower.xyz.sub(position).max(position.sub(upper.xyz)).max(0).length();
+        If(away.lessThanEqual(lower.w).and(away.lessThan(nearest)), () => {
           found.assign(i);
           nearest.assign(away);
         });
       });
       return found;
     })();
-    const inside = probe.greaterThanEqual(0).select(bool(true), bool(false));
-    const reflected = merged(roughness.pow(4).mix(positionViewDirection.negate().reflect(normalView), normalView));
+    const inside = probe.greaterThanEqual(0);
+    // The probe's place in the arrays, the first's outside every box, whose light `inside` leaves out.
+    const slot = inside.select(probe, int(0));
+    const [lower, upper, capture] = [0, 1, 2].map((k) => probes.element(slot.mul(3).add(k)));
+    const [low, high, from] = [lower.xyz, upper.xyz, capture.xyz];
+    const reflected = meshToView
+      .transpose()
+      .mul(roughness.pow(4).mix(positionViewDirection.negate().reflect(normalView), normalView))
+      .normalize();
     // Where the reflection leaves its probe's box, seen from where the probe captured.
-    const seen = Fn(() => {
-      const out = vec3(0).toVar();
-      boxes.forEach((box, i) => {
-        const [low, high] = [vec3(box[0], box[1], box[2]), vec3(box[3], box[4], box[5])];
-        const exits = low.sub(position).div(reflected).max(high.sub(position).div(reflected));
-        const exit = position.add(reflected.mul(min(exits.x, exits.y, exits.z).max(0)));
-        If(probe.equal(i), () => void out.assign(exit.sub(vec3(...positions[i]))));
-      });
-      return out;
-    })();
+    const exits = low.sub(position).div(reflected).max(high.sub(position).div(reflected));
+    const seen = position.add(reflected.mul(min(exits.x, exits.y, exits.z).max(0))).sub(from);
     // The prefiltered level three reads for the roughness, of those stored.
     const r = roughness.clamp();
-    const level = float(faces.lods).mul(r).mul(float(2).sub(r)).sub(faces.skip).max(0);
-    return { inside, lamps: this.sample(probe, 0, seen, level), sky: this.sample(probe, 6, seen, level) };
+    const level = upper.w.mul(r).mul(float(2).sub(r)).sub(capture.w).max(0);
+    const face = cubeFace(seen);
+    const sample = (first: number) =>
+      Fn((builder) => {
+        this.upload(deviceOf(builder.renderer));
+        return this.faces.sample(face.xy).depth(slot.mul(12).add(first).toFloat().add(face.z)).level(level).rgb;
+      })();
+    return { inside, lamps: sample(0), sky: sample(6) };
   }
 
-  /** The six faces from layer `first` of probe `probe`'s, along `direction`, at mip level `level`. */
-  private sample(probe: Node<"int">, first: number, direction: Node<"vec3">, level: Node<"float">): Node<"vec3"> {
-    return Fn((builder) => {
-      this.upload(deviceOf(builder.renderer));
-      // three's cubemaps mirror x on WebGPU.
-      const d = vec3(direction.x.negate(), direction.yz);
-      // The cube face the direction points at and where on it, as WebGPU picks them for a cube texture.
-      const a = d.abs();
-      const face = float(0).toVar();
-      const st = vec2(0).toVar();
-      If(a.x.greaterThanEqual(a.y).and(a.x.greaterThanEqual(a.z)), () => {
-        face.assign(d.x.greaterThan(0).select(0, 1));
-        st.assign(vec2(d.z.negate().mul(d.x.sign()), d.y.negate()).div(a.x));
-      })
-        .ElseIf(a.y.greaterThanEqual(a.z), () => {
-          face.assign(d.y.greaterThan(0).select(2, 3));
-          st.assign(vec2(d.x, d.z.mul(d.y.sign())).div(a.y));
-        })
-        .Else(() => {
-          face.assign(d.z.greaterThan(0).select(4, 5));
-          st.assign(vec2(d.x.mul(d.z.sign()), d.y.negate()).div(a.z));
-        });
-      return this.faces.sample(st.mul(0.5).add(0.5)).depth(probe.toFloat().max(0).mul(12).add(first).add(face)).level(level).rgb;
-    })();
-  }
-
-  /** Upload every probe's faces into one texture array on `device`, once, at the first compile. */
+  /** Upload every probe's faces into one texture array on `device`, once, at the first compile, and free their texels. */
   private upload(device: GPUDevice): void {
-    if (this.gpu) return;
-    const { size, levels } = this.probes.faces;
+    const { levels, size } = this;
+    if (!levels) return;
     const gpu = (this.gpu = device.createTexture({
       label: "@drawcall/mesh reflection probes",
       format: "rgba16float",
-      size: { width: size, height: size, depthOrArrayLayers: 12 * levels.length },
+      size: { width: size, height: size, depthOrArrayLayers: 12 * this.count },
       mipLevelCount: levels[0].length,
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     }));
@@ -165,6 +174,7 @@ export class ProbeSet {
         );
       }),
     );
+    this.levels = null;
     const wrapper = new ExternalTexture(gpu);
     wrapper.isArrayTexture = true;
     this.faces.value = wrapper;
@@ -175,3 +185,28 @@ export class ProbeSet {
     this.faces.value.dispose();
   }
 }
+
+/**
+ * Where on a cube face `direction` points, from 0 to 1, and which face, as WebGPU picks them for a cube texture, of a
+ * cubemap three captured, which mirrors x on WebGPU.
+ */
+const cubeFace = (direction: Node<"vec3">): Node<"vec3"> =>
+  Fn(() => {
+    const d = vec3(direction.x.negate(), direction.yz);
+    const a = d.abs();
+    const face = float(0).toVar();
+    const st = vec2(0).toVar();
+    If(a.x.greaterThanEqual(a.y).and(a.x.greaterThanEqual(a.z)), () => {
+      face.assign(d.x.greaterThan(0).select(0, 1));
+      st.assign(vec2(d.z.negate().mul(d.x.sign()), d.y.negate()).div(a.x));
+    })
+      .ElseIf(a.y.greaterThanEqual(a.z), () => {
+        face.assign(d.y.greaterThan(0).select(2, 3));
+        st.assign(vec2(d.x, d.z.mul(d.y.sign())).div(a.y));
+      })
+      .Else(() => {
+        face.assign(d.z.greaterThan(0).select(4, 5));
+        st.assign(vec2(d.x.mul(d.z.sign()), d.y.negate()).div(a.z));
+      });
+    return vec3(st.mul(0.5).add(0.5), face);
+  })();

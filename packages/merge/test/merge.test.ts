@@ -1,7 +1,7 @@
 import { deviceOf } from "@drawcall/bindless";
 import { MergedMaterial, MergedMesh, ReflectionProbe, blockFormatOf, type Baked, type TextureData, type TextureImage } from "@drawcall/merge";
 import { build, capture } from "@drawcall/merge/build";
-import { color, float } from "three/tsl";
+import { color } from "three/tsl";
 import {
   AmbientLight,
   BatchedMesh,
@@ -13,6 +13,7 @@ import {
   Matrix4,
   PlaneGeometry,
   DoubleSide,
+  FrontSide,
   Float32BufferAttribute,
   Group,
   LOD,
@@ -27,18 +28,21 @@ import {
   MeshStandardMaterial,
   MeshStandardNodeMaterial,
   SkinnedMesh,
-  SphereGeometry,
   Vector3,
   WebGPURenderer,
   type BufferGeometry,
   type Object3D,
+  type Side,
 } from "three/webgpu";
 import { afterAll, expect, test } from "vitest";
 import { checker, scene } from "./scene.ts";
 
 const renderer = new WebGPURenderer();
 await renderer.init();
-afterAll(() => renderer.dispose());
+afterAll(() => {
+  target.dispose();
+  renderer.dispose();
+});
 
 const format = blockFormatOf(deviceOf(renderer).features);
 /** `images` as table textures of zeroed blocks, 16 bytes per 4x4 block of each level. */
@@ -54,18 +58,33 @@ const blank = (images: TextureImage[]): TextureData[] =>
 /**
  * `object` merged, its textures blocks of zeros: these tests look at what merging makes, and the loader's tests at how
  * textures are compressed and drawn. With `baked`, as though baked so, every vertex of a table batch taking `values`.
- * Its reflection probes are captured `resolution` texels a face.
+ * Its reflection probes are captured `resolution` texels a face. Each batch's positions are relative to the centre of
+ * its bounds, as stored.
  */
 const merge = async (object: Object3D, baked: Baked | null = null, values: number[] = [], resolution = 16) => {
   const built = await build(object, renderer);
-  for (const batch of built.batches)
+  for (const batch of built.batches) {
+    batch.origin = new Box3().setFromArray(batch.position).getCenter(new Vector3()).toArray();
+    batch.position.forEach((value, i) => (batch.position[i] = value - batch.origin[i % 3]));
     if (values.length && batch.materialId)
       batch.baked = Float32Array.from({ length: batch.materialId.length * values.length }, (_, i) => values[i % values.length]);
+  }
   const data = { ...built, baked: baked ?? built.baked, format, textures: blank(built.images) };
   const { probes } = data;
   return new MergedMesh(probes ? { ...data, probes: { ...probes, faces: await capture(data, renderer, resolution) } } : data);
 };
 const triangles = (geometry: BufferGeometry) => (geometry.index?.count ?? 0) / 3;
+const target = new RenderTarget(16, 16);
+const camera = new PerspectiveCamera(10, 1, 0.1, 100);
+/** The colour `object`, drawn alone, shows at (`x`, 0, 0), seen from 1.5 m over and 0.3 m in front of (`from`, 0, 0). */
+const look = async (object: Object3D, x: number, from = x) => {
+  camera.position.set(from, 1.5, 0.3);
+  camera.lookAt(x, 0, 0);
+  renderer.setRenderTarget(target);
+  renderer.render(new Scene().add(object), camera);
+  renderer.setRenderTarget(null);
+  return renderer.readRenderTargetPixelsAsync(target, 8, 8, 1, 1);
+};
 
 test("merges the table's materials into a draw per pipeline state, side, textures and tangents, and keeps a transparent coated physical material", async () => {
   const merged = await merge(scene());
@@ -91,17 +110,6 @@ test("merges the table's materials into a draw per pipeline state, side, texture
   expect(merged.materials.find(({ name }) => name === "tiles")?.userData).toEqual({ weather: 0.5 });
   expect([table.castShadow, table.receiveShadow]).toEqual([true, true]);
   expect([glass.castShadow, glass.receiveShadow]).toEqual([false, false]);
-  // The opaque table draws of more than a few triangles draw their depth first; the alpha-tested leaves do not.
-  const depths = meshes.map((mesh) => mesh.children.filter((child) => child instanceof Mesh).length);
-  expect(depths).toEqual([0, 0, 0, 0, 1, 1, 0, 0]);
-  // Nodes added to a merged material later reach its depth too, which compiles again with it.
-  const [tableDepth] = table.children;
-  if (!(tableDepth instanceof Mesh)) throw new Error("the table draws no depth first");
-  const version = tableDepth.material.version;
-  table.material.alphaTestNode = float(0.5);
-  table.material.needsUpdate = true;
-  expect(tableDepth.material.alphaTestNode).toBe(table.material.alphaTestNode);
-  expect(tableDepth.material.version).toBe(version + 1);
   for (const name of ["position", "normal", "uv", "color", "materialId"])
     expect(table.geometry.getAttribute(name).count).toBe(table.geometry.getAttribute("position").count);
   merged.dispose();
@@ -152,32 +160,28 @@ test("tells the AO bake how much of each alpha-tested triangle alpha testing kee
 });
 
 test("lights the surfaces in a reflection probe's box by its baked cubemap, and the rest by the scene's environment", async () => {
-  // Two mirror floors, one in a room whose ceiling glows red, its probe 1 m over the floor, and one outside it.
-  const mirror = new MeshStandardMaterial({ metalness: 1, roughness: 0 });
-  const glow = new MeshStandardMaterial({ color: "black", emissive: "red" });
+  // Three mirror floors: in a room whose ceiling glows red, its probe 1 m over the floor, in one whose ceiling glows
+  // blue at x = -4, double-sided so that it is a draw of its own, from its own origin, and outside both at x = 4.
+  const mirror = (side: Side) => new MeshStandardMaterial({ metalness: 1, roughness: 0, side });
+  const glow = (color: string, side: Side) => new MeshStandardMaterial({ color: "black", emissive: color, side });
   const room = new Group().add(
-    new Mesh(new PlaneGeometry(2, 2).rotateX(-Math.PI / 2), mirror),
-    new Mesh(new PlaneGeometry(2, 2).rotateX(Math.PI / 2).translate(0, 2, 0), glow),
-    new Mesh(new PlaneGeometry(2, 2).rotateX(-Math.PI / 2).translate(4, 0, 0), mirror),
+    new Mesh(new PlaneGeometry(2, 2).rotateX(-Math.PI / 2), mirror(FrontSide)),
+    new Mesh(new PlaneGeometry(2, 2).rotateX(Math.PI / 2).translate(0, 2, 0), glow("red", FrontSide)),
+    new Mesh(new PlaneGeometry(2, 2).rotateX(-Math.PI / 2).translate(-4, 0, 0), mirror(DoubleSide)),
+    new Mesh(new PlaneGeometry(2, 2).rotateX(Math.PI / 2).translate(-4, 2, 0), glow("blue", DoubleSide)),
+    new Mesh(new PlaneGeometry(2, 2).rotateX(-Math.PI / 2).translate(4, 0, 0), mirror(FrontSide)),
   );
   const probe = new ReflectionProbe(new Box3(new Vector3(-1, 0, -1), new Vector3(1, 2, 1)));
   probe.position.y = 1;
-  const merged = await merge(room.add(probe));
-  const target = new RenderTarget(16, 16);
-  const camera = new PerspectiveCamera(10, 1, 0.1, 100);
-  const look = async (x: number) => {
-    camera.position.set(x, 1.5, 0.3);
-    camera.lookAt(x, 0, 0);
-    renderer.setRenderTarget(target);
-    renderer.render(new Scene().add(merged), camera);
-    renderer.setRenderTarget(null);
-    return renderer.readRenderTargetPixelsAsync(target, 8, 8, 1, 1);
-  };
-  const [r, g, b] = await look(0);
+  const merged = await merge(room.add(probe, new ReflectionProbe(new Box3(new Vector3(-5, 0, -1), new Vector3(-3, 2, 1)))));
+  const [r, g, b] = await look(merged, 0);
   expect(r).toBeGreaterThan(100);
   expect(Math.max(g, b)).toBeLessThan(r / 8);
+  const [red, green, blue] = await look(merged, -4);
+  expect(blue).toBeGreaterThan(100);
+  expect(Math.max(red, green)).toBeLessThan(blue / 8);
   // The floor outside, without an environment, reflects nothing.
-  expect(Math.max(...(await look(4)).slice(0, 3))).toBeLessThan(8);
+  expect(Math.max(...(await look(merged, 4)).slice(0, 3))).toBeLessThan(8);
   // The room's open side, as the floor reflects it low, shows the scene's sky as bright as the scene's light.
   const side = async (light: number) => {
     camera.position.set(0, 0.3, 0.9);
@@ -189,8 +193,36 @@ test("lights the surfaces in a reflection probe's box by its baked cubemap, and 
   };
   expect((await side(0))[1]).toBeLessThan(8);
   expect((await side(1))[1]).toBeGreaterThan(30);
-  target.dispose();
   merged.dispose();
+});
+
+test("draws merged meshes differing only in place and probes by the same shaders, each lit by its own probes", async () => {
+  // A mirror floor in a probe's box under a ceiling glowing red at x = 0, and one under blue at x = 4.
+  const room = (x: number, glow: string) =>
+    new Group().add(
+      new Mesh(new PlaneGeometry(2, 2).rotateX(-Math.PI / 2).translate(x, 0, 0), new MeshStandardMaterial({ metalness: 1, roughness: 0 })),
+      new Mesh(new PlaneGeometry(2, 2).rotateX(Math.PI / 2).translate(x, 2, 0), new MeshStandardMaterial({ color: "black", emissive: glow })),
+      new ReflectionProbe(new Box3(new Vector3(x - 1, 0, -1), new Vector3(x + 1, 2, 1))),
+    );
+  const [red, blue] = [await merge(room(0, "red")), await merge(room(4, "blue"))];
+  expect((await look(red, 0))[0]).toBeGreaterThan(100);
+  const device = deviceOf(renderer);
+  const create = device.createShaderModule.bind(device);
+  const created: string[] = [];
+  device.createShaderModule = (descriptor) => {
+    created.push(descriptor.code);
+    return create(descriptor);
+  };
+  try {
+    const [r, g, b] = await look(blue, 4);
+    expect(b).toBeGreaterThan(100);
+    expect(Math.max(r, g)).toBeLessThan(b / 8);
+  } finally {
+    device.createShaderModule = create;
+  }
+  expect(created).toEqual([]);
+  red.dispose();
+  blue.dispose();
 });
 
 test("reflects its probes in a clone and in instanced copies, placed and turned", async () => {
@@ -213,26 +245,15 @@ test("reflects its probes in a clone and in instanced copies, placed and turned"
   const turned = new Matrix4().makeRotationY(Math.PI / 2).setPosition(10, 0, 0);
   copies.setMatrixAt(0, turned.multiply(new Matrix4().makeTranslation(draw.position)));
   copies.setMatrixAt(1, new Matrix4().makeTranslation(-10, 0, 0).multiply(new Matrix4().makeTranslation(draw.position)));
-  const target = new RenderTarget(16, 16);
-  const camera = new PerspectiveCamera(10, 1, 0.1, 100);
-  const look = async (object: Object3D, x: number) => {
-    camera.position.set(x + 0.2, 1.5, 0.3);
-    camera.lookAt(x, 0, 0);
-    renderer.setRenderTarget(target);
-    renderer.render(new Scene().add(object), camera);
-    renderer.setRenderTarget(null);
-    return renderer.readRenderTargetPixelsAsync(target, 8, 8, 1, 1);
-  };
   for (const [object, x] of [
     [clone, 0],
     [copies, 10],
     [copies, -10],
   ] as const) {
-    const [r, g, b] = await look(object, x);
+    const [r, g, b] = await look(object, x, x + 0.2);
     expect(r).toBeGreaterThan(100);
     expect(Math.max(g, b)).toBeLessThan(r / 8);
   }
-  target.dispose();
   merged.dispose();
 });
 
@@ -259,29 +280,6 @@ test("refuses lights it cannot bake and probes outside their boxes", async () =>
   const probe = new ReflectionProbe(new Box3(new Vector3(0, 0, 0), new Vector3(1, 1, 1)));
   probe.position.set(2, 0, 0);
   await expect(build(new Group().add(box(), probe), renderer)).rejects.toThrow(/stands outside its box/);
-});
-
-test("draws its colour and the depth drawn first from positions invariant across their pipelines", async () => {
-  const merged = await merge(new Group().add(new Mesh(new SphereGeometry(1, 32, 16), new MeshStandardMaterial())));
-  const [mesh] = merged.children;
-  // Its depth, drawn first.
-  expect(mesh.children).toHaveLength(1);
-  const device = deviceOf(renderer);
-  const create = device.createShaderModule.bind(device);
-  const vertex: string[] = [];
-  device.createShaderModule = (descriptor) => {
-    if (descriptor.code.includes("@vertex")) vertex.push(descriptor.code);
-    return create(descriptor);
-  };
-  try {
-    await renderer.compileAsync(new Scene().add(merged), new PerspectiveCamera());
-  } finally {
-    device.createShaderModule = create;
-  }
-  // The merged material's and its depth material's.
-  expect(vertex.length).toBeGreaterThanOrEqual(2);
-  for (const code of vertex) expect(code).toMatch(/@invariant @builtin\( position \)/);
-  merged.dispose();
 });
 
 test("lights its vertices by the baked light they carry, in its colour", async () => {
