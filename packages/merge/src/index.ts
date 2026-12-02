@@ -5,6 +5,7 @@ export { unstorable } from "./unstorable.ts";
 export {
   blockFormatOf,
   channelsOf,
+  NO_PROBE,
   rebatch,
   type Baked,
   type BakeOutput,

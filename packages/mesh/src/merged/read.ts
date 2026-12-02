@@ -1,4 +1,4 @@
-import type { Baked, BakedMaps, DrawnBatch, MergedData, TextureHeader } from "@drawcall/merge";
+import { NO_PROBE, type Baked, type BakedMaps, type DrawnBatch, type MergedData, type TextureHeader } from "@drawcall/merge";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { DataUtils } from "three/webgpu";
 import { ATTRIBUTES, BAKED, EXTENSION, MESHOPT, type DecodeFile, type MergedGltf } from "./schema.ts";
@@ -106,6 +106,15 @@ function readBatch(json: MergedGltf, view: (index: number) => Uint8Array, mesh: 
       if (primitive.material === undefined) throw new Error("@drawcall/mesh: a stored table batch draws a primitive of no material");
       for (let i = start; i < start + triangles[p].count; i++) materialId[index[i]] = primitive.material;
     });
+  // Each vertex's probe, its primitive's.
+  const probed = mesh.primitives.some((primitive) => primitive.extensions);
+  const probe = probed ? new Uint16Array(position.length / 3).fill(NO_PROBE) : null;
+  if (probe)
+    mesh.primitives.forEach(({ extensions }, p) => {
+      if (!extensions) return;
+      const start = (triangles[p].byteOffset ?? 0) / 4;
+      for (let i = start; i < start + triangles[p].count; i++) probe[index[i]] = extensions[EXTENSION].probe;
+    });
   // A side's baked values: the one view of its light and AO accessors.
   const baked = (names: { light: string; ao: string }) => floats(values(names.light) ?? values(names.ao));
   return {
@@ -116,6 +125,7 @@ function readBatch(json: MergedGltf, view: (index: number) => Uint8Array, mesh: 
     uv: floats(values(ATTRIBUTES.uv.name)),
     color: values(ATTRIBUTES.color.name),
     materialId,
+    probe,
     bakedUv: shorts(values(BAKED.bakedUv)),
     bakedBackUv: shorts(values(BAKED.bakedBackUv)),
     baked: baked(BAKED.baked),

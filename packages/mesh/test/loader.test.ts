@@ -54,7 +54,7 @@ const triangles = (geometry: BufferGeometry) => (geometry.index?.count ?? 0) / 3
 const shape = (merged: MergedMesh) => ({
   materials: merged.materials,
   meshes: merged.children.map((child) =>
-    child instanceof Mesh ? [child.material.type, triangles(child.geometry), child.geometry.hasAttribute("bakedUv")] : [],
+    child instanceof Mesh ? [child.material.type, triangles(child.geometry), ...["bakedUv", "probe"].map((name) => child.geometry.hasAttribute(name))] : [],
   ),
   occluded: merged.occlusion !== null,
   lit: merged.irradiance !== null,

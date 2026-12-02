@@ -15,7 +15,7 @@ import { albedoOf, coverageOf, emissionOf } from "./coverage.ts";
 import { BatchBuilder } from "./batch.ts";
 import { TableBuilder, stateOf } from "./table.ts";
 import { inTable, plainJSON, unstorable } from "../unstorable.ts";
-import { partsOf } from "./parts.ts";
+import { partsOf, trianglesByProbe, trianglesOf } from "./parts.ts";
 
 export { capture } from "./capture.ts";
 
@@ -49,13 +49,12 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
       // three lights a normal map by a geometry's tangents where it has them: such parts draw in a batch that keeps
       // them.
       const tangents = material.normalMap !== null && part.geometry.getAttribute("tangent") !== undefined;
-      batch(`table ${JSON.stringify(state)} ${tangents}`, () => new BatchBuilder({ state }, tangents)).add(
-        part,
-        table.idOf(material, castShadow, receiveShadow),
-      );
+      const builder = batch(`table ${JSON.stringify(state)} ${tangents}`, () => new BatchBuilder({ state }, tangents));
+      const id = table.idOf(material, castShadow, receiveShadow);
+      for (const [probe, triangles] of trianglesByProbe(part, probes.boxes)) builder.add(part, id, triangles, probe);
     } else {
       const kept = () => ({ kept: keptJSON(material, part.name, batches.size), castShadow, receiveShadow });
-      batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept(), false)).add(part, 0);
+      batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept(), false)).add(part, 0, trianglesOf(part), null);
     }
   }
   const built = [...batches.values()].map((builder) => builder.build());

@@ -120,6 +120,9 @@ export interface BakeOutput {
  */
 export const channelsOf = ({ light, ao }: { light: boolean; ao: boolean }): number => (light ? 3 : 0) + (ao ? 4 : 0);
 
+/** A vertex's `probe` where its triangle lies in no probe's box. */
+export const NO_PROBE = 0xffff;
+
 /** A standard material as a table row and a glTF material hold it: its factors and the textures of its slots. */
 export interface StandardData {
   name: string;
@@ -210,6 +213,11 @@ export interface BatchData {
   color: Uint8Array | null;
   /** Each vertex's material ID, for table batches. */
   materialId: Uint16Array | null;
+  /**
+   * Each vertex's reflection probe, by its index into `Probes`, or `NO_PROBE`: its triangle's, which its vertices share;
+   * for table batches with a triangle in a probe's box.
+   */
+  probe: Uint16Array | null;
   /** Each vertex's place in the baked map, normalized: 0 to 65535 for 0 to 1, for table batches that sample it. */
   bakedUv: Uint16Array | null;
   /** Each vertex's place in the baked map for the back, normalized, for double-sided table batches with charts. */
@@ -250,6 +258,7 @@ export function rebatch(batch: BatchData, index: Uint32Array, from: ArrayLike<nu
     uv: batch.uv && gather(batch.uv, floats),
     color: batch.color && gather(batch.color, bytes),
     materialId: batch.materialId && gather(batch.materialId, shorts),
+    probe: batch.probe && gather(batch.probe, shorts),
     bakedUv: batch.bakedUv && gather(batch.bakedUv, shorts),
     bakedBackUv: batch.bakedBackUv && gather(batch.bakedBackUv, shorts),
     baked: batch.baked && gather(batch.baked, floats),

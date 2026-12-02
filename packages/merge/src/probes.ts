@@ -2,7 +2,7 @@ import { deviceOf } from "@drawcall/bindless";
 import {
   Fn,
   If,
-  Loop,
+  attribute,
   float,
   int,
   min,
@@ -18,7 +18,7 @@ import {
   vec3,
 } from "three/tsl";
 import { Box3, ExternalTexture, Object3D, Vector3, Vector4, type Node, type TextureNode, type UniformArrayNode } from "three/webgpu";
-import type { Probes } from "./data.ts";
+import { NO_PROBE, type Probes } from "./data.ts";
 import { meshToView } from "./material.ts";
 
 /**
@@ -54,31 +54,25 @@ type CapturedProbes = Probes & { faces: NonNullable<Probes["faces"]> };
  * scales by the scene's.
  */
 export interface ProbeLighting {
-  /** Whether the fragment's triangle took a probe, from one of its vertices in or near the probe's box. */
+  /** Whether the fragment's triangle lies in a probe's box. */
   inside: Node<"bool">;
   lamps: Node<"vec3">;
   sky: Node<"vec3">;
 }
 
 /**
- * How far past its box a vertex still takes a probe, as a share of the box's smallest side: the walls, floor and
- * ceiling of a room lie on its box, and its windows' frames and glass in the wall's thickness beyond it.
- */
-const MARGIN = 0.25;
-
-/**
  * The baked reflection probes of a merged mesh, as its materials light by them: each triangle inside a probe's box
  * reflects the probe's prefiltered cubemaps, along its view projected onto the box, so that reflections line up with
  * its walls. Every probe's faces are one texture array, twelve layers a probe, so that a shader binds one texture and
  * sampler however many probes there are, within the 16 a device without resource tables allows; their boxes are one
- * uniform array, which a shader loops over, so that its size does not depend on the number of probes, and merged meshes
- * with as many probes share their shaders. Positions and directions are in the merged mesh's space, as baked, so that
+ * uniform array, which a shader indexes by each vertex's probe, so that its size does not depend on the number of
+ * probes, and merged meshes with as many probes share their shaders. Positions and directions are in the merged mesh's space, as baked, so that
  * the mesh may move as a whole or be drawn as copies.
  */
 export class ProbeSet {
   private readonly faces: TextureNode = texture(new ExternalTexture());
   /**
-   * Per probe three vec4s: its box's low corner and margin, its high corner and the levels three's prefiltering makes,
+   * Per probe three vec4s: its box's low corner, its high corner and the levels three's prefiltering makes,
    * and where it captured from and the levels skipped of those, the last two the same for every probe.
    */
   private readonly probes: UniformArrayNode<"vec4">;
@@ -92,14 +86,10 @@ export class ProbeSet {
   constructor({ boxes, positions, faces: { size, skip, lods, levels } }: CapturedProbes) {
     this.count = boxes.length;
     this.probes = uniformArray(
-      boxes.flatMap((box, i) => [
-        new Vector4(box[0], box[1], box[2], MARGIN * Math.min(box[3] - box[0], box[4] - box[1], box[5] - box[2])),
-        new Vector4(box[3], box[4], box[5], lods),
-        new Vector4(...positions[i], skip),
-      ]),
+      boxes.flatMap((box, i) => [new Vector4(box[0], box[1], box[2], 0), new Vector4(box[3], box[4], box[5], lods), new Vector4(...positions[i], skip)]),
       "vec4",
     );
-    // One buffer per shader stage that every draw of the set binds, written once a render rather than for each draw.
+    // One buffer that every draw of the set binds, written once a render rather than for each draw.
     this.probes.setGroup(renderGroup);
     this.size = size;
     this.levels = levels;
@@ -111,25 +101,11 @@ export class ProbeSet {
    */
   lighting(origin: number[]): ProbeLighting {
     const { probes } = this;
-    // Where the point is in the merged mesh, from its geometry, which a placement of the mesh or of its copies leaves.
+    // Where the fragment is in the merged mesh, from its geometry, which a placement of the mesh or of its copies leaves.
     const position = positionGeometry.add(uniform(new Vector3().fromArray(origin)));
-    // The probe of the box nearest the vertex, if within its margin, or -1: a box that holds it is 0 away, and a window
-    // between two rooms takes the nearer's. Searched per vertex, as per fragment it costs more than the rest of the
-    // probe's lighting: a triangle takes one of its vertices' probe, unblended.
-    const probe = Fn(() => {
-      const found = int(-1).toVar();
-      const nearest = float(1e30).toVar();
-      Loop(this.count, ({ i }) => {
-        const [lower, upper] = [0, 1].map((k) => probes.element(i.mul(3).add(k)));
-        const away = lower.xyz.sub(position).max(position.sub(upper.xyz)).max(0).length();
-        If(away.lessThanEqual(lower.w).and(away.lessThan(nearest)), () => {
-          found.assign(i);
-          nearest.assign(away);
-        });
-      });
-      return found;
-    })().toVarying();
-    const inside = probe.greaterThanEqual(0);
+    // Its triangle's probe, of the box nearest the triangle's centre, as the merge chose it.
+    const probe = attribute<"uint">("probe", "uint").toInt();
+    const inside = probe.notEqual(NO_PROBE);
     // The probe's place in the arrays, the first's outside every box, whose light `inside` leaves out.
     const slot = inside.select(probe, int(0));
     const [lower, upper, capture] = [0, 1, 2].map((k) => probes.element(slot.mul(3).add(k)));

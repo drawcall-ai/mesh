@@ -196,6 +196,22 @@ test("lights the surfaces in a reflection probe's box by its baked cubemap, and 
   merged.dispose();
 });
 
+test("reflects in each triangle the probe of the box its centre lies in, of boxes that touch", async () => {
+  // One mirror floor under two rooms whose boxes meet at x = 1, its ceiling glowing red over the first and blue over the
+  // second: the floor's corners on the wall are as near one box as the other.
+  const glow = (color: string, x: number) =>
+    new Mesh(new PlaneGeometry(2, 2).rotateX(Math.PI / 2).translate(x, 2, 0), new MeshStandardMaterial({ color: "black", emissive: color }));
+  const floor = new Mesh(new PlaneGeometry(4, 2, 2, 1).rotateX(-Math.PI / 2).translate(1, 0, 0), new MeshStandardMaterial({ metalness: 1, roughness: 0 }));
+  const probes = [0, 2].map((x) => new ReflectionProbe(new Box3(new Vector3(x - 1, 0, -1), new Vector3(x + 1, 2, 1))));
+  const merged = await merge(new Group().add(floor, glow("red", 0), glow("blue", 2), ...probes));
+  const [red, blue] = [await look(merged, 0), await look(merged, 2)];
+  expect(red[0]).toBeGreaterThan(100);
+  expect(Math.max(red[1], red[2])).toBeLessThan(red[0] / 8);
+  expect(blue[2]).toBeGreaterThan(100);
+  expect(Math.max(blue[0], blue[1])).toBeLessThan(blue[2] / 8);
+  merged.dispose();
+});
+
 test("draws merged meshes differing only in place and probes by the same shaders, each lit by its own probes", async () => {
   // A mirror floor in a probe's box under a ceiling glowing red at x = 0, and one under blue at x = 4.
   const room = (x: number, glow: string) =>
