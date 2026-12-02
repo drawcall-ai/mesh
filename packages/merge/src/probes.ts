@@ -14,7 +14,6 @@ import {
   texture,
   uniform,
   uniformArray,
-  varying,
   vec2,
   vec3,
 } from "three/tsl";
@@ -50,19 +49,19 @@ export class ReflectionProbe extends Object3D {
 type CapturedProbes = Probes & { faces: NonNullable<Probes["faces"]> };
 
 /**
- * How a fragment takes the probes' light: the radiance its probe reflects at it, along its reflection as three bends it
+ * How a fragment takes the probes' light: the radiance its triangle's probe reflects at it, along its reflection as three bends it
  * toward the normal with roughness, that of the baked light and that of a sky of irradiance 1, which scales by the
  * scene's.
  */
 export interface ProbeLighting {
-  /** Whether the fragment lies in a probe's box. */
+  /** Whether the fragment's triangle took a probe, from one of its vertices in or near the probe's box. */
   inside: Node<"bool">;
   lamps: Node<"vec3">;
   sky: Node<"vec3">;
 }
 
 /**
- * How far past its box a surface still takes a probe, as a share of the box's smallest side: the walls, floor and
+ * How far past its box a vertex still takes a probe, as a share of the box's smallest side: the walls, floor and
  * ceiling of a room lie on its box, and its windows' frames and glass in the wall's thickness beyond it.
  */
 const MARGIN = 0.25;
@@ -117,21 +116,19 @@ export class ProbeSet {
     // The probe of the box nearest the vertex, if within its margin, or -1: a box that holds it is 0 away, and a window
     // between two rooms takes the nearer's. Searched per vertex, as per fragment it costs more than the rest of the
     // probe's lighting: a triangle takes one of its vertices' probe, unblended.
-    const probe = varying(
-      Fn(() => {
-        const found = int(-1).toVar();
-        const nearest = float(1e30).toVar();
-        Loop(this.count, ({ i }) => {
-          const [lower, upper] = [0, 1].map((k) => probes.element(i.mul(3).add(k)));
-          const away = lower.xyz.sub(position).max(position.sub(upper.xyz)).max(0).length();
-          If(away.lessThanEqual(lower.w).and(away.lessThan(nearest)), () => {
-            found.assign(i);
-            nearest.assign(away);
-          });
+    const probe = Fn(() => {
+      const found = int(-1).toVar();
+      const nearest = float(1e30).toVar();
+      Loop(this.count, ({ i }) => {
+        const [lower, upper] = [0, 1].map((k) => probes.element(i.mul(3).add(k)));
+        const away = lower.xyz.sub(position).max(position.sub(upper.xyz)).max(0).length();
+        If(away.lessThanEqual(lower.w).and(away.lessThan(nearest)), () => {
+          found.assign(i);
+          nearest.assign(away);
         });
-        return found;
-      })(),
-    );
+      });
+      return found;
+    })().toVarying();
     const inside = probe.greaterThanEqual(0);
     // The probe's place in the arrays, the first's outside every box, whose light `inside` leaves out.
     const slot = inside.select(probe, int(0));
