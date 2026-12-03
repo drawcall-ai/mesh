@@ -61,10 +61,14 @@ const probes = (mesh: Mesh) => {
   const found = Array.from({ length: index.count / 3 }, (_, t) => {
     const centre = new Vector3();
     for (let k = 0; k < 3; k++) centre.add(corner.fromBufferAttribute(position, index.getX(t * 3 + k)));
-    const at = centre.divideScalar(3).applyMatrix4(mesh.matrixWorld).toArray().map((v) => Math.round(v * 1000) / 1000 + 0);
-    return `${at} ${probe.getX(index.getX(t * 3))}`;
+    const at = centre
+      .divideScalar(3)
+      .applyMatrix4(mesh.matrixWorld)
+      .toArray()
+      .map((v) => Math.round(v * 1000) / 1000 + 0);
+    return [`${at}`, probe.getX(index.getX(t * 3))] as const;
   });
-  return found.sort();
+  return found.sort(([a], [b]) => a.localeCompare(b));
 };
 const shape = (merged: MergedMesh) => ({
   materials: merged.materials,
@@ -125,11 +129,15 @@ test("bakes the source's lights into a light map and its reflection probes into 
   const lit = () => {
     const lamp = new PointLight("white", 2, 0, 2);
     lamp.position.set(1, 1.5, 0);
-    const probes = [-2, 0].map((x) => new ReflectionProbe(new Box3(new Vector3(x, 0, -2), new Vector3(x + 2, 2, 2))));
-    return scene().add(lamp, ...probes);
+    const halves = [-2, 0].map((x) => new ReflectionProbe(new Box3(new Vector3(x, 0, -2), new Vector3(x + 2, 2, 2))));
+    return scene().add(lamp, ...halves);
   };
   const before = (await saved()).length;
   const baked = await new CachedMeshLoader().loadAsync({ source: inline(lit, "lit"), bake: { resolution: 32 } });
+  for (const mesh of baked.children) {
+    if (!(mesh instanceof Mesh)) continue;
+    expect(new Set(probes(mesh)?.map(([, probe]) => probe))).toEqual(new Set([0, 1]));
+  }
   const entries = await saved();
   // The JSON, the binary file, which holds the light map and the cubemaps, and the brick's map.
   expect(entries).toHaveLength(before + 3);
