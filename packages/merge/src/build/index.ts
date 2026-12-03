@@ -15,7 +15,8 @@ import { albedoOf, coverageOf, emissionOf } from "./coverage.ts";
 import { BatchBuilder } from "./batch.ts";
 import { TableBuilder, stateOf } from "./table.ts";
 import { inTable, plainJSON, unstorable } from "../unstorable.ts";
-import { partsOf, trianglesByProbe, trianglesOf } from "./parts.ts";
+import { partsOf, trianglesOf } from "./parts.ts";
+import { trianglesByProbe } from "./probes.ts";
 
 export { capture } from "./capture.ts";
 
