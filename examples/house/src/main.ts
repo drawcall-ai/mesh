@@ -24,8 +24,8 @@ import {
 } from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
-import { floorPlan } from "../public/suburban-house/floorplan.ts";
-import { house as variant } from "../public/suburban-house/model.ts";
+import { floorPlan } from "@drawcall/mesh-example-suburban-house/floorplan.ts";
+import { houseParams } from "@drawcall/mesh-example-suburban-house/params.ts";
 import { LAMP, LAWN, outside, rooms, weather } from "./house.ts";
 import { Daylight } from "./sky.ts";
 
@@ -51,7 +51,7 @@ const camera = new PerspectiveCamera(30, 1, 0.1, 380);
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
 // The rooms from the house's floor plan: the camera inside stands in the living room, looking at its front windows.
-const boxes = floorPlan(variant(0).params).rooms.map(({ kind, box }) => ({
+const boxes = floorPlan(houseParams(0)).rooms.map(({ kind, box }) => ({
   kind,
   box: new Box3(new Vector3(box.x0, box.y0, box.z0), new Vector3(box.x1, box.y1, box.z1)),
 }));

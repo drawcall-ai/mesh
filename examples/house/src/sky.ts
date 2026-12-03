@@ -13,7 +13,7 @@ import {
   type Node,
   type Renderer,
 } from "three/webgpu";
-import { SKY } from "../public/suburban-house/finishes.ts";
+import { SKY } from "@drawcall/mesh-example-suburban-house/finishes.ts";
 import { LAWN } from "./house.ts";
 
 // The house's day: one sky and sun at an hour, which light the outside as the scene's background, environment and

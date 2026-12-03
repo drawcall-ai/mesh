@@ -32,13 +32,11 @@ export interface HouseParams {
   seed: number;
 }
 
-export const HOUSE_VARIANTS = 10;
-
 export const wallThickness = 0.3;
 /** Wall height above the top floor's ceiling before the roof starts (knee wall). */
 const kneeWall = 0.35;
 
-/** House `variant` is 0-based, below `HOUSE_VARIANTS`. */
+/** The parameters of house `variant`, a whole number from 0. */
 export function houseParams(variant: number): HouseParams {
   const seed = variant + 1;
   const r = seedrandom(String(seed));
