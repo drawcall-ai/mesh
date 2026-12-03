@@ -1,4 +1,4 @@
-import type { Baked, BakedMaps, DrawnBatch, MergedData, TextureHeader } from "@drawcall/merge";
+import { NO_PROBE, type Baked, type BakedMaps, type DrawnBatch, type MergedData, type TextureHeader } from "@drawcall/merge";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { DataUtils } from "three/webgpu";
 import { ATTRIBUTES, BAKED, EXTENSION, MESHOPT, type DecodeFile, type MergedGltf } from "./schema.ts";
@@ -99,12 +99,18 @@ function readBatch(json: MergedGltf, view: (index: number) => Uint8Array, mesh: 
   const indexBytes = view(triangles[0].bufferView);
   if (!position || !normal) throw new Error("@drawcall/mesh: a stored batch has no geometry");
   const index = new Uint32Array(indexBytes.buffer, indexBytes.byteOffset, indexBytes.byteLength / 4);
+  // Each vertex's material ID and probe, its primitive's; only table batches have either.
+  const probes = mesh.primitives.map((primitive) => primitive.extensions?.[EXTENSION]?.probe ?? NO_PROBE);
   const materialId = "state" in material ? new Uint16Array(position.length / 3) : null;
+  const probe = probes.some((value) => value !== NO_PROBE) ? new Uint16Array(position.length / 3) : null;
   if (materialId)
-    mesh.primitives.forEach((primitive, p) => {
+    mesh.primitives.forEach(({ material: id }, p) => {
+      if (id === undefined) throw new Error("@drawcall/mesh: a stored table batch draws a primitive of no material");
       const start = (triangles[p].byteOffset ?? 0) / 4;
-      if (primitive.material === undefined) throw new Error("@drawcall/mesh: a stored table batch draws a primitive of no material");
-      for (let i = start; i < start + triangles[p].count; i++) materialId[index[i]] = primitive.material;
+      for (let i = start; i < start + triangles[p].count; i++) {
+        materialId[index[i]] = id;
+        if (probe) probe[index[i]] = probes[p];
+      }
     });
   // A side's baked values: the one view of its light and AO accessors.
   const baked = (names: { light: string; ao: string }) => floats(values(names.light) ?? values(names.ao));
@@ -116,6 +122,7 @@ function readBatch(json: MergedGltf, view: (index: number) => Uint8Array, mesh: 
     uv: floats(values(ATTRIBUTES.uv.name)),
     color: values(ATTRIBUTES.color.name),
     materialId,
+    probe,
     bakedUv: shorts(values(BAKED.bakedUv)),
     bakedBackUv: shorts(values(BAKED.bakedBackUv)),
     baked: baked(BAKED.baked),

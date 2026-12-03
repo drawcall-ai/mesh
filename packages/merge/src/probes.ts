@@ -2,7 +2,7 @@ import { deviceOf } from "@drawcall/bindless";
 import {
   Fn,
   If,
-  Loop,
+  attribute,
   float,
   int,
   min,
@@ -18,15 +18,15 @@ import {
   vec3,
 } from "three/tsl";
 import { Box3, ExternalTexture, Object3D, Vector3, Vector4, type Node, type TextureNode, type UniformArrayNode } from "three/webgpu";
-import type { Probes } from "./data.ts";
+import { NO_PROBE, type Probes } from "./data.ts";
 import { meshToView } from "./material.ts";
 
 /**
  * A reflection probe in a merge's source: a room's own environment, baked into a cubemap captured from the probe's
- * position, as the merged mesh stands lit by its baked light. Surfaces of the merged mesh inside its `box` reflect it,
- * projected onto the box so that reflections line up with the room's walls, rather than the scene's environment, which
- * lights the surfaces in no probe's box. It stands at the box's centre until moved: capture a room at eye height, away
- * from its lamps, whose light up close would show in every reflection of it.
+ * position, as the merged mesh stands lit by its baked light. Triangles of the merged mesh whose centre lies in or near
+ * its `box` reflect it, projected onto the box so that reflections line up with the room's walls, rather than the
+ * scene's environment, which lights the triangles that took no probe. It stands at the box's centre until moved:
+ * capture a room at eye height, away from its lamps, whose light up close would show in every reflection of it.
  */
 export class ReflectionProbe extends Object3D {
   readonly isReflectionProbe = true;
@@ -49,37 +49,31 @@ export class ReflectionProbe extends Object3D {
 type CapturedProbes = Probes & { faces: NonNullable<Probes["faces"]> };
 
 /**
- * How a fragment takes the probes' light: the radiance its probe reflects at it, along its reflection as three bends it
- * toward the normal with roughness, that of the baked light and that of a sky of irradiance 1, which scales by the
- * scene's.
+ * How a fragment takes the probes' light: the radiance its triangle's probe reflects at it, along its reflection as
+ * three bends it toward the normal with roughness, that of the baked light and that of a sky of irradiance 1, which
+ * scales by the scene's.
  */
 export interface ProbeLighting {
-  /** Whether the fragment lies in a probe's box. */
-  inside: Node<"bool">;
+  /** Whether the fragment's triangle took a probe. */
+  probed: Node<"bool">;
   lamps: Node<"vec3">;
   sky: Node<"vec3">;
 }
 
 /**
- * How far past its box a surface still takes a probe, as a share of the box's smallest side: the walls, floor and
- * ceiling of a room lie on its box, and its windows' frames and glass in the wall's thickness beyond it.
- */
-const MARGIN = 0.25;
-
-/**
- * The baked reflection probes of a merged mesh, as its materials light by them: each fragment inside a probe's box
+ * The baked reflection probes of a merged mesh, as its materials light by them: each triangle that took a probe
  * reflects the probe's prefiltered cubemaps, along its view projected onto the box, so that reflections line up with
  * its walls. Every probe's faces are one texture array, twelve layers a probe, so that a shader binds one texture and
  * sampler however many probes there are, within the 16 a device without resource tables allows; their boxes are one
- * uniform array, which a shader loops over, so that its size does not depend on the number of probes, and merged meshes
- * with as many probes share their shaders. Positions and directions are in the merged mesh's space, as baked, so that
- * the mesh may move as a whole or be drawn as copies.
+ * uniform array, which a shader indexes by each vertex's probe, so that its size does not depend on the number of
+ * probes, and merged meshes with as many probes share their shaders. Positions and directions are in the merged mesh's
+ * space, as baked, so that the mesh may move as a whole or be drawn as copies.
  */
 export class ProbeSet {
   private readonly faces: TextureNode = texture(new ExternalTexture());
   /**
-   * Per probe three vec4s: its box's low corner and margin, its high corner and the levels three's prefiltering makes,
-   * and where it captured from and the levels skipped of those, the last two the same for every probe.
+   * Per probe three vec4s: its box's low corner and padding, its high corner and the levels three's prefiltering
+   * makes, and where it captured from and the levels skipped of those, the last two the same for every probe.
    */
   private readonly probes: UniformArrayNode<"vec4">;
   private readonly count: number;
@@ -92,11 +86,7 @@ export class ProbeSet {
   constructor({ boxes, positions, faces: { size, skip, lods, levels } }: CapturedProbes) {
     this.count = boxes.length;
     this.probes = uniformArray(
-      boxes.flatMap((box, i) => [
-        new Vector4(box[0], box[1], box[2], MARGIN * Math.min(box[3] - box[0], box[4] - box[1], box[5] - box[2])),
-        new Vector4(box[3], box[4], box[5], lods),
-        new Vector4(...positions[i], skip),
-      ]),
+      boxes.flatMap((box, i) => [new Vector4(box[0], box[1], box[2], 0), new Vector4(box[3], box[4], box[5], lods), new Vector4(...positions[i], skip)]),
       "vec4",
     );
     // One buffer that every draw of the set binds, written once a render rather than for each draw.
@@ -113,24 +103,11 @@ export class ProbeSet {
     const { probes } = this;
     // Where the fragment is in the merged mesh, from its geometry, which a placement of the mesh or of its copies leaves.
     const position = positionGeometry.add(uniform(new Vector3().fromArray(origin)));
-    // The probe of the box nearest the fragment, if within its margin, or -1: a box that holds it is 0 away, and a
-    // window between two rooms takes the nearer's.
-    const probe = Fn(() => {
-      const found = int(-1).toVar();
-      const nearest = float(1e30).toVar();
-      Loop(this.count, ({ i }) => {
-        const [lower, upper] = [0, 1].map((k) => probes.element(i.mul(3).add(k)));
-        const away = lower.xyz.sub(position).max(position.sub(upper.xyz)).max(0).length();
-        If(away.lessThanEqual(lower.w).and(away.lessThan(nearest)), () => {
-          found.assign(i);
-          nearest.assign(away);
-        });
-      });
-      return found;
-    })();
-    const inside = probe.greaterThanEqual(0);
-    // The probe's place in the arrays, the first's outside every box, whose light `inside` leaves out.
-    const slot = inside.select(probe, int(0));
+    // Its triangle's probe, of the box nearest the triangle's centre, as the merge chose it.
+    const probe = attribute<"uint">("probe", "uint").toInt();
+    const probed = probe.notEqual(NO_PROBE);
+    // The probe's place in the arrays, the first's for a triangle that took none, whose light `probed` leaves out.
+    const slot = probed.select(probe, int(0));
     const [lower, upper, capture] = [0, 1, 2].map((k) => probes.element(slot.mul(3).add(k)));
     const [low, high, from] = [lower.xyz, upper.xyz, capture.xyz];
     const reflected = meshToView
@@ -149,7 +126,7 @@ export class ProbeSet {
         this.upload(deviceOf(builder.renderer));
         return this.faces.sample(face.xy).depth(slot.mul(12).add(first).toFloat().add(face.z)).level(level).rgb;
       })();
-    return { inside, lamps: sample(0), sky: sample(6) };
+    return { probed, lamps: sample(0), sky: sample(6) };
   }
 
   /** Upload every probe's faces into one texture array on `device`, once, at the first compile, and free their texels. */

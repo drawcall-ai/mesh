@@ -16,6 +16,7 @@ function batchOf(geometry: BufferGeometry, id: number, transparent = false, side
     uv: array("uv"),
     color: null,
     materialId: new Uint16Array(count).fill(id),
+    probe: null,
     bakedUv: null,
     bakedBackUv: null,
     baked: null,

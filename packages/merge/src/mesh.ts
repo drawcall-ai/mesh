@@ -115,7 +115,7 @@ export class MergedMesh extends Group {
             ao: receives ? occlusion : null,
             bent: receives ? bent : null,
             light: receives ? irradiance : null,
-            probes: probes?.lighting(batch.origin) ?? null,
+            probes: probes && batch.probe ? probes.lighting(batch.origin) : null,
           }),
         );
         mesh.position.fromArray(batch.origin);
@@ -178,14 +178,14 @@ export class MergedMesh extends Group {
 /**
  * The geometry of `batch` as drawn, in the fewest bytes per vertex that keep what it draws: normals and tangents in a
  * byte per component. Attributes of one type share a buffer, so that a batch with everything binds 8 vertex buffers,
- * WebGPU's least limit: position, normal and tangent, uv, colour, material, both places in the baked map, and the
- * baked values of each side.
+ * WebGPU's least limit: position, normal and tangent, uv, colour, material and probe, both places in the baked map,
+ * and the baked values of each side.
  */
 function geometryOf(batch: DrawnBatch, baked: MergedData["baked"]): BufferGeometry {
   // Indices in two bytes where they fit.
   const index = batch.position.length / 3 <= 65536 ? Uint16Array.from(batch.index) : batch.index;
   const geometry = new BufferGeometry().setIndex(new BufferAttribute(index, 1));
-  const { position, normal, tangent, uv, color, materialId, bakedUv, bakedBackUv } = batch;
+  const { position, normal, tangent, uv, color, materialId, probe, bakedUv, bakedBackUv } = batch;
   const vertices = position.length / 3;
   geometry.setAttribute("position", new BufferAttribute(position, 3));
   // Four signed bytes a vertex for the normal, which normals as built are packed into, and four for the tangent.
@@ -204,8 +204,18 @@ function geometryOf(batch: DrawnBatch, baked: MergedData["baked"]): BufferGeomet
   if (tangent) geometry.setAttribute("tangent", new InterleavedBufferAttribute(packed, 4, 4, true));
   if (uv) geometry.setAttribute("uv", new BufferAttribute(uv, 2));
   if (color) geometry.setAttribute("color", new BufferAttribute(color, 4, true));
-  // A uint32 per vertex, as vertex formats have no single uint16.
-  if (materialId) geometry.setAttribute("materialId", new BufferAttribute(Uint32Array.from(materialId), 1));
+  // A uint32 per vertex, as vertex formats have no single uint16, with its probe beside it where it has one.
+  if (materialId) {
+    const stride = probe ? 2 : 1;
+    const ids = new Uint32Array(vertices * stride);
+    for (let v = 0; v < vertices; v++) {
+      ids[stride * v] = materialId[v];
+      if (probe) ids[stride * v + 1] = probe[v];
+    }
+    const buffer = new InterleavedBuffer(ids, stride);
+    geometry.setAttribute("materialId", new InterleavedBufferAttribute(buffer, 1, 0));
+    if (probe) geometry.setAttribute("probe", new InterleavedBufferAttribute(buffer, 1, 1));
+  }
   if (bakedUv) {
     const places = bakedBackUv ? new Uint16Array(vertices * 4) : bakedUv;
     if (bakedBackUv) for (let v = 0; v < vertices; v++) places.set([bakedUv[2 * v], bakedUv[2 * v + 1], bakedBackUv[2 * v], bakedBackUv[2 * v + 1]], 4 * v);

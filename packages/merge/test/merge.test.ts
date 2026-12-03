@@ -159,7 +159,7 @@ test("tells the AO bake how much of each alpha-tested triangle alpha testing kee
   for (const share of cut) for (const kept of share) expect(kept).toBeCloseTo(0.5, 1);
 });
 
-test("lights the surfaces in a reflection probe's box by its baked cubemap, and the rest by the scene's environment", async () => {
+test("lights the triangles whose centre lies in a reflection probe's box by its baked cubemap, and the rest by the scene's environment", async () => {
   // Three mirror floors: in a room whose ceiling glows red, its probe 1 m over the floor, in one whose ceiling glows
   // blue at x = -4, double-sided so that it is a draw of its own, from its own origin, and outside both at x = 4.
   const mirror = (side: Side) => new MeshStandardMaterial({ metalness: 1, roughness: 0, side });
@@ -193,6 +193,22 @@ test("lights the surfaces in a reflection probe's box by its baked cubemap, and 
   };
   expect((await side(0))[1]).toBeLessThan(8);
   expect((await side(1))[1]).toBeGreaterThan(30);
+  merged.dispose();
+});
+
+test("reflects in each triangle the probe of the box its centre lies in, of boxes that touch", async () => {
+  // One mirror floor under two rooms whose boxes meet at x = 1, its ceiling glowing red over the first and blue over the
+  // second: the floor's corners on the wall are as near one box as the other.
+  const glow = (color: string, x: number) =>
+    new Mesh(new PlaneGeometry(2, 2).rotateX(Math.PI / 2).translate(x, 2, 0), new MeshStandardMaterial({ color: "black", emissive: color }));
+  const floor = new Mesh(new PlaneGeometry(4, 2, 2, 1).rotateX(-Math.PI / 2).translate(1, 0, 0), new MeshStandardMaterial({ metalness: 1, roughness: 0 }));
+  const probes = [0, 2].map((x) => new ReflectionProbe(new Box3(new Vector3(x - 1, 0, -1), new Vector3(x + 1, 2, 1))));
+  const merged = await merge(new Group().add(floor, glow("red", 0), glow("blue", 2), ...probes));
+  const [red, blue] = [await look(merged, 0), await look(merged, 2)];
+  expect(red[0]).toBeGreaterThan(100);
+  expect(Math.max(red[1], red[2])).toBeLessThan(red[0] / 8);
+  expect(blue[2]).toBeGreaterThan(100);
+  expect(Math.max(blue[0], blue[1])).toBeLessThan(blue[2] / 8);
   merged.dispose();
 });
 
@@ -314,7 +330,13 @@ test("binds at most the 8 vertex buffers WebGPU allows, whatever a batch carries
   const vertices = batch.position.length / 3;
   // Red light and open sky at every vertex, front and back, over a map they override.
   const values = Float32Array.from({ length: vertices * 7 }, (_, i) => [1, 0, 0, 1, 0, 0, 0][i % 7]);
-  Object.assign(batch, { baked: values, bakedBack: values.slice(), bakedUv: new Uint16Array(vertices * 2), bakedBackUv: new Uint16Array(vertices * 2) });
+  Object.assign(batch, {
+    baked: values,
+    bakedBack: values.slice(),
+    bakedUv: new Uint16Array(vertices * 2),
+    bakedBackUv: new Uint16Array(vertices * 2),
+    probe: new Uint16Array(vertices),
+  });
   const maps = { width: 4, height: 4, light: new Uint32Array(16), occlusion: new Uint16Array(16), bent: null };
   const merged = new MergedMesh({ ...built, baked: { light: true, ao: true, maps }, format, textures: blank(built.images) });
   const mesh = merged.children.find((child) => child instanceof Mesh && child.material instanceof MergedMaterial);

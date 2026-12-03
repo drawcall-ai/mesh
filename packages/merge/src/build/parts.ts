@@ -140,5 +140,8 @@ function lightOf(light: PointLight | SpotLight): LightData {
   };
 }
 
+/** The first index (or vertex) of each of `part`'s triangles. */
+export const trianglesOf = ({ start, count }: Part): number[] => Array.from({ length: Math.floor(count / 3) }, (_, t) => start + 3 * t);
+
 /** Whether `node` is a reflection probe, of whichever copy of this package the source imported it from. */
 const isProbe = (node: Object3D): node is ReflectionProbe => Reflect.get(node, "isReflectionProbe") === true;

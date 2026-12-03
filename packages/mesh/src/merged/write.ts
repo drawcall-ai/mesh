@@ -1,4 +1,4 @@
-import { rebatch, type BakedMaps, type BatchData, type BuiltData } from "@drawcall/merge";
+import { NO_PROBE, rebatch, type BakedMaps, type BatchData, type BuiltData } from "@drawcall/merge";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { MeshoptEncoder } from "meshoptimizer/encoder";
 import { gzipSync } from "node:zlib";
@@ -105,7 +105,10 @@ async function encodeHalves(texels: Uint16Array, width: number, height: number, 
   return encodeFile(image, width, height * 2, "exact");
 }
 
-/** `batch` as a node and mesh: a primitive per material of its table, or one of no glTF material for a kept one. */
+/**
+ * `batch` as a node and mesh: a primitive per material of its table and reflection probe, or one of no glTF material
+ * for a kept one.
+ */
 function writeBatch(writer: GltfWriter, unordered: BatchData): void {
   const { batch, ranges } = grouped(unordered);
   const vertices = batch.position.length / 3;
@@ -126,7 +129,12 @@ function writeBatch(writer: GltfWriter, unordered: BatchData): void {
   for (const side of ["baked", "bakedBack"] as const) Object.assign(attributes, bakedAttributes(writer, batch[side], vertices, BAKED[side]));
   const material = batch.material;
   const indices = writer.indices(batch.index, ranges);
-  const primitives = ranges.map(({ material: row }, i) => ({ attributes, indices: indices[i], ...("state" in material && { material: row }) }));
+  const primitives = ranges.map(({ material: row, probe }, i) => ({
+    attributes,
+    indices: indices[i],
+    ...("state" in material && { material: row }),
+    ...(probe !== NO_PROBE && { extensions: { [EXTENSION]: { probe } } }),
+  }));
   writer.node({ primitives, extensions: { [EXTENSION]: material } }, centre);
 }
 
@@ -148,27 +156,28 @@ function bakedAttributes(writer: GltfWriter, values: Float32Array | null, vertic
 }
 
 /**
- * `batch` with its triangles grouped by material, in the order of their IDs, and each group's in the order a GPU's
- * vertex cache reuses most, its vertices in the order they are first drawn, those it draws only: meshoptimizer's codecs
- * store such a batch in fewer bytes. A material's vertices are its own, so each group is reordered alone.
+ * `batch` with its triangles grouped by material and reflection probe, in the order of their IDs, and each group's in
+ * the order a GPU's vertex cache reuses most, its vertices in the order they are first drawn, those it draws only:
+ * meshoptimizer's codecs store such a batch in fewer bytes. A group's vertices are its own, so each is reordered alone.
  */
-function grouped(batch: BatchData): { batch: BatchData; ranges: { material: number; start: number; count: number }[] } {
-  const ids = batch.materialId;
+function grouped(batch: BatchData): { batch: BatchData; ranges: { material: number; probe: number; start: number; count: number }[] } {
+  const { materialId: ids, probe: probes } = batch;
   const triangles = batch.index.length / 3;
-  const groups = new Map<number, number[]>();
+  const groups = new Map<string, { material: number; probe: number; triangles: number[] }>();
   for (let t = 0; t < triangles; t++) {
-    const id = ids ? ids[batch.index[3 * t]] : 0;
-    let group = groups.get(id);
-    if (!group) groups.set(id, (group = []));
-    group.push(t);
+    const vertex = batch.index[3 * t];
+    const [material, probe] = [ids?.[vertex] ?? 0, probes?.[vertex] ?? NO_PROBE];
+    let group = groups.get(`${material} ${probe}`);
+    if (!group) groups.set(`${material} ${probe}`, (group = { material, probe, triangles: [] }));
+    group.triangles.push(t);
   }
   const index = new Uint32Array(batch.index.length);
   const from: number[] = [];
-  const ranges: { material: number; start: number; count: number }[] = [];
+  const ranges: { material: number; probe: number; start: number; count: number }[] = [];
   let start = 0;
-  for (const [material, group] of [...groups].sort(([a], [b]) => a - b)) {
-    const source = new Uint32Array(group.length * 3);
-    group.forEach((t, i) => source.set(batch.index.subarray(3 * t, 3 * t + 3), 3 * i));
+  for (const group of [...groups.values()].sort((a, b) => a.material - b.material || a.probe - b.probe)) {
+    const source = new Uint32Array(group.triangles.length * 3);
+    group.triangles.forEach((t, i) => source.set(batch.index.subarray(3 * t, 3 * t + 3), 3 * i));
     const local = source.slice();
     const [remap, count] = MeshoptEncoder.reorderMesh(local, true, true);
     const offset = from.length;
@@ -178,7 +187,7 @@ function grouped(batch: BatchData): { batch: BatchData; ranges: { material: numb
       local.map((v) => v + offset),
       start,
     );
-    ranges.push({ material, start, count: local.length });
+    ranges.push({ material: group.material, probe: group.probe, start, count: local.length });
     start += local.length;
   }
   return { batch: rebatch(batch, index, from), ranges };

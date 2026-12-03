@@ -1,5 +1,5 @@
 import { Matrix3, Vector3 } from "three/webgpu";
-import type { BatchData, BatchMaterial } from "../data.ts";
+import { NO_PROBE, type BatchData, type BatchMaterial } from "../data.ts";
 import type { Part } from "./parts.ts";
 
 /** A batch's geometry as it grows, part by part. */
@@ -10,6 +10,7 @@ export class BatchBuilder {
   private readonly uv: number[] = [];
   private readonly color: number[] = [];
   private readonly materialId: number[] = [];
+  private readonly probe: number[] = [];
   private readonly index: number[] = [];
   private colored = false;
 
@@ -35,6 +36,7 @@ export class BatchBuilder {
       uv: textured ? new Float32Array(this.uv) : null,
       color: this.colored ? Uint8Array.from(this.color, (v) => Math.round(v * 255)) : null,
       materialId: this.table ? new Uint16Array(this.materialId) : null,
+      probe: this.probe.some((probe) => probe !== NO_PROBE) ? new Uint16Array(this.probe) : null,
       bakedUv: null,
       bakedBackUv: null,
       baked: null,
@@ -44,8 +46,11 @@ export class BatchBuilder {
     };
   }
 
-  /** Add `part` in world space, its vertices of material `id`. */
-  add(part: Part, id: number): void {
+  /**
+   * Add `part`'s `triangles`, by their first index, in world space, their vertices of material `id` and, in a table
+   * batch, of reflection probe `probe`, if any.
+   */
+  add(part: Part, id: number, triangles: number[], probe = NO_PROBE): void {
     const { geometry, matrix } = part;
     const position = geometry.getAttribute("position");
     // Unlit materials read no normals; lit ones without them three lights as facing up, which merging would not keep.
@@ -60,7 +65,8 @@ export class BatchBuilder {
     const flip = matrix.determinant() < 0;
     const base = this.position.length / 3;
     const v = new Vector3();
-    // Only the vertices the range uses, each once, in the order the range first uses them.
+    // Only the vertices the triangles use, each once, in the order they first use them: vertices of their own, so that
+    // triangles of different probes share none.
     const remap = new Map<number, number>();
     const vertex = (source: number): number => {
       let target = remap.get(source);
@@ -76,6 +82,7 @@ export class BatchBuilder {
       if (this.table) {
         this.uv.push(uv ? uv.getX(source) : 0, uv ? uv.getY(source) : 0);
         this.materialId.push(id);
+        this.probe.push(probe);
       }
       // three multiplies colour and opacity by a vertex colour's four components, or by its three and 1.
       const rgba = [color?.getX(source) ?? 1, color?.getY(source) ?? 1, color?.getZ(source) ?? 1, color && color.itemSize === 4 ? color.getW(source) : 1];
@@ -85,7 +92,7 @@ export class BatchBuilder {
     };
     if (color) this.colored = true;
     const index = geometry.index;
-    for (let i = part.start; i + 2 < part.start + part.count; i += 3) {
+    for (const i of triangles) {
       const [a, b, c] = [i, i + 1, i + 2].map((j) => vertex(index ? index.getX(j) : j));
       this.index.push(...(flip ? [a, c, b] : [a, b, c]));
     }
