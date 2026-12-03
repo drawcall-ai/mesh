@@ -354,7 +354,7 @@ class BakedLighting extends PhysicalLightingModel {
     if (probes) {
       const [radiance, environment, ambient] = ["radiance", "iblIrradiance", "irradiance"].map((name) => contextNode(builder, "vec3", name));
       reflected.assign(probes.lamps.add(probes.sky.mul(environment.add(ambient))));
-      radiance.assign(select(probes.inside, vec3(0), radiance));
+      radiance.assign(select(probes.probed, vec3(0), radiance));
     }
     super.indirect(builder);
     const { dfg, singleScatteringDielectric, multiScatteringDielectric } = this;
@@ -363,7 +363,7 @@ class BakedLighting extends PhysicalLightingModel {
     if (probes) {
       // three's single scattering of a reflection, of the dielectric's and the metal's colour by metalness.
       const scattered = mix(specularColor, diffuseColor.rgb, metalness).mul(dfg.x).add(specularF90.mul(dfg.y));
-      contextNode(builder, "vec3", "reflectedLight", "indirectSpecular").addAssign(select(probes.inside, reflected.mul(scattered), vec3(0)));
+      contextNode(builder, "vec3", "reflectedLight", "indirectSpecular").addAssign(select(probes.probed, reflected.mul(scattered), vec3(0)));
     }
     if (light) {
       const diffuse = light.mul(diffuseContribution).mul(singleScatteringDielectric.add(multiScatteringDielectric).oneMinus()).div(Math.PI);

@@ -99,22 +99,19 @@ function readBatch(json: MergedGltf, view: (index: number) => Uint8Array, mesh: 
   const indexBytes = view(triangles[0].bufferView);
   if (!position || !normal) throw new Error("@drawcall/mesh: a stored batch has no geometry");
   const index = new Uint32Array(indexBytes.buffer, indexBytes.byteOffset, indexBytes.byteLength / 4);
-  const materialId = "state" in material ? new Uint16Array(position.length / 3) : null;
-  if (materialId)
-    mesh.primitives.forEach((primitive, p) => {
-      const start = (triangles[p].byteOffset ?? 0) / 4;
-      if (primitive.material === undefined) throw new Error("@drawcall/mesh: a stored table batch draws a primitive of no material");
-      for (let i = start; i < start + triangles[p].count; i++) materialId[index[i]] = primitive.material;
-    });
-  // Each vertex's probe, its primitive's.
+  // Each vertex's material ID and probe, its primitive's.
   const probes = mesh.primitives.map((primitive) => primitive.extensions?.[EXTENSION]?.probe);
+  const materialId = "state" in material ? new Uint16Array(position.length / 3) : null;
   const probe = probes.some((p) => p !== undefined) ? new Uint16Array(position.length / 3).fill(NO_PROBE) : null;
-  if (probe)
-    probes.forEach((value, p) => {
-      if (value === undefined) return;
-      const start = (triangles[p].byteOffset ?? 0) / 4;
-      for (let i = start; i < start + triangles[p].count; i++) probe[index[i]] = value;
-    });
+  mesh.primitives.forEach((primitive, p) => {
+    const id = materialId ? primitive.material : 0;
+    if (id === undefined) throw new Error("@drawcall/mesh: a stored table batch draws a primitive of no material");
+    const start = (triangles[p].byteOffset ?? 0) / 4;
+    for (let i = start; i < start + triangles[p].count; i++) {
+      if (materialId) materialId[index[i]] = id;
+      if (probe) probe[index[i]] = probes[p] ?? NO_PROBE;
+    }
+  });
   // A side's baked values: the one view of its light and AO accessors.
   const baked = (names: { light: string; ao: string }) => floats(values(names.light) ?? values(names.ao));
   return {

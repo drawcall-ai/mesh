@@ -55,7 +55,7 @@ type CapturedProbes = Probes & { faces: NonNullable<Probes["faces"]> };
  */
 export interface ProbeLighting {
   /** Whether the fragment's triangle took a probe. */
-  inside: Node<"bool">;
+  probed: Node<"bool">;
   lamps: Node<"vec3">;
   sky: Node<"vec3">;
 }
@@ -105,9 +105,9 @@ export class ProbeSet {
     const position = positionGeometry.add(uniform(new Vector3().fromArray(origin)));
     // Its triangle's probe, of the box nearest the triangle's centre, as the merge chose it.
     const probe = attribute<"uint">("probe", "uint").toInt();
-    const inside = probe.notEqual(NO_PROBE);
-    // The probe's place in the arrays, the first's for a triangle that took none, whose light `inside` leaves out.
-    const slot = inside.select(probe, int(0));
+    const probed = probe.notEqual(NO_PROBE);
+    // The probe's place in the arrays, the first's for a triangle that took none, whose light `probed` leaves out.
+    const slot = probed.select(probe, int(0));
     const [lower, upper, capture] = [0, 1, 2].map((k) => probes.element(slot.mul(3).add(k)));
     const [low, high, from] = [lower.xyz, upper.xyz, capture.xyz];
     const reflected = meshToView
@@ -126,7 +126,7 @@ export class ProbeSet {
         this.upload(deviceOf(builder.renderer));
         return this.faces.sample(face.xy).depth(slot.mul(12).add(first).toFloat().add(face.z)).level(level).rgb;
       })();
-    return { inside, lamps: sample(0), sky: sample(6) };
+    return { probed, lamps: sample(0), sky: sample(6) };
   }
 
   /** Upload every probe's faces into one texture array on `device`, once, at the first compile, and free their texels. */
