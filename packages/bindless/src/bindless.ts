@@ -40,7 +40,7 @@ export interface BindlessTextures {
 }
 
 /**
- * A WebGPU device with every feature its adapter has, and the most textures per shader, for
+ * A WebGPU device with every feature its adapter has, and the most textures and storage buffers per shader, for
  * `new WebGPURenderer({ device })`: three requests only the features it knows, which resource tables are not yet.
  * Where the adapter has resource tables, the device gets one, which its bindless textures then use, and every pipeline
  * it makes needs: render bundles, which take no table, cannot draw on it, with or without bindless textures.
@@ -50,9 +50,15 @@ export async function bindlessDevice(options?: GPURequestAdapterOptions): Promis
   if (!adapter) throw new Error("@drawcall/mesh: this browser has no WebGPU adapter");
   // The adapter's features are feature names, which @webgpu/types types as strings.
   const requiredFeatures = [...adapter.features] as GPUFeatureName[];
-  // All the textures and samplers the adapter lets a shader bind, which texture arrays spend one each of.
-  const { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } = adapter.limits;
-  const device = await adapter.requestDevice({ requiredFeatures, requiredLimits: { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage } });
+  // All the textures and samplers the adapter lets a shader bind, which texture arrays spend one each of, and all its
+  // storage buffers, of which a resource table takes one in every pipeline: a pipeline binding the default 8 of its own
+  // needs 9. The vertex and fragment stages' own limits follow, as the adapter's features include
+  // core-features-and-limits.
+  const { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage, maxStorageBuffersPerShaderStage } = adapter.limits;
+  const device = await adapter.requestDevice({
+    requiredFeatures,
+    requiredLimits: { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage, maxStorageBuffersPerShaderStage },
+  });
   attachTable(device);
   return device;
 }

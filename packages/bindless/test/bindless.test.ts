@@ -1,5 +1,5 @@
 import { bindless, bindlessDevice, deviceOf } from "@drawcall/bindless";
-import { Fn, screenCoordinate, uint, uniform, uniformArray, vec2, vec4 } from "three/tsl";
+import { Fn, instancedArray, screenCoordinate, uint, uniform, uniformArray, vec2, vec4 } from "three/tsl";
 import {
   CompressedTexture,
   Mesh,
@@ -271,6 +271,15 @@ for (const tables of [false, true]) {
     });
   });
 }
+
+test.skipIf(noTables)("runs a compute shader binding 8 storage buffers of its own beside a resource table", async () => {
+  const made = await renderer(true);
+  const buffers = Array.from({ length: 8 }, () => instancedArray(1, "uint"));
+  made.compute(Fn(() => buffers.forEach((buffer, i) => buffer.element(0).assign(i)))().compute(1));
+  // Read back, as the pipeline's validation error would only be reported after end() checked.
+  expect(new Uint32Array(await made.getArrayBufferAsync(buffers[7].value))[0]).toBe(7);
+  await end(made);
+});
 
 test("texture arrays refuse a texture that needs more arrays than a shader may sample", async () => {
   const made = await renderer();
