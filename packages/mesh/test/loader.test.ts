@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { NO_PROBE } from "@drawcall/merge";
 import { CachedMeshLoader, MergedMaterial, ReflectionProbe, type MergedMesh } from "@drawcall/mesh";
 import {
   Box3,
@@ -125,19 +126,17 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
 });
 
 test("bakes the source's lights into a light map and its reflection probes into cubemaps, and reads them back", async () => {
-  /** The scene lit by a lamp, with a probe over each half, so that the ground's and the box's triangles take both. */
+  /** The scene lit by a lamp, with a probe over each back quarter: the box's triangles take both, the ground's front one neither. */
   const lit = () => {
     const lamp = new PointLight("white", 2, 0, 2);
     lamp.position.set(1, 1.5, 0);
-    const halves = [-2, 0].map((x) => new ReflectionProbe(new Box3(new Vector3(x, 0, -2), new Vector3(x + 2, 2, 2))));
-    return scene().add(lamp, ...halves);
+    const quarters = [-2, 0].map((x) => new ReflectionProbe(new Box3(new Vector3(x, 0, -2), new Vector3(x + 2, 2, 0))));
+    return scene().add(lamp, ...quarters);
   };
   const before = (await saved()).length;
   const baked = await new CachedMeshLoader().loadAsync({ source: inline(lit, "lit"), bake: { resolution: 32 } });
-  for (const mesh of baked.children) {
-    if (!(mesh instanceof Mesh)) continue;
-    expect(new Set(probes(mesh)?.map(([, probe]) => probe))).toEqual(new Set([0, 1]));
-  }
+  const taken = baked.children.flatMap((mesh) => (mesh instanceof Mesh ? (probes(mesh) ?? []).map(([, probe]) => probe) : []));
+  expect(new Set(taken)).toEqual(new Set([0, 1, NO_PROBE]));
   const entries = await saved();
   // The JSON, the binary file, which holds the light map and the cubemaps, and the brick's map.
   expect(entries).toHaveLength(before + 3);
