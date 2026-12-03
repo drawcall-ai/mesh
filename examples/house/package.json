@@ -12,13 +12,12 @@
     "@drawcall/cache": "^0.10.1",
     "@drawcall/mesh": "workspace:*",
     "@drawcall/mesh-example-headset": "workspace:*",
-    "seedrandom": "^3.0.5",
+    "@drawcall/mesh-example-suburban-house": "workspace:*",
     "three": "^0.187.0"
   },
   "devDependencies": {
     "@drawcall/webgpu": "^0.3.0",
     "@types/node": "^24.13.6",
-    "@types/seedrandom": "^3.0.8",
     "@types/three": "^0.187.0",
     "@webgpu/types": "^0.1.74",
     "sharp": "0.35.5",

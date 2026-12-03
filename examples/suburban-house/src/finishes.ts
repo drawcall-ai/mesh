@@ -13,7 +13,8 @@ export const plaster = (materials: Materials) => surface(materials, "white_stucc
 export const ceiling = (materials: Materials) => surface(materials, "white_stucco", { color: "#f4f2ee", normalScale: 0.2, roughness: 1.2 });
 
 /** Oiled oak boards: the grain of the table texture under a light honey colour. */
-export const floorboards = (materials: Materials) => surface(materials, "wood_table_001", { color: "#b38658", albedo: false, normalScale: 0.6, roughness: 1.4 });
+export const floorboards = (materials: Materials) =>
+  surface(materials, "wood_table_001", { color: "#b38658", albedo: false, normalScale: 0.6, roughness: 1.4 });
 
 /** Square ceramic tiles with grout, 30 cm, for kitchens and bathrooms. */
 export const tiles = (materials: Materials) =>

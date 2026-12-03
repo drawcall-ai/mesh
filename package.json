@@ -10,6 +10,7 @@
     "check": "pnpm --filter @drawcall/mesh build && pnpm typecheck && pnpm test",
     "dev": "pnpm --filter @drawcall/mesh build && pnpm --filter @drawcall/mesh-example-house dev",
     "dev:starship": "pnpm --filter @drawcall/mesh build && pnpm --filter @drawcall/mesh-example-starship dev",
+    "dev:street": "pnpm --filter @drawcall/mesh build && pnpm --filter @drawcall/mesh-example-street dev",
     "format": "prettier --write ."
   },
   "devDependencies": {

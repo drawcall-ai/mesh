@@ -1,5 +1,5 @@
 import { ExtrudeGeometry, InstancedMesh, Matrix4, Shape, Vector2, type BufferGeometry, type Material } from "three/webgpu";
-import { box, merge } from "../public/suburban-house/geometry.ts";
+import { box, merge } from "@drawcall/mesh-example-suburban-house/geometry.ts";
 
 /** A bay's length, from post to post, and the height of its posts. */
 const BAY = 2.4;
