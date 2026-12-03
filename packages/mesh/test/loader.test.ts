@@ -51,10 +51,25 @@ function scene(): Group {
 }
 
 const triangles = (geometry: BufferGeometry) => (geometry.index?.count ?? 0) / 3;
+/** Each triangle's centre in the world and its probe, in the order of their centres, since storing may reorder triangles. */
+const probes = (mesh: Mesh) => {
+  const { index } = mesh.geometry;
+  const [position, probe] = [mesh.geometry.getAttribute("position"), mesh.geometry.getAttribute("probe")];
+  if (!index || !probe) return null;
+  mesh.updateWorldMatrix(true, false);
+  const corner = new Vector3();
+  const found = Array.from({ length: index.count / 3 }, (_, t) => {
+    const centre = new Vector3();
+    for (let k = 0; k < 3; k++) centre.add(corner.fromBufferAttribute(position, index.getX(t * 3 + k)));
+    const at = centre.divideScalar(3).applyMatrix4(mesh.matrixWorld).toArray().map((v) => Math.round(v * 1000) / 1000 + 0);
+    return `${at} ${probe.getX(index.getX(t * 3))}`;
+  });
+  return found.sort();
+};
 const shape = (merged: MergedMesh) => ({
   materials: merged.materials,
   meshes: merged.children.map((child) =>
-    child instanceof Mesh ? [child.material.type, triangles(child.geometry), ...["bakedUv", "probe"].map((name) => child.geometry.hasAttribute(name))] : [],
+    child instanceof Mesh ? [child.material.type, triangles(child.geometry), child.geometry.hasAttribute("bakedUv"), probes(child)] : [],
   ),
   occluded: merged.occlusion !== null,
   lit: merged.irradiance !== null,
@@ -106,12 +121,12 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
 });
 
 test("bakes the source's lights into a light map and its reflection probes into cubemaps, and reads them back", async () => {
-  /** The scene lit by a lamp, with a probe over the box. */
+  /** The scene lit by a lamp, with a probe over each half, so that the ground's and the box's triangles take both. */
   const lit = () => {
     const lamp = new PointLight("white", 2, 0, 2);
     lamp.position.set(1, 1.5, 0);
-    const probe = new ReflectionProbe(new Box3(new Vector3(-2, 0, -2), new Vector3(2, 2, 2)));
-    return scene().add(lamp, probe);
+    const probes = [-2, 0].map((x) => new ReflectionProbe(new Box3(new Vector3(x, 0, -2), new Vector3(x + 2, 2, 2))));
+    return scene().add(lamp, ...probes);
   };
   const before = (await saved()).length;
   const baked = await new CachedMeshLoader().loadAsync({ source: inline(lit, "lit"), bake: { resolution: 32 } });
