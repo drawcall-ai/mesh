@@ -1,25 +1,13 @@
 import { publicURL } from "@drawcall/cache";
 import { Fn, clamp, max, mix, mx_noise_float, positionWorld, smoothstep, vec3 } from "three/tsl";
-import {
-  Box3,
-  BoxGeometry,
-  Group,
-  LoadingManager,
-  Mesh,
-  MeshStandardMaterial,
-  MeshStandardNodeMaterial,
-  PlaneGeometry,
-  PointLight,
-  Vector3,
-  type Material,
-  type Node,
-} from "three/webgpu";
+import { Box3, BoxGeometry, Group, LoadingManager, Mesh, MeshStandardMaterial, PlaneGeometry, PointLight, Vector3, type Node } from "three/webgpu";
 import { ReflectionProbe } from "@drawcall/mesh";
-import { house as variant } from "../public/suburban-house/model.ts";
-import { interior } from "../public/suburban-house/interior.ts";
-import { floorPlan } from "../public/suburban-house/floorplan.ts";
-import { Materials, surface } from "../public/suburban-house/materials.ts";
-import { SKY } from "../public/suburban-house/finishes.ts";
+import { exterior } from "@drawcall/mesh-example-suburban-house/exterior.ts";
+import { interior } from "@drawcall/mesh-example-suburban-house/interior.ts";
+import { floorPlan } from "@drawcall/mesh-example-suburban-house/floorplan.ts";
+import { Materials, TableMaterials, surface } from "@drawcall/mesh-example-suburban-house/materials.ts";
+import { houseParams } from "@drawcall/mesh-example-suburban-house/params.ts";
+import { SKY } from "@drawcall/mesh-example-suburban-house/finishes.ts";
 import { picketFence } from "./fence.ts";
 import { garden } from "./garden.ts";
 
@@ -45,9 +33,9 @@ function folders() {
 export async function rooms({ merge }: { merge: boolean }): Promise<Group> {
   const { manager, house, models } = folders();
   const materials = merge ? new TableMaterials(manager, house) : new Materials(manager, house);
-  const { params } = variant(0);
+  const params = houseParams(0);
   // The outside's faces seen from inside, such as the room sides of its window frames and sills.
-  const joinery = variant(0).exterior(materials, params, true);
+  const joinery = exterior(materials, params, true);
   const group = new Group().add(interior(materials, params), joinery, await garden(manager, models, true));
   for (const { box } of floorPlan(params).rooms) {
     // A 60 W bulb's 60 candela.
@@ -71,8 +59,8 @@ export async function rooms({ merge }: { merge: boolean }): Promise<Group> {
 export async function outside({ merge }: { merge: boolean }): Promise<Group> {
   const { manager, house, models } = folders();
   const materials = merge ? new TableMaterials(manager, house) : new Materials(manager, house);
-  const { params } = variant(0);
-  const building = variant(0).exterior(materials, params);
+  const params = houseParams(0);
+  const building = exterior(materials, params);
   const lawn = new Mesh(new PlaneGeometry(36, 36).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "lawn", color: LAWN, roughness: 1 }));
   lawn.receiveShadow = true;
   // White paint over the grain of wood.
@@ -100,21 +88,6 @@ export const LAMP = "#ffd29e";
 
 /** The lawn's colour, a dry summer lawn's, which the sky's ground below the horizon takes too, the lawn running into it. */
 export const LAWN = "#6f8050";
-
-/** The house's materials with their weathering as `userData.weather`. */
-class TableMaterials extends Materials {
-  override material(key: string, make: () => Material): Material {
-    return super.material(key, () => {
-      const material = make();
-      if (material instanceof MeshStandardNodeMaterial && material.colorNode) {
-        // A surface's key is its texture set and its options as JSON, which hold the weathering strength.
-        material.userData.weather = JSON.parse(key.slice(key.indexOf("|") + 1)).weather;
-        material.colorNode = null;
-      }
-      return material;
-    });
-  }
-}
 
 /**
  * The house's weathering of `strength`, from its materials.ts, which does not export it: broad blotches, rain
