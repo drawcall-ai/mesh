@@ -9,20 +9,17 @@ type TextureSet = keyof typeof TILE;
 
 /**
  * The materials and textures one building makes, each made once however many meshes use it: meshes merge by material.
- * The script disposes them with its meshes. Textures load through `manager`; await `ready` for them.
+ * Whoever draws the meshes disposes them. Textures load through `manager`; await `ready` for them.
  */
 export class Materials {
   readonly #made = new Map<string, THREE.Material>();
   readonly #textures = new Map<string, THREE.Texture>();
   readonly #loading: Promise<void>[] = [];
 
-  /**
-   * `folder` is the house's, which holds its textures/: this module's, as scripts load
-   * it, unless a page that bundles this module says where it serves it.
-   */
+  /** `folder` is where the page serves the package's public/, which holds the textures/. */
   constructor(
     private readonly manager: THREE.LoadingManager,
-    private readonly folder = new URL("./", import.meta.url),
+    private readonly folder: URL,
   ) {}
 
   /** The material made under `key`, made by `make` the first time. */
@@ -59,6 +56,20 @@ export class Materials {
   /** Resolves once every texture made so far has loaded; rejects with the first that failed. */
   async ready(): Promise<void> {
     await Promise.all(this.#loading);
+  }
+}
+
+/**
+ * The materials as a material table or a stored level takes them: weathered surfaces without their nodes, which keep
+ * their weathering strength as `userData.weather`.
+ */
+export class TableMaterials extends Materials {
+  override material(key: string, make: () => THREE.Material): THREE.Material {
+    return super.material(key, () => {
+      const material = make();
+      if (material instanceof THREE.MeshStandardNodeMaterial) material.colorNode = null;
+      return material;
+    });
   }
 }
 
@@ -113,6 +124,7 @@ function weathered(m: THREE.MeshStandardMaterial, strength: number): THREE.MeshS
   const node = new THREE.MeshStandardNodeMaterial().copy(m);
   // the map's colour (and alpha) darkened: three multiplies vertex colours in after
   node.colorNode = baseColor.mul(vec4(weatherColor(float(strength)), 1));
+  node.userData.weather = strength;
   return node;
 }
 
@@ -215,10 +227,4 @@ export function brick(materials: Materials): Surface {
 
 export function gravel(materials: Materials): Surface {
   return surface(materials, "gravel_road", { normalScale: 1.5, weather: 0.3 });
-}
-export function churchStone(materials: Materials): Surface {
-  return surface(materials, "red_brick", { weather: 0.9 });
-}
-export function churchSlate(materials: Materials): Surface {
-  return surface(materials, "white_stucco", { color: "#3a3e44", normalScale: 1.2, weather: 0.5 });
 }

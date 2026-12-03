@@ -1,0 +1,25 @@
+{
+  "name": "@drawcall/mesh-example-suburban-house",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "seedrandom": "^3.0.5"
+  },
+  "peerDependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/seedrandom": "^3.0.8",
+    "@types/three": "^0.187.0",
+    "@webgpu/types": "^0.1.74",
+    "three": "^0.187.0",
+    "typescript": "^5.9.3"
+  }
+}
