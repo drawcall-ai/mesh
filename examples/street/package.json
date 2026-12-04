@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@drawcall/cache": "^0.10.1",
+    "@drawcall/cache": "^0.14.0",
     "@drawcall/lod": "^0.12.0",
     "@drawcall/mesh": "workspace:*",
     "@drawcall/mesh-example-headset": "workspace:*",

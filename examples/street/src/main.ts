@@ -35,7 +35,7 @@ scene.add(new Mesh(new PlaneGeometry(3000, 3000).rotateX(-Math.PI / 2), new Mesh
 // The cache below the page's base, such as /mesh/street/ on GitHub Pages.
 const basePath = `${import.meta.env.BASE_URL}_cache/`;
 const [house, levels] = await Promise.all([
-  new CachedMeshLoader(undefined, { basePath }).loadAsync({ source: async () => (await import("./house.ts")).whole(), bake: { ao: true } }),
+  new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).whole(), bake: { ao: true } }),
   new CachedLodLoader(undefined, { basePath }).loadAsync({
     source: async () => (await import("./house.ts")).outside(),
     levels: [
