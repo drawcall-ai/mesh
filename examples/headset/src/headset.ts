@@ -2,6 +2,7 @@ import { context, renderOutput, vec4 } from "three/tsl";
 import {
   ColorManagement,
   Group,
+  MathUtils,
   NoToneMapping,
   PerspectiveCamera,
   Scene,
@@ -157,5 +158,17 @@ export class Headset {
       for (const object of culled) object.frustumCulled = true;
     }
     renderer.render(this.pipelines === "ready" ? scene : this.empty, this.camera);
+    // Three gives the head's camera the left eye's projection and keeps the page's aspect: a centred view that holds both
+    // eyes' instead, from the tangents of their edges, for what fits itself to the camera's field of view and aspect,
+    // such as shadow cascades. The next frame's render gives the camera its projection again.
+    let [x, y] = [0, 0];
+    for (const {
+      projectionMatrix: { elements: e },
+    } of renderer.xr.getCamera().cameras) {
+      x = Math.max(x, Math.abs((e[8] - 1) / e[0]), (e[8] + 1) / e[0]);
+      y = Math.max(y, Math.abs((e[9] - 1) / e[5]), (e[9] + 1) / e[5]);
+    }
+    this.camera.fov = 2 * Math.atan(y) * MathUtils.RAD2DEG;
+    this.camera.aspect = x / y;
   }
 }

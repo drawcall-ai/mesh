@@ -1,13 +1,14 @@
 import { publicURL } from "@drawcall/cache";
 import { Fn, clamp, max, mix, mx_noise_float, positionWorld, smoothstep, vec3 } from "three/tsl";
-import { Box3, BoxGeometry, Group, LoadingManager, Mesh, MeshStandardMaterial, PlaneGeometry, PointLight, Vector3, type Node } from "three/webgpu";
+import { BoxGeometry, Group, LoadingManager, Mesh, MeshStandardMaterial, PlaneGeometry, type Node } from "three/webgpu";
 import { ReflectionProbe } from "@drawcall/mesh";
 import { exterior } from "@drawcall/mesh-example-suburban-house/exterior.ts";
 import { interior } from "@drawcall/mesh-example-suburban-house/interior.ts";
-import { floorPlan } from "@drawcall/mesh-example-suburban-house/floorplan.ts";
+import { box3, floorPlan } from "@drawcall/mesh-example-suburban-house/floorplan.ts";
 import { Materials, TableMaterials, surface } from "@drawcall/mesh-example-suburban-house/materials.ts";
 import { houseParams } from "@drawcall/mesh-example-suburban-house/params.ts";
 import { SKY } from "@drawcall/mesh-example-suburban-house/finishes.ts";
+import { LAMP, bulb, ceilingLamp, probePosition } from "@drawcall/mesh-example-suburban-house/lighting.ts";
 import { picketFence } from "./fence.ts";
 import { garden } from "./garden.ts";
 
@@ -23,9 +24,8 @@ function publicManager(): LoadingManager {
 }
 
 /**
- * House variant 0's rooms with their textures loaded, the rooms' models, and a lamp in each room's ceiling light: a
- * warm point light inside its shade. To `merge`, also a reflection probe in each room, at eye height away from its
- * lamp, which hangs over the room's centre.
+ * House variant 0's rooms with their textures loaded, the rooms' models, and a ceiling lamp in each room; to `merge`,
+ * also a reflection probe in each.
  */
 export async function rooms({ merge }: { merge: boolean }): Promise<Group> {
   const manager = publicManager();
@@ -35,13 +35,10 @@ export async function rooms({ merge }: { merge: boolean }): Promise<Group> {
   const joinery = exterior(materials, params, true);
   const group = new Group().add(interior(materials, params), joinery, await garden(manager, true));
   for (const { box } of floorPlan(params).rooms) {
-    // A 60 W bulb's 60 candela.
-    const lamp = new PointLight(LAMP, (60 * SKY) / 10_000, 0, 2);
-    lamp.position.set((box.x0 + box.x1) / 2, box.y1 - 0.63, (box.z0 + box.z1) / 2);
-    group.add(lamp);
+    group.add(ceilingLamp(box));
     if (!merge) continue;
-    const probe = new ReflectionProbe(new Box3(new Vector3(box.x0, box.y0, box.z0), new Vector3(box.x1, box.y1, box.z1)));
-    probe.position.set(box.x0 + 0.25 * (box.x1 - box.x0), Math.min(box.y0 + 1.5, box.y1 - 0.3), box.z0 + 0.25 * (box.z1 - box.z0));
+    const probe = new ReflectionProbe(box3(box));
+    probe.position.copy(probePosition(box));
     group.add(probe);
   }
   await materials.ready();
@@ -75,13 +72,10 @@ function porchLight(): Group {
     new MeshStandardMaterial({ name: "lantern", color: "#efe8d8", emissive: LAMP, emissiveIntensity: (850 * SKY) / 10_000 }),
   );
   lantern.position.set(0.85, 2.45, 4.65);
-  const lamp = new PointLight(LAMP, (60 * SKY) / 10_000, 0, 2);
+  const lamp = bulb();
   lamp.position.set(0.85, 2.45, 4.78);
   return new Group().add(lantern, lamp);
 }
-
-/** The colour of the house's lamps, a warm white bulb's. */
-export const LAMP = "#ffd29e";
 
 /** The lawn's colour, a dry summer lawn's, which the sky's ground below the horizon takes too, the lawn running into it. */
 export const LAWN = "#6f8050";

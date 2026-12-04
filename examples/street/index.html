@@ -2,10 +2,113 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Merged Street</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=Space+Grotesk:wght@600&display=swap" />
+    <style>
+      /* The house's and the starship's workbench: the 3D view fills the left, a narrow panel sits on the right; stacked on phones. */
+      :root {
+        --panel: #f8f9f7;
+        --ink: #1d2422;
+        --muted: #5d6965;
+        --line: #d5dad6;
+        --accent: #2f7a68;
+        --accent-ink: #ffffff;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --panel: #1b211f;
+          --ink: #e6ebe8;
+          --muted: #9aa7a2;
+          --line: #2c3532;
+          --accent: #5fb39d;
+          --accent-ink: #0d1412;
+          color-scheme: dark;
+        }
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 340px;
+        grid-template-rows: 100%;
+        background: var(--panel);
+        color: var(--ink);
+        font:
+          14px/1.5 "Inter",
+          system-ui,
+          sans-serif;
+      }
+      #stage {
+        width: 100%;
+        height: 100%;
+        display: block;
+        touch-action: none;
+      }
+      aside {
+        border-left: 1px solid var(--line);
+        padding: 20px max(20px, env(safe-area-inset-right, 0px)) 28px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 22px;
+      }
+      h1 {
+        font:
+          600 22px/1.15 "Space Grotesk",
+          "Inter",
+          system-ui,
+          sans-serif;
+        letter-spacing: -0.01em;
+        margin: 0;
+      }
+      p {
+        margin: 6px 0 0;
+        color: var(--muted);
+      }
+      a {
+        color: var(--accent);
+      }
+      button {
+        border: 0;
+        border-radius: 8px;
+        padding: 11px;
+        background: var(--accent);
+        color: var(--accent-ink);
+        font: inherit;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      @media (max-width: 760px) {
+        body {
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: 58vh auto;
+        }
+        aside {
+          border-left: 0;
+          border-top: 1px solid var(--line);
+          padding-inline: max(16px, env(safe-area-inset-left, 0px)) max(16px, env(safe-area-inset-right, 0px));
+        }
+      }
+    </style>
   </head>
-  <body style="margin: 0; overflow: hidden">
+  <body>
+    <canvas id="stage" aria-label="3D view of the street. Drag to orbit, scroll or pinch to zoom."></canvas>
+    <aside>
+      <header>
+        <h1>A street of merged houses</h1>
+        <p>
+          128 copies of one house along four streets at dusk, drawn by one <a href="https://github.com/drawcall-ai/lod">@drawcall/lod</a> Lod. Up close each is
+          the house merged by @drawcall/mesh, its ceiling lamps baked into a light map that shows through the windows; further away, lod's baked levels, which
+          show the same lamp-lit rooms behind the windows, each level in one draw for all the houses that show it. Drag to orbit.
+        </p>
+      </header>
+      <button id="vr" hidden>Enter VR</button>
+    </aside>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
