@@ -114,10 +114,10 @@ export interface LightData {
 }
 
 /**
- * What a bake makes: per part its batches, baked over, and what was baked into them, as `Baked` describes; and
- * the maps its `maps` index, each of the batches with `bakedUv` of the parts that hold alike, `width`×`height`,
- * its sides multiples of 4, as block compression needs: per texel the light's three channels and AO's four, occlusion
- * and the bent direction, of those baked.
+ * What a bake makes: per part its batches, baked over, and what was baked into them, as `Baked` describes; and the
+ * maps, one per group of parts that hold alike, which their batches' `bakedUv` place them in, `width`×`height`, its
+ * sides multiples of 4, as block compression needs: per texel the light's three channels and AO's four, occlusion and
+ * the bent direction, of those baked.
  */
 export interface BakeOutput {
   parts: { batches: BatchData[]; baked: Baked }[];

@@ -1,11 +1,11 @@
 import { BatchedMesh, BufferAttribute, BufferGeometry, Group, InstancedMesh, Mesh, SkinnedMesh, Triangle, type Object3D } from "three/webgpu";
 
 /**
- * The visible meshes of `object` split by `filters` into a group per filter, in order, each holding the triangles that
- * filter is the first to accept, given each `triangle` in `object`'s world space, one object reused for every triangle,
+ * Copies of the visible meshes of `object` split by `filters` into a group per filter, in order, each holding the
+ * triangles that filter is the first to accept, given each `triangle` in `object`'s world space, one object reused for every triangle,
  * and its `mesh`: meshes keeping their material, shadow flags, name, `userData` and world placement, with only the
- * vertices they use. The groups stand in world space: add them as parts, or `attach` them to keep their meshes in
- * place. A filter that accepts none gives an empty group. Fails on a triangle no filter accepts, which would otherwise
+ * vertices they use. `object` is left as it is: give the groups in its place, or its triangles merge twice. The groups
+ * stand in world space: add them as parts, or `attach` them to keep their meshes in place. A filter that accepts none gives an empty group. Fails on a triangle no filter accepts, which would otherwise
  * be lost: end with `() => true` for the rest.
  *
  * It splits plain meshes of one material, before merging, so that a source can return parts that cut across its
@@ -77,8 +77,9 @@ function meshOf(mesh: Mesh, vertices: number[]): Mesh {
   mesh.matrixWorld.decompose(copy.position, copy.quaternion, copy.scale);
   copy.updateMatrix();
   // A position, rotation and scale hold no shear, such as a non-uniform scale under a turned parent gives.
-  const scale = Math.max(...mesh.matrixWorld.elements.map(Math.abs));
-  if (copy.matrix.elements.some((value, i) => Math.abs(value - mesh.matrixWorld.elements[i]) > 1e-6 * scale))
+  const linear = [0, 1, 2, 4, 5, 6, 8, 9, 10];
+  const scale = Math.max(...linear.map((i) => Math.abs(mesh.matrixWorld.elements[i])));
+  if (linear.some((i) => Math.abs(copy.matrix.elements[i] - mesh.matrixWorld.elements[i]) > 1e-6 * scale))
     throw new Error(`@drawcall/mesh: partition keeps placements a mesh can hold, and "${mesh.name || mesh.type}" is sheared; scale it where it is not turned`);
   return copy;
 }
