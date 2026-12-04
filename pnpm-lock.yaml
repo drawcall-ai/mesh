@@ -116,8 +116,8 @@ importers:
         specifier: ^0.14.0
         version: 0.14.0(vite@8.4.0(@types/node@24.19.4))
       '@drawcall/lod':
-        specifier: ^0.12.0
-        version: 0.12.0(@drawcall/cache@0.14.0(vite@8.4.0(@types/node@24.19.4)))(@types/node@24.19.4)(three@0.187.0)
+        specifier: ^0.13.0
+        version: 0.13.0(@drawcall/cache@0.14.0(vite@8.4.0(@types/node@24.19.4)))(@types/node@24.19.4)(three@0.187.0)
       '@drawcall/mesh':
         specifier: workspace:*
         version: link:../../packages/mesh
@@ -343,10 +343,10 @@ packages:
       vite:
         optional: true
 
-  '@drawcall/lod@0.12.0':
-    resolution: {integrity: sha512-/3yzZHOBsrND8Iw/OiLHuNxR7+z1g98SXQCqelWvAxNjhMRXge2bDdw8q+fOfaVcHXaQ73mSlMien3VWwHdaXg==}
+  '@drawcall/lod@0.13.0':
+    resolution: {integrity: sha512-RL23gh+pdXVP8hu01Vp/tLJ1oSMijr3icEDSi28OTio2/LYx1QB0KdRyRTlzV+WmuHLv16nyZo7WQmMXi3a8OA==}
     peerDependencies:
-      '@drawcall/cache': ^0.10.1
+      '@drawcall/cache': ^0.14.0
       '@drawcall/glts': ^7.2.0 || ^8.0.0
       three: '>=0.187.0 <0.188.0'
     peerDependenciesMeta:
@@ -1432,7 +1432,7 @@ snapshots:
     transitivePeerDependencies:
       - '@opentelemetry/api'
 
-  '@drawcall/lod@0.12.0(@drawcall/cache@0.14.0(vite@8.4.0(@types/node@24.19.4)))(@types/node@24.19.4)(three@0.187.0)':
+  '@drawcall/lod@0.13.0(@drawcall/cache@0.14.0(vite@8.4.0(@types/node@24.19.4)))(@types/node@24.19.4)(three@0.187.0)':
     dependencies:
       '@drawcall/cache': 0.14.0(vite@8.4.0(@types/node@24.19.4))
       '@drawcall/webgpu': 0.3.0(@types/node@24.19.4)

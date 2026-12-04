@@ -16,6 +16,9 @@ export interface Box {
   z1: number;
 }
 
+/** `box` as three's box. */
+export const box3 = (box: Box) => new THREE.Box3(new THREE.Vector3(box.x0, box.y0, box.z0), new THREE.Vector3(box.x1, box.y1, box.z1));
+
 /** A hole in one wall of a room: centred at `along` on that wall's axis (x for front/back, z for east/west), bottom at `y`. */
 export interface Hole {
   side: Side;
@@ -62,7 +65,7 @@ export interface FloorPlan {
 }
 
 /** Half the thickness of an inner partition: rooms stop this short of it on each side. */
-const PARTITION = 0.06;
+export const PARTITION = 0.06;
 /** Floor slab between storeys: a room's ceiling is this far below the next storey's floor. */
 export const SLAB = 0.25;
 /** Space kept clear at the front and back of the stairwell for the doors into the rooms. */

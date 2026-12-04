@@ -2,7 +2,6 @@ import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice, materialId,
 import { Headset } from "@drawcall/mesh-example-headset";
 import { Fn, If, mix, pass, smoothstep, uniform, uniformArray, uv, vec3, vec4 } from "three/tsl";
 import {
-  Box3,
   CircleGeometry,
   Color,
   Group,
@@ -24,9 +23,10 @@ import {
 } from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
-import { floorPlan } from "@drawcall/mesh-example-suburban-house/floorplan.ts";
+import { box3, floorPlan } from "@drawcall/mesh-example-suburban-house/floorplan.ts";
+import { LAMP } from "@drawcall/mesh-example-suburban-house/lighting.ts";
 import { houseParams } from "@drawcall/mesh-example-suburban-house/params.ts";
-import { LAMP, LAWN, outside, rooms, weather } from "./house.ts";
+import { LAWN, outside, rooms, weather } from "./house.ts";
 import { Daylight } from "./sky.ts";
 
 const $ = (id: string) => {
@@ -53,7 +53,7 @@ controls.enableDamping = true;
 // The rooms from the house's floor plan: the camera inside stands in the living room, looking at its front windows.
 const boxes = floorPlan(houseParams(0)).rooms.map(({ kind, box }) => ({
   kind,
-  box: new Box3(new Vector3(box.x0, box.y0, box.z0), new Vector3(box.x1, box.y1, box.z1)),
+  box: box3(box),
 }));
 const living = boxes.find(({ kind }) => kind === "living")?.box;
 if (!living) throw new Error("the house has no living room");
