@@ -15,8 +15,8 @@ import { garden } from "./garden.ts";
 // garden of imported models. Its outside and its rooms load apart: faces seen from inside, the walls' inner faces and
 // the room sides of window frames, sills and reveals, load with the rooms; faces seen from outside with the outside.
 
-/** A manager that loads public files by their paths below public/, below the page's base or, in Node, from public/. */
-function publicFiles(): LoadingManager {
+/** A manager that loads public files by their paths below public/. */
+function publicManager(): LoadingManager {
   const manager = new LoadingManager();
   manager.setURLModifier(publicURL);
   return manager;
@@ -28,7 +28,7 @@ function publicFiles(): LoadingManager {
  * lamp, which hangs over the room's centre.
  */
 export async function rooms({ merge }: { merge: boolean }): Promise<Group> {
-  const manager = publicFiles();
+  const manager = publicManager();
   const materials = merge ? new TableMaterials(manager, "suburban-house/") : new Materials(manager, "suburban-house/");
   const params = houseParams(0);
   // The outside's faces seen from inside, such as the room sides of its window frames and sills.
@@ -54,7 +54,7 @@ export async function rooms({ merge }: { merge: boolean }): Promise<Group> {
  * material table holds, for `weather` to shade again after merging.
  */
 export async function outside({ merge }: { merge: boolean }): Promise<Group> {
-  const manager = publicFiles();
+  const manager = publicManager();
   const materials = merge ? new TableMaterials(manager, "suburban-house/") : new Materials(manager, "suburban-house/");
   const params = houseParams(0);
   const building = exterior(materials, params);

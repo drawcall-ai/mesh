@@ -26,11 +26,12 @@ Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: i
 
 ## Build the source
 
-Return the scene with its textures loaded: await the loaders, since the merge reads every texture once. In Node the source runs with the browser globals three's loaders need, but relative URLs resolve against no page; load public files by their paths below `public/`, such as `models/tree.gltf`, through a `LoadingManager` the source creates, whose URL modifier is `publicURL` from `@drawcall/cache`, which finds them below the page's base in browsers and in `public/` in Node:
+Return the scene with its textures loaded: await the loaders, since the merge reads every texture once. In Node the source runs with the browser globals three's loaders need, but relative URLs resolve against no page; load public files by their paths below `public/`, such as `models/tree.gltf`, through a `LoadingManager` the source creates, whose URL modifier is `publicURL` from `@drawcall/cache`:
 
 ```ts
 const manager = new LoadingManager();
 manager.setURLModifier(publicURL);
+const tree = await new GLTFLoader(manager).loadAsync("models/tree.gltf");
 ```
 
 glTF models load with `GLTFLoader` as they are, meshopt-compressed ones included. World transforms and draw ranges are baked in, instanced meshes give a copy per instance, and hidden objects are left out. Point and spot lights and `ReflectionProbe`s bake and leave the merged mesh. Anything else but static meshes, such as lines, LODs, skinned meshes, directional, hemisphere or ambient lights, or cameras, is refused with an error that names it: add the sun, the sky's lights and cameras beside the merged mesh. Faces of different materials in one plane z-fight once merged into one draw: separate them, such as by a millimetre.
