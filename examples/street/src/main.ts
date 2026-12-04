@@ -32,7 +32,8 @@ scene.background = new Color("#b9cde0");
 scene.environment = new PMREMGenerator(renderer).fromScene(Object.assign(new Scene(), { background: scene.background })).texture;
 scene.add(new Mesh(new PlaneGeometry(3000, 3000).rotateX(-Math.PI / 2), new MeshStandardMaterial({ color: "#6f8050" })));
 
-// The cache below the page's base, such as /mesh/street/ on GitHub Pages.
+// The cache below the page's base, such as /mesh/street/ on GitHub Pages, from which lod finds the app's base that its
+// levels' keys hold.
 const basePath = `${import.meta.env.BASE_URL}_cache/`;
 const [house, levels] = await Promise.all([
   new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).whole(), bake: { ao: true } }),
