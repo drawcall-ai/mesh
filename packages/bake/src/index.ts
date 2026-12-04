@@ -51,9 +51,8 @@ const BOUNCES = 3;
 
 /**
  * Bake over the opaque table batches of a merged mesh's parts on `device`, as `baking`, the load's options, says, once
- * over them all, every part shadowing and bouncing the light of the others; each holds its `ao`, `light` and `density`
- * as its own `bake` sets them over the load's: nothing, as null for all, where none holds AO and nothing in the source
- * sheds light or none holds it.
+ * over them all, every part shadowing and bouncing the light of the others. Each part holds the `ao`, `light` and
+ * `density` its own `bake` sets over the load's. Gives null where no part holds AO, nor light that something sheds.
  *
  * - Light, where the source has lights or, where asked, opaque surfaces that glow: the irradiance of its point and
  *   spot lights, direct with soft shadows, and of what glows, as area lights, the rays that meet it, both bounced
@@ -65,30 +64,30 @@ const BOUNCES = 3;
  *   sky's light from farther, which few rays find in a dim room, is smoothed.
  *
  * The meshes of small triangles, such as scans, take their values at their vertices, as `baked`, and the rest are
- * unwrapped into charts of a baked map, one for the parts that hold alike, every texel bilinear filtering reads
+ * unwrapped into charts of a baked map, one per group of parts of one `PartBaking`, every texel bilinear filtering reads
  * traced, then smoothed and filled. Double-sided batches bake each side, which the side drawn takes. Every opaque batch
  * occludes, an alpha-tested one by the share of each triangle `coverage` gives; transparent batches, and batches of
  * materials kept as they are, pass unchanged.
  */
 export async function bake({ parts, albedo, emission, lights }: BakeInput, device: GPUDevice, baking: Baking): Promise<BakeOutput | null> {
-  const holding = parts.map(({ name, bake }) => partBakingOf(baking, `${name}'s userData.bake`, bake));
+  const bakings = parts.map(({ name, bake }) => partBakingOf(baking, `${name}'s userData.bake`, bake));
   const opaque = parts.flatMap(({ batches }) => batches.filter((batch) => !transparent(batch)));
   const opaqueCoverage = parts.flatMap(({ batches, coverage }) => batches.flatMap((batch, b) => (transparent(batch) ? [] : [coverage[b]])));
   const glowing = baking.emissive && opaque.some(({ materialId }) => materialId?.some((id) => emission[id].some((v) => v > 0)));
   const lit = lights.length > 0 || glowing;
-  // The parts by what they hold, those that hold alike baked into one map.
-  const groups = new Map<string, { held: PartBaking; parts: number[] }>();
-  holding.forEach(({ light, ao, density }, p) => {
+  // The parts by what they hold, light only where something sheds it, each group baked into one map.
+  const groups = new Map<string, { baking: PartBaking; parts: number[] }>();
+  bakings.forEach(({ light, ao, density }, p) => {
     const held: PartBaking = { light: lit && light, ao, density };
     if (!held.light && !held.ao) return;
     const key = JSON.stringify(held);
-    const alike = groups.get(key);
-    if (alike) alike.parts.push(p);
-    else groups.set(key, { held, parts: [p] });
+    const group = groups.get(key);
+    if (group) group.parts.push(p);
+    else groups.set(key, { baking: held, parts: [p] });
   });
   if (!groups.size) return null;
   // Lamps light nothing held where no part holds light.
-  const lamps = [...groups.values()].some(({ held }) => held.light) ? lights : [];
+  const lamps = [...groups.values()].some((group) => group.baking.light) ? lights : [];
   const perUnit = baking.density * baking.unit;
   const extent = extentOf(opaque);
   /** A length of `texels` of `density` texels per unit in the scene's units (see ACROSS). */
@@ -106,17 +105,18 @@ export async function bake({ parts, albedo, emission, lights }: BakeInput, devic
     await unenclosed(tracer, lamps);
     await tracer.gather(BOUNCES, span(GATHERED / 2), GATHER_RAYS);
     const output: BakeOutput = { parts: parts.map(({ batches }) => ({ batches, baked: UNBAKED })), maps: [] };
-    for (const { held, parts: alike } of groups.values()) {
-      const { batches, map } = await bakeAlike(
+    for (const group of groups.values()) {
+      const { light, ao } = group.baking;
+      const { batches, map } = await bakeGroup(
         tracer,
-        alike.flatMap((p) => parts[p].batches),
-        held,
+        group.parts.flatMap((p) => parts[p].batches),
+        group.baking,
         baking.unit,
         span,
       );
-      if (map) output.maps.push({ light: held.light, ao: held.ao, ...map });
-      const baked = { light: held.light, ao: held.ao, maps: map ? output.maps.length - 1 : null };
-      for (const p of alike) output.parts[p] = { batches: batches.filter((batch) => batch.part === p), baked };
+      if (map) output.maps.push({ light, ao, ...map });
+      const baked = { light, ao, maps: map ? output.maps.length - 1 : null };
+      for (const p of group.parts) output.parts[p] = { batches: batches.filter((batch) => batch.part === p), baked };
     }
     return output;
   } finally {
@@ -125,12 +125,12 @@ export async function bake({ parts, albedo, emission, lights }: BakeInput, devic
 }
 
 /**
- * What `tracer` traces over the opaque table batches of `batches`, of parts that hold alike: the `light` and `ao`
- * they hold, in a map of `density` texels per metre, in a scene of `unit` metres per unit, whose lengths of texels of a
- * density `spanOf` gives in its units. Gives the batches baked over, and the map, null where every batch takes its
- * values at its vertices.
+ * Bake with `tracer` the `light` and `ao` of a group of parts into the opaque table batches of `batches`, its parts',
+ * and one map of `density` texels per metre, in a scene of `unit` metres per unit; `spanOf` turns texels of a density
+ * into the scene's units. Gives the batches baked over, and the map, or null where every batch takes its values at its
+ * vertices.
  */
-async function bakeAlike(
+async function bakeGroup(
   tracer: Tracer,
   batches: BatchData[],
   { light, ao, density: perMetre }: PartBaking,

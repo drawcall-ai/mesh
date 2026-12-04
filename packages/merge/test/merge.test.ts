@@ -301,6 +301,7 @@ test("merges a list of parts apart, handing the bake each part's userData.bake, 
     [1, ["wall"]],
   ]);
   expect((await build(floor, renderer)).listed).toBe(false);
+  await expect(build([], renderer)).rejects.toThrow(/the source gives no parts/);
   await expect(build([floor, new Group().add(new PointLight())], renderer)).rejects.toThrow(/part 1 has no visible meshes/);
   await expect(build([outside, wall], renderer)).rejects.toThrow(/part 1 is also part 0 or inside it/);
 });
@@ -309,21 +310,24 @@ test("partitions a source's triangles by the first filter that accepts each, kee
   const floor = new Mesh(new PlaneGeometry(2, 2, 2, 1).rotateX(-Math.PI / 2), new MeshStandardMaterial());
   Object.assign(floor, { name: "floor", userData: { kind: "oak" }, castShadow: true });
   floor.position.set(10, 0, 0);
-  // Its left half by place, in world space, and the rest.
-  const [left, rest] = partition(new Group().add(floor), [(triangle) => triangle.getMidpoint(new Vector3()).x < 10, () => true]);
+  // Under a parent turned around, so at x = -10 in the world; its half towards -x by place, in world space, and the rest.
+  const turned = new Group().add(floor);
+  turned.rotation.y = Math.PI;
+  const [west, rest] = partition(turned, [(triangle) => triangle.getMidpoint(new Vector3()).x < -10, () => true]);
   for (const [part, xs] of [
-    [left, [9, 10]],
-    [rest, [10, 11]],
+    [west, [-11, -10]],
+    [rest, [-10, -9]],
   ] as const) {
     const [mesh] = part.children;
     if (!(mesh instanceof Mesh)) throw new Error("the part holds no mesh");
     expect([mesh.name, mesh.userData, mesh.castShadow, mesh.material]).toEqual(["floor", { kind: "oak" }, true, floor.material]);
     expect(mesh.geometry.getAttribute("position").count).toBe(4);
+    mesh.updateMatrixWorld();
     const world = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
     world.computeBoundingBox();
-    expect([world.boundingBox?.min.x, world.boundingBox?.max.x]).toEqual(xs);
+    expect([world.boundingBox?.min.x, world.boundingBox?.max.x].map((x) => +(x ?? NaN).toFixed(6))).toEqual(xs);
   }
-  expect(() => partition(floor, [(triangle) => triangle.getMidpoint(new Vector3()).x < 10])).toThrow(/accept no triangle of "floor"/);
+  expect(() => partition(floor, [(triangle) => triangle.getMidpoint(new Vector3()).x < -10])).toThrow(/accept no triangle of "floor"/);
   const several = new Mesh(new BoxGeometry(), [new MeshStandardMaterial(), new MeshStandardMaterial()]);
   expect(() => partition(several, [() => true])).toThrow(/has several; make a mesh per material/);
 });

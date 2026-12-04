@@ -2,10 +2,11 @@ import { BatchedMesh, BufferAttribute, BufferGeometry, Group, InstancedMesh, Mes
 
 /**
  * The visible meshes of `object` split by `filters` into a group per filter, in order, each holding the triangles that
- * filter is the first to accept, given each `triangle` in `object`'s world space and its `mesh`: meshes keeping their
- * material, shadow flags, name, `userData` and world placement, with only the vertices they use. A filter that accepts
- * none gives an empty group. Fails on a triangle no filter accepts, which would otherwise be lost: end with `() => true`
- * for the rest.
+ * filter is the first to accept, given each `triangle` in `object`'s world space, one object reused for every triangle,
+ * and its `mesh`: meshes keeping their material, shadow flags, name, `userData` and world placement, with only the
+ * vertices they use. The groups stand in world space: add them as parts, or `attach` them to keep their meshes in
+ * place. A filter that accepts none gives an empty group. Fails on a triangle no filter accepts, which would otherwise
+ * be lost: end with `() => true` for the rest.
  *
  * It splits plain meshes of one material, before merging, so that a source can return parts that cut across its
  * objects, such as the window frames' inner faces per room; nodes it cannot keep apart, such as lamps, instanced or
@@ -51,8 +52,15 @@ export function partition(object: Object3D, filters: ((triangle: Triangle, mesh:
 
 /** A copy of `mesh` in world space drawing the triangles of `vertices`, its geometry holding only those vertices. */
 function meshOf(mesh: Mesh, vertices: number[]): Mesh {
-  const used = [...new Set(vertices)];
-  const to = new Map(used.map((vertex, i) => [vertex, i]));
+  // Each vertex by its new index, in the order the triangles first use them.
+  const to = new Map<number, number>();
+  const index = vertices.map((vertex) => {
+    const known = to.get(vertex);
+    if (known !== undefined) return known;
+    to.set(vertex, to.size);
+    return to.size - 1;
+  });
+  const used = [...to.keys()];
   const geometry = new BufferGeometry();
   geometry.name = mesh.geometry.name;
   for (const [name, source] of Object.entries(mesh.geometry.attributes)) {
@@ -62,7 +70,7 @@ function meshOf(mesh: Mesh, vertices: number[]): Mesh {
     });
     geometry.setAttribute(name, attribute);
   }
-  geometry.setIndex(vertices.map((vertex) => to.get(vertex) ?? -1));
+  geometry.setIndex(index);
   const copy = new Mesh().copy(mesh, false);
   copy.geometry = geometry;
   mesh.matrixWorld.decompose(copy.position, copy.quaternion, copy.scale);

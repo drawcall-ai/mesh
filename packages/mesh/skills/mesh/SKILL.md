@@ -54,21 +54,23 @@ The sky is not baked in but multiplied in, so the merged mesh follows whatever s
 
 Glass and other transparent or kept materials neither occlude nor receive in the bake; the sun's shadow map is three's, so turn off `castShadow` on glass for the sun to shine through it. On the merged mesh, `occlusion` and `irradiance` are nodes of the baked AO and light, for views of them alone or shading of your own.
 
-For a building, merge its outside and its rooms in one load with `ao: true`, its source returning a list of parts, such as the outside and every room, which loads as a merged mesh per part, in order: one bake lights them all, so the walls shadow the lamps, a lamp lights the next room through its door, and every room's probe sees the house as it stands, whichever part the lamps and probes are in. A part's root may set its own `ao`, `light` and `density` in `userData.bake`, which glTF `extras` also fill. Give the outside's walls a face per side: the walls' inner faces, the room sides of window and door frames and sills, and the glass's inner face go to the rooms; faces seen from outside go to the outside, which holds no light map where no lamp lights much of it. Where one mesh holds faces of several parts, `partition(object, filters)` splits its triangles into a group per filter, each to the first filter that accepts it, by place, such as a room's box, or by structure, such as a flag in the mesh's `userData`:
+For a building, merge its outside and its rooms in one load with `ao: true`, its source returning a list of parts, such as the outside and every room, which loads as a merged mesh per part, in order: one bake lights them all, so the walls shadow the lamps, a lamp lights the next room through its door, and every room's probe sees the house as it stands, whichever part the lamps and probes are in. A part's root may set its own `ao`, `light` and `density` in `userData.bake`, which glTF `extras` also fill. Give the outside's walls a face per side: the walls' inner faces, the room sides of window and door frames and sills, and the glass's inner face go to the rooms; faces seen from outside go to the outside, which holds no light map where no lamp lights much of it. Where one mesh holds faces of several parts, `partition(object, filters)` splits its triangles into a group per filter, in world space, each to the first filter that accepts it, by place, such as a room's box, or by structure, such as a flag in the mesh's `userData`:
 
 ```ts
 // house.ts, which the source imports
 export function houseParts(): Object3D[] {
-  const { outside, frames, rooms } = house(); // rooms: a group and the Box3 it fills, each
+  const { outside, frames, rooms } = house(); // frames: their faces seen from the rooms; rooms: a group and Box3 each
   outside.userData.bake = { light: false };
-  const centre = new Vector3();
-  const inRoom = rooms.map(
-    ({ box }) =>
-      (triangle: Triangle) =>
-        box.containsPoint(triangle.getMidpoint(centre)),
-  );
-  const framed = partition(frames, [...inRoom, () => true]);
-  return [outside.add(framed[rooms.length]), ...rooms.map(({ group }, i) => group.add(framed[i]))];
+  const c = new Vector3();
+  const framed = partition(frames, [
+    ...rooms.map(
+      ({ box }) =>
+        (t: Triangle) =>
+          box.containsPoint(t.getMidpoint(c)),
+    ),
+    () => true,
+  ]);
+  return [outside.attach(framed[rooms.length]), ...rooms.map(({ group }, i) => group.attach(framed[i]))];
 }
 
 // the page

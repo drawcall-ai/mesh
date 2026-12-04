@@ -46,11 +46,9 @@ export type PartBaking = Required<PartBakeOptions>;
 /** What a load bakes: its options, every default filled in, which key its cache entries. */
 export type Baking = Required<BakeOptions>;
 
-/**
- * A load's `bake` option, checked, as untyped callers and JSON may get it wrong, every default filled in; `name` names
- * it in errors.
- */
-export function bakingOf(bake: unknown = {}, name = "bake"): Baking {
+/** A load's `bake` option, checked, as untyped callers may get it wrong, every default filled in. */
+export function bakingOf(bake: unknown = {}): Baking {
+  const name = "bake";
   checked(name, bake, ["unit", "density", "ao", "light", "emissive", "resolution"]);
   const { unit = 1, density = 25, ao = false, light = true, emissive = false, resolution = 128 } = bake;
   positive(`${name}.unit`, unit, "metres per scene unit");

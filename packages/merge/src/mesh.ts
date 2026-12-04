@@ -119,16 +119,15 @@ export class MergedMesh extends Group {
       // The baked bent direction at each fragment, in the merged mesh's space (see `Baked`).
       const bent = sky && sky.yzw;
       mesh.received = { occlusion, irradiance };
-      return { mesh, baked, bent };
+      return { mesh, baked, occlusion, irradiance, bent };
     });
     const loader = new MaterialLoader();
     for (const batch of merged.batches) {
       const { material } = batch;
-      const { mesh: parent, baked, bent } = meshes[batch.part];
+      const { mesh: parent, baked, occlusion, irradiance, bent } = meshes[batch.part];
       if ("state" in material) {
         // Batches baked over, the opaque ones, receive what was baked.
         const receives = batch.bakedUv !== null || batch.baked !== null;
-        const { occlusion, irradiance } = parent.received;
         const mesh = new Mesh(
           geometryOf(batch, baked),
           new MergedMaterial(table, material.state, batch.color !== null, {
