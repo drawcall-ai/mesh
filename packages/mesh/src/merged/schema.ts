@@ -1,13 +1,14 @@
-import type { BatchMaterial, MaterialData, Probes, TextureHeader } from "@drawcall/merge";
+import type { Baked, BatchMaterial, MaterialData, Probes, TextureHeader } from "@drawcall/merge";
 
 // A merged mesh as a glTF of separate files: its JSON, the binary file `BIN` of its geometry and what was baked,
 // gzip-compressed, and a WebP file per texture. Its batches are glTF meshes, its table's rows glTF materials and its
 // textures WebP glTF textures, which viewers draw; what a merged mesh reads back is in the DRAWCALL_merged extension,
 // which these types lay out:
 //
-// - on the root, what was baked, its maps' light and occlusion an image file, and the reflection probes, each level of
-//   their cubemaps an image file, each in a buffer view;
-// - on each mesh, the batch's pipeline state, or the material it keeps as three's JSON;
+// - on the root, whether the source gave a list of parts, what was baked over each part, the baked maps' light and
+//   occlusion an image file each, and the reflection probes, each level of their cubemaps an image file, each in a
+//   buffer view;
+// - on each mesh, the batch's part, and its pipeline state, or the material it keeps as three's JSON;
 // - on each material, its table row whole, which glTF materials hold only approximately;
 // - on each texture, its image's data but the texels, which the WebP file holds.
 //
@@ -35,8 +36,15 @@ export type DecodeFile = (file: Uint8Array) => Promise<Uint8Array<ArrayBuffer> |
 
 /** The root's DRAWCALL_merged. */
 export interface RootExtension {
-  /** What was baked, its maps' light and occlusion as an image file in a buffer view, and its bent directions as a texture. */
-  baked: { light: boolean; ao: boolean; maps: { width: number; height: number; view: number; bent: number | null } | null } | null;
+  /** Whether the source gave a list of parts. */
+  listed: boolean;
+  /** What was baked over each part. */
+  baked: Baked[];
+  /**
+   * The baked maps, whether each has light and occlusion, those as an image file in a buffer view, and its bent
+   * directions as a texture.
+   */
+  maps: { width: number; height: number; light: boolean; occlusion: boolean; view: number; bent: number | null }[];
   /** The reflection probes, their cubemaps' levels as image files in buffer views, per probe and level. */
   probes: (Omit<Probes, "faces"> & { size: number; skip: number; lods: number; views: number[][] }) | null;
 }
@@ -120,7 +128,7 @@ export interface MergedGltf {
   nodes: { mesh: number; translation: number[] }[];
   meshes: {
     primitives: { attributes: Record<string, number>; indices: number; material?: number; extensions?: { [EXTENSION]?: { probe: number } } }[];
-    extensions: { [EXTENSION]: BatchMaterial };
+    extensions: { [EXTENSION]: { part: number; material: BatchMaterial } };
   }[];
   materials?: (GltfMaterial & { extensions: NonNullable<GltfMaterial["extensions"]> & { [EXTENSION]: MaterialData } })[];
   textures?: { sampler: number; extensions: { EXT_texture_webp: { source: number }; [EXTENSION]: TextureHeader } }[];

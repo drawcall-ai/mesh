@@ -5,22 +5,22 @@ import { MergedMesh } from "../mesh.ts";
 
 /**
  * Capture `merged`'s reflection probes with `renderer`, each as two cubemaps of `resolution` texels a face, which its
- * materials add, the second times the scene's light: the merged mesh lit by its baked light alone, with what glows,
- * and lit by a uniform sky of irradiance 1 through its AO, its openings showing that sky; each prefiltered by
- * roughness as three's PMREMGenerator does, its levels from `resolution` down read back.
+ * materials add, the second times the scene's light: the merged mesh, every part, lit by its baked light alone, with
+ * what glows, and lit by a uniform sky of irradiance 1 through its AO, its openings showing that sky; each prefiltered
+ * by roughness as three's PMREMGenerator does, its levels from `resolution` down read back.
  */
 export async function capture(merged: MergedData, renderer: WebGPURenderer, resolution: number): Promise<NonNullable<Probes["faces"]>> {
   const { probes, baked } = merged;
   if (!probes) throw new Error("@drawcall/mesh: a merged mesh without reflection probes has nothing to capture");
-  const lamps = new MergedMesh({ ...merged, baked: baked && { ...baked, ao: false }, probes: null });
-  const sky = new MergedMesh({
+  const lamps = MergedMesh.parts({ ...merged, baked: baked.map((part) => ({ ...part, ao: false })), probes: null });
+  const sky = MergedMesh.parts({
     ...merged,
     materials: merged.materials.map((material) => ({ ...material, emissive: [0, 0, 0] })),
-    baked: baked && { ...baked, light: false },
+    baked: baked.map((part) => ({ ...part, light: false })),
     probes: null,
   });
   // three's ambient light gives irradiance, which the materials' AO dims; the sky's radiance is its irradiance over π.
-  const scenes = [new Scene().add(lamps), new Scene().add(sky, new AmbientLight("white", 1))];
+  const scenes = [new Scene().add(...lamps), new Scene().add(...sky, new AmbientLight("white", 1))];
   scenes[1].background = new Color().setScalar(1 / Math.PI);
   const target = new CubeRenderTarget(resolution, { type: HalfFloatType });
   const generator = new PMREMGenerator(renderer);
@@ -52,8 +52,7 @@ export async function capture(merged: MergedData, renderer: WebGPURenderer, reso
   } finally {
     generator.dispose();
     target.dispose();
-    lamps.dispose();
-    sky.dispose();
+    for (const mesh of [...lamps, ...sky]) mesh.dispose();
   }
   return { size: resolution, ...shape, levels };
 }

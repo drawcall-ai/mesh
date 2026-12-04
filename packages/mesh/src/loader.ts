@@ -1,7 +1,7 @@
 import { CacheEntry, type Value } from "@drawcall/cache";
 import { bakingOf, type BakeOptions, type Baking } from "@drawcall/bake/options";
 import { deviceOf } from "@drawcall/bindless";
-import { MergedMesh } from "@drawcall/merge";
+import { MergedMesh, type MergedData } from "@drawcall/merge";
 import { BlockEncoder } from "./blocks.ts";
 import { Loader, type Object3D } from "three/webgpu";
 import { readMerged } from "./merged/read.ts";
@@ -11,13 +11,15 @@ import type { Platform } from "./platform/platform.ts";
 
 export interface MeshRequest {
   /**
-   * Creates the static scene to merge, its textures loaded. Write it inline in the load: the cache plugin warms it from
-   * its source in Node, so it may use only globals, its own declarations and what it imports dynamically.
+   * Creates the static scene to merge, its textures loaded: one object, or a list of parts, each merged into a mesh of
+   * its own and baked with the others at once. Write it inline in the load: the cache plugin warms it from its source in
+   * Node, so it may use only globals, its own declarations and what it imports dynamically.
    */
-  source: () => Object3D | Promise<Object3D>;
+  source: () => Object3D | Object3D[] | Promise<Object3D | Object3D[]>;
   /**
-   * How to bake what the source holds: its point and spot lights into a light map, its reflection probes into
-   * cubemaps, and AO where asked. Materials kept as they are, and transparent ones, receive none.
+   * How to bake what the source holds: its point and spot lights into a light map, unless `light` is false, its
+   * reflection probes into cubemaps, and AO where asked. Materials kept as they are, and transparent ones, receive none.
+   * A part's root sets its own `ao`, `light` and `density` in `userData.bake`, as `PartBakeOptions`.
    */
   bake?: BakeOptions;
 }
@@ -29,32 +31,40 @@ export interface MeshRequest {
  * literal `new CachedMeshLoader().loadAsync({ ... })` in Node, so browsers read the merged mesh without running the
  * source; a browser that misses merges it for itself.
  */
-export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
+export class CachedMeshLoader extends Loader<MergedMesh | MergedMesh[], MeshRequest> {
   /** Where the loader runs. */
   protected readonly platform: Platform = browser;
 
-  /** Load as `loadAsync` does, calling back. */
-  override load(request: MeshRequest, onLoad: (mesh: MergedMesh) => void, _onProgress?: unknown, onError?: (error: unknown) => void): void {
+  /** Load as `loadAsync` does, calling back with the merged mesh, or for a source of parts, the merged meshes. */
+  override load(request: MeshRequest, onLoad: (mesh: MergedMesh | MergedMesh[]) => void, _onProgress?: unknown, onError?: (error: unknown) => void): void {
     this.loadAsync(request).then(onLoad, (error: unknown) => {
       if (!onError) throw error;
       onError(error);
     });
   }
 
-  /** The merged mesh. It draws with WebGPURenderer on WebGPU only. */
-  override async loadAsync({ source, bake }: MeshRequest): Promise<MergedMesh> {
+  /**
+   * The merged mesh, or for a source that gives a list of parts, a merged mesh per part, in order. They draw with
+   * WebGPURenderer on WebGPU only.
+   */
+  override loadAsync(request: MeshRequest & { source: () => Object3D | Promise<Object3D> }): Promise<MergedMesh>;
+  override loadAsync(request: MeshRequest & { source: () => Object3D[] | Promise<Object3D[]> }): Promise<MergedMesh[]>;
+  override loadAsync(request: MeshRequest): Promise<MergedMesh | MergedMesh[]>;
+  override async loadAsync({ source, bake }: MeshRequest): Promise<MergedMesh | MergedMesh[]> {
     const baking = bakingOf(bake);
     // The encoder that compresses the textures gets ready while the entries download.
     const lease = leaseEncoder(this.platform);
     try {
-      return await this.loadMerged(source, baking, lease.encoder);
+      const merged = await this.loadMerged(source, baking, lease.encoder);
+      const meshes = MergedMesh.parts(merged);
+      return merged.listed ? meshes : meshes[0];
     } finally {
       lease.release();
     }
   }
 
   /** The merged mesh as the cache holds it, or merged, stored, then compressed by `encoder`. */
-  private async loadMerged(source: MeshRequest["source"], baking: Baking, encoder: Promise<BlockEncoder>): Promise<MergedMesh> {
+  private async loadMerged(source: MeshRequest["source"], baking: Baking, encoder: Promise<BlockEncoder>): Promise<MergedData> {
     const { session, write, decodeFile } = this.platform;
     // The glTF's JSON, and each file it names by URI, its binary file and its textures' image files, in entries of
     // their own.
@@ -80,7 +90,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     const [stored, cachedTextures] = await settled([read?.merged, reading, ...(read?.textures ?? [])]);
     const textures = cachedTextures?.filter((texture) => texture !== undefined);
     // A cache missing the mesh's JSON, its binary file or some of its textures merges it again.
-    if (stored && textures && textures.length === cachedTextures?.length) return new MergedMesh({ ...stored, format: (await encoder).format, textures });
+    if (stored && textures && textures.length === cachedTextures?.length) return { ...stored, format: (await encoder).format, textures };
     const { build, capture } = await import("@drawcall/merge/build");
     const built = await session((renderer) =>
       scoped(deviceOf(renderer), async () => {
@@ -121,13 +131,13 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
       );
       await jsonEntry.save(written.json);
     }
-    return new MergedMesh({ ...merged, format: blocks.format, textures: builtTextures });
+    return { ...merged, format: blocks.format, textures: builtTextures };
   }
 
   /** The entry of what `dependencies` derive, by name. Bump the version when the build, the bake or a stored layout changes. */
   private entry(dependencies: Record<string, Value>): CacheEntry {
     return new CacheEntry({
-      version: "@drawcall/mesh@24",
+      version: "@drawcall/mesh@25",
       dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, { value }])),
     });
   }

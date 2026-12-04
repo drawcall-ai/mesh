@@ -1,5 +1,15 @@
 import { deviceOf } from "@drawcall/bindless";
-import { MergedMaterial, MergedMesh, ReflectionProbe, blockFormatOf, type Baked, type TextureData, type TextureImage } from "@drawcall/merge";
+import {
+  MergedMaterial,
+  MergedMesh,
+  NO_PROBE,
+  ReflectionProbe,
+  blockFormatOf,
+  partition,
+  type Baked,
+  type TextureData,
+  type TextureImage,
+} from "@drawcall/merge";
 import { build, capture } from "@drawcall/merge/build";
 import { color } from "three/tsl";
 import {
@@ -69,9 +79,9 @@ const merge = async (object: Object3D, baked: Baked | null = null, values: numbe
     if (values.length && batch.materialId)
       batch.baked = Float32Array.from({ length: batch.materialId.length * values.length }, (_, i) => values[i % values.length]);
   }
-  const data = { ...built, baked: baked ?? built.baked, format, textures: blank(built.images) };
+  const data = { ...built, baked: baked ? [baked] : built.baked, format, textures: blank(built.images) };
   const { probes } = data;
-  return new MergedMesh(probes ? { ...data, probes: { ...probes, faces: await capture(data, renderer, resolution) } } : data);
+  return MergedMesh.parts(probes ? { ...data, probes: { ...probes, faces: await capture(data, renderer, resolution) } } : data)[0];
 };
 const triangles = (geometry: BufferGeometry) => (geometry.index?.count ?? 0) / 3;
 const target = new RenderTarget(16, 16);
@@ -147,9 +157,9 @@ test("merges a mesh of one material whole, whatever its geometry's groups, as th
 
 test("tells the AO bake how much of each alpha-tested triangle alpha testing keeps", async () => {
   let shares: (Float32Array | null)[] = [];
-  await build(scene(), renderer, async ({ batches, coverage }) => {
-    shares = coverage;
-    return { batches, baked: { light: false, ao: true, map: null } };
+  await build(scene(), renderer, async ({ parts }) => {
+    shares = parts[0].coverage;
+    return { parts: parts.map(({ batches }) => ({ batches, baked: { light: false, ao: true, maps: null } })), maps: [] };
   });
 
   // The two leaves, whose map is a checker of opaque and clear squares; the other batches test no alpha.
@@ -273,13 +283,75 @@ test("reflects its probes in a clone and in instanced copies, placed and turned"
   merged.dispose();
 });
 
+test("merges a list of parts apart, handing the bake each part's userData.bake, and fails on a part that draws nothing", async () => {
+  const material = (name: string) => new MeshStandardMaterial({ name });
+  const floor = new Mesh(new PlaneGeometry(2, 2).rotateX(-Math.PI / 2), material("floor"));
+  const wall = new Mesh(new PlaneGeometry(2, 2).translate(0, 1, -1), material("wall"));
+  // The wall's part holds the lamp, which bakes for both.
+  const outside = Object.assign(new Group().add(wall, new PointLight()), { name: "outside", userData: { bake: { light: false } } });
+  let handed: unknown[] = [];
+  const built = await build([floor, outside], renderer, async ({ parts, lights }) => {
+    handed = [...parts.map(({ name, bake }) => [name, bake]), lights.length];
+    return { parts: parts.map(({ batches }) => ({ batches, baked: { light: false, ao: false, maps: null } })), maps: [] };
+  });
+  expect(handed).toEqual([["part 0", undefined], ['part 1 "outside"', { light: false }], 1]);
+  expect(built.listed).toBe(true);
+  expect(built.batches.map(({ part, materialId }) => [part, [...new Set(materialId)].map((id) => built.materials[id].name)])).toEqual([
+    [0, ["floor"]],
+    [1, ["wall"]],
+  ]);
+  expect((await build(floor, renderer)).listed).toBe(false);
+  await expect(build([floor, new Group().add(new PointLight())], renderer)).rejects.toThrow(/part 1 has no visible meshes/);
+  await expect(build([outside, wall], renderer)).rejects.toThrow(/part 1 is also part 0 or inside it/);
+});
+
+test("partitions a source's triangles by the first filter that accepts each, keeping each mesh but the vertices it leaves", () => {
+  const floor = new Mesh(new PlaneGeometry(2, 2, 2, 1).rotateX(-Math.PI / 2), new MeshStandardMaterial());
+  Object.assign(floor, { name: "floor", userData: { kind: "oak" }, castShadow: true });
+  floor.position.set(10, 0, 0);
+  // Its left half by place, in world space, and the rest.
+  const [left, rest] = partition(new Group().add(floor), [(triangle) => triangle.getMidpoint(new Vector3()).x < 10, () => true]);
+  for (const [part, xs] of [
+    [left, [9, 10]],
+    [rest, [10, 11]],
+  ] as const) {
+    const [mesh] = part.children;
+    if (!(mesh instanceof Mesh)) throw new Error("the part holds no mesh");
+    expect([mesh.name, mesh.userData, mesh.castShadow, mesh.material]).toEqual(["floor", { kind: "oak" }, true, floor.material]);
+    expect(mesh.geometry.getAttribute("position").count).toBe(4);
+    const world = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+    world.computeBoundingBox();
+    expect([world.boundingBox?.min.x, world.boundingBox?.max.x]).toEqual(xs);
+  }
+  expect(() => partition(floor, [(triangle) => triangle.getMidpoint(new Vector3()).x < 10])).toThrow(/accept no triangle of "floor"/);
+  const several = new Mesh(new BoxGeometry(), [new MeshStandardMaterial(), new MeshStandardMaterial()]);
+  expect(() => partition(several, [() => true])).toThrow(/has several; make a mesh per material/);
+});
+
+test("gives a triangle past a reflection probe's box the probe only where it faces it", async () => {
+  const probe = new ReflectionProbe(new Box3(new Vector3(0, 0, 0), new Vector3(2, 2, 2)));
+  probe.position.set(1, 1, 1);
+  // A wall's faces just past the room's box: the inner one faces the probe and takes it, the outer one faces away.
+  const face = (name: string, turn: number, x: number) =>
+    new Mesh(new PlaneGeometry(2, 2).rotateY(turn).translate(x, 1, 1), new MeshStandardMaterial({ name }));
+  const built = await build(new Group().add(face("inner", -Math.PI / 2, 2.1), face("outer", Math.PI / 2, 2.2), probe), renderer);
+  const [{ index, materialId, probe: taken }] = built.batches;
+  const probes = new Map(Array.from(index, (v) => [built.materials[materialId?.[v] ?? 0].name, taken?.[v] ?? NO_PROBE]));
+  expect(probes).toEqual(
+    new Map([
+      ["inner", 0],
+      ["outer", NO_PROBE],
+    ]),
+  );
+});
+
 test("binds one texture for every reflection probe's cubemap, more than a shader's 16", async () => {
   const room = new Group().add(new Mesh(new BoxGeometry(), new MeshStandardMaterial()));
   for (let i = 0; i < 17; i++) room.add(new ReflectionProbe(new Box3(new Vector3(i, 0, 0), new Vector3(i + 1, 1, 1))));
   // Their cubemaps as though captured, a texel a face: what is bound matters here, not what is in it.
   const built = await build(room, renderer);
   const probes = built.probes && { ...built.probes, faces: { size: 1, skip: 0, lods: 0, levels: built.probes.boxes.map(() => [new Uint16Array(12 * 4)]) } };
-  const merged = new MergedMesh({ ...built, probes, format, textures: blank(built.images) });
+  const [merged] = MergedMesh.parts({ ...built, probes, format, textures: blank(built.images) });
   const device = deviceOf(renderer);
   device.pushErrorScope("validation");
   await renderer.compileAsync(new Scene().add(merged), new PerspectiveCamera());
@@ -338,7 +410,7 @@ test("binds at most the 8 vertex buffers WebGPU allows, whatever a batch carries
     probe: new Uint16Array(vertices),
   });
   const maps = { width: 4, height: 4, light: new Uint32Array(16), occlusion: new Uint16Array(16), bent: null };
-  const merged = new MergedMesh({ ...built, baked: { light: true, ao: true, maps }, format, textures: blank(built.images) });
+  const [merged] = MergedMesh.parts({ ...built, baked: [{ light: true, ao: true, maps: 0 }], maps: [maps], format, textures: blank(built.images) });
   const mesh = merged.children.find((child) => child instanceof Mesh && child.material instanceof MergedMaterial);
   if (!(mesh instanceof Mesh)) throw new Error("no merged draw");
   const geometry: BufferGeometry = mesh.geometry;

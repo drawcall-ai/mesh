@@ -1,6 +1,6 @@
-import { Vector3 } from "three/webgpu";
-import { NO_PROBE } from "../data.ts";
-import { trianglesOf, type Part } from "./parts.ts";
+import { BackSide, DoubleSide, Triangle, Vector3 } from "three/webgpu";
+import { NO_PROBE, type Probes } from "../data.ts";
+import { triangleOf, type Span } from "./source.ts";
 
 /**
  * How far past its box a triangle still takes a probe, as a share of the box's smallest side: the walls, floor and
@@ -9,23 +9,25 @@ import { trianglesOf, type Part } from "./parts.ts";
 const MARGIN = 0.25;
 
 /**
- * `part`'s triangles, by their first index, by the reflection probe of `boxes` they take, or `NO_PROBE`: the probe of
- * the box nearest a triangle's centre, within the box's margin; a box that holds it is 0 away, so that a window between
- * two rooms takes the nearer's.
+ * `span`'s `triangles`, by their first index, by the reflection probe of `probes` they take, or `NO_PROBE`: the probe of
+ * the box nearest a triangle's centre, within the box's margin, where it faces the probe; a box that holds it is 0 away,
+ * so that a window between two rooms takes the nearer's, and a triangle in it takes it whichever way it faces. A wall's
+ * face outside, which faces away from the room's probe, takes none.
  */
-export function trianglesByProbe(part: Part, boxes: number[][]): Map<number, number[]> {
-  if (boxes.length === 0) return new Map([[NO_PROBE, trianglesOf(part)]]);
-  const { geometry, matrix } = part;
-  const position = geometry.getAttribute("position");
-  const index = geometry.index;
+export function trianglesByProbe(span: Span, triangles: number[], { boxes, positions }: Omit<Probes, "faces">): Map<number, number[]> {
+  if (boxes.length === 0) return new Map([[NO_PROBE, triangles]]);
+  const { matrix, material } = span;
   const margins = boxes.map((box) => MARGIN * Math.min(box[3] - box[0], box[4] - box[1], box[5] - box[2]));
+  // The side shown, which a mirroring placement turns around, as merging does its triangles; both for a double-sided one.
+  const facing = material.side === DoubleSide ? 0 : (material.side === BackSide ? -1 : 1) * Math.sign(matrix.determinant());
   const byProbe = new Map<number, number[]>();
-  const corner = new Vector3();
+  const triangle = new Triangle();
   const centre = new Vector3();
-  for (const first of trianglesOf(part)) {
-    centre.set(0, 0, 0);
-    for (let k = 0; k < 3; k++) centre.add(corner.fromBufferAttribute(position, index ? index.getX(first + k) : first + k));
-    centre.divideScalar(3).applyMatrix4(matrix);
+  const normal = new Vector3();
+  const toward = new Vector3();
+  for (const first of triangles) {
+    triangleOf(span, first, triangle).getMidpoint(centre);
+    triangle.getNormal(normal).multiplyScalar(facing);
     let probe = NO_PROBE;
     let nearest = Infinity;
     boxes.forEach((box, i) => {
@@ -36,11 +38,12 @@ export function trianglesByProbe(part: Part, boxes: number[][]): Map<number, num
       }
       const away = Math.sqrt(squared);
       if (away > margins[i] || away >= nearest) return;
+      if (away > 0 && normal.dot(toward.fromArray(positions[i]).sub(centre)) < 0) return;
       probe = i;
       nearest = away;
     });
-    const triangles = byProbe.get(probe);
-    if (triangles) triangles.push(first);
+    const taking = byProbe.get(probe);
+    if (taking) taking.push(first);
     else byProbe.set(probe, [first]);
   }
   return byProbe;

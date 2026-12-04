@@ -1,11 +1,13 @@
 export { MergedMesh, type MaterialInfo } from "./mesh.ts";
 export { MergedMaterial, materialId } from "./material.ts";
 export { ReflectionProbe } from "./probes.ts";
+export { partition } from "./partition.ts";
 export { unstorable } from "./unstorable.ts";
 export {
   blockFormatOf,
   channelsOf,
   NO_PROBE,
+  UNBAKED,
   rebatch,
   type Baked,
   type BakeOutput,
