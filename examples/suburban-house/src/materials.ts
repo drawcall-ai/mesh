@@ -16,10 +16,10 @@ export class Materials {
   readonly #textures = new Map<string, THREE.Texture>();
   readonly #loading: Promise<void>[] = [];
 
-  /** `folder` is where the page serves the package's public/, which holds the textures/. */
+  /** `folder` is the public path of this package's public/, such as `suburban-house/`; `manager` resolves public paths, as with `publicURL`. */
   constructor(
     private readonly manager: THREE.LoadingManager,
-    private readonly folder: URL,
+    private readonly folder: string,
   ) {}
 
   /** The material made under `key`, made by `make` the first time. */
@@ -33,7 +33,7 @@ export class Materials {
 
   /** One map of a texture set, tiled to its real-world size. */
   texture(id: TextureSet, map: "diff" | "nor" | "arm"): THREE.Texture {
-    const url = new URL(`textures/${id}/${map}.webp`, this.folder).href;
+    const url = `${this.folder}textures/${id}/${map}.webp`;
     const loaded = this.#textures.get(url);
     if (loaded) return loaded;
     const texture = new THREE.Texture();

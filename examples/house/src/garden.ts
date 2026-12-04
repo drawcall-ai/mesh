@@ -64,13 +64,13 @@ const PLACEMENTS: Placement[] = [
 ];
 
 /** The rooms' models, `inside`, or else the garden's, placed, their textures loaded through `manager`. */
-export async function garden(manager: LoadingManager, folder: URL, inside: boolean): Promise<Group> {
+export async function garden(manager: LoadingManager, inside: boolean): Promise<Group> {
   const loader = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder);
   const group = new Group();
   group.name = "garden";
   const models = await Promise.all(
     PLACEMENTS.filter((placement) => (placement.inside ?? false) === inside).map(
-      async (placement) => [placement, (await loader.loadAsync(new URL(placement.file, folder).href)).scene] as const,
+      async (placement) => [placement, (await loader.loadAsync(`models/${placement.file}`)).scene] as const,
     ),
   );
   for (const [{ at, y = 0, scale = 1, instanced, node }, scene] of models) {

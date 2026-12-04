@@ -10,13 +10,12 @@ import { Group, LoadingManager, type Object3D } from "three/webgpu";
 
 const params = houseParams(0);
 const manager = new LoadingManager();
-// Public files load below the page's base; in Node, where the cache plugin runs this, from public/.
-manager.setURLModifier((url) => publicURL(new URL(url).pathname));
-const folder = new URL("suburban-house/", globalThis.location?.href ?? "http://localhost/");
+// Public files load by their paths below public/: below the page's base or, in Node, from public/.
+manager.setURLModifier(publicURL);
 
 /** The parts `make` makes from the house's materials, their textures loaded. */
 async function built(make: (materials: Materials) => Object3D[]): Promise<Group> {
-  const materials = new TableMaterials(manager, folder);
+  const materials = new TableMaterials(manager, "suburban-house/");
   const group = new Group().add(...make(materials));
   await materials.ready();
   return group;

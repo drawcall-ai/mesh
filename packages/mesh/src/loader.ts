@@ -3,7 +3,7 @@ import { bakingOf, type BakeOptions, type Baking } from "@drawcall/bake/options"
 import { deviceOf } from "@drawcall/bindless";
 import { MergedMesh } from "@drawcall/merge";
 import { BlockEncoder } from "./blocks.ts";
-import { Loader, type LoadingManager, type Object3D } from "three/webgpu";
+import { Loader, type Object3D } from "three/webgpu";
 import { readMerged } from "./merged/read.ts";
 import { BIN } from "./merged/schema.ts";
 import { browser } from "./platform/browser.ts";
@@ -11,21 +11,15 @@ import type { Platform } from "./platform/platform.ts";
 
 export interface MeshRequest {
   /**
-   * Creates the static scene to merge, its textures loaded, such as through the loader's manager. Write it inline in
-   * the load: the cache plugin warms it from its source in Node, so it may use only globals, its own declarations and
-   * what it imports dynamically.
+   * Creates the static scene to merge, its textures loaded. Write it inline in the load: the cache plugin warms it from
+   * its source in Node, so it may use only globals, its own declarations and what it imports dynamically.
    */
-  source: (context: { manager: LoadingManager }) => Object3D | Promise<Object3D>;
+  source: () => Object3D | Promise<Object3D>;
   /**
    * How to bake what the source holds: its point and spot lights into a light map, its reflection probes into
    * cubemaps, and AO where asked. Materials kept as they are, and transparent ones, receive none.
    */
   bake?: BakeOptions;
-}
-
-export interface CachedMeshLoaderOptions {
-  /** The URL browsers read merged meshes from, including any Vite base, such as `/app/_cache/`. Defaults to `/_cache/`. */
-  basePath?: string;
 }
 
 /**
@@ -38,13 +32,6 @@ export interface CachedMeshLoaderOptions {
 export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** Where the loader runs. */
   protected readonly platform: Platform = browser;
-
-  constructor(
-    manager?: LoadingManager,
-    private readonly options: CachedMeshLoaderOptions = {},
-  ) {
-    super(manager);
-  }
 
   /** Load as `loadAsync` does, calling back. */
   override load(request: MeshRequest, onLoad: (mesh: MergedMesh) => void, _onProgress?: unknown, onError?: (error: unknown) => void): void {
@@ -97,7 +84,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     const { build, capture } = await import("@drawcall/merge/build");
     const built = await session((renderer) =>
       scoped(deviceOf(renderer), async () => {
-        const object = await source({ manager: this.manager });
+        const object = await source();
         return build(object, renderer, async (input) => {
           const { bake } = await import("@drawcall/bake");
           return bake(input, deviceOf(renderer), baking);
@@ -141,7 +128,6 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   private entry(dependencies: Record<string, Value>): CacheEntry {
     return new CacheEntry({
       version: "@drawcall/mesh@24",
-      basePath: this.options.basePath,
       dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, { value }])),
     });
   }
