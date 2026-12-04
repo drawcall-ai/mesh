@@ -328,6 +328,15 @@ test("partitions a source's triangles by the first filter that accepts each, kee
     expect([world.boundingBox?.min.x, world.boundingBox?.max.x].map((x) => +(x ?? NaN).toFixed(6))).toEqual(xs);
   }
   expect(() => partition(floor, [(triangle) => triangle.getMidpoint(new Vector3()).x < -10])).toThrow(/accept no triangle of "floor"/);
+  // A mesh whose matrix three does not update keeps its place; one sheared by its parent is refused.
+  floor.matrixAutoUpdate = false;
+  const [kept] = partition(turned, [() => true]);
+  kept.children[0].updateMatrixWorld();
+  expect(kept.children[0].matrixWorld.elements.map((x) => +x.toFixed(6))).toEqual(floor.matrixWorld.elements.map((x) => +x.toFixed(6)));
+  const sheared = new Group().add(new Group().add(new Mesh(new BoxGeometry(), new MeshStandardMaterial())));
+  sheared.scale.set(2, 1, 1);
+  sheared.children[0].rotation.z = 1;
+  expect(() => partition(sheared, [() => true])).toThrow(/"Mesh" is sheared/);
   const several = new Mesh(new BoxGeometry(), [new MeshStandardMaterial(), new MeshStandardMaterial()]);
   expect(() => partition(several, [() => true])).toThrow(/has several; make a mesh per material/);
 });

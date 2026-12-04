@@ -68,8 +68,8 @@ export class CachedMeshLoader extends Loader<MergedMesh | MergedMesh[], MeshRequ
     const { session, write, decodeFile } = this.platform;
     // The glTF's JSON, and each file it names by URI, its binary file and its textures' image files, in entries of
     // their own.
-    const jsonEntry = this.entry({ source, baking, part: "gltf" });
-    const fileEntry = (uri: string) => this.entry({ source, baking, part: "file", uri });
+    const jsonEntry = this.entry({ source, baking, stored: "gltf" });
+    const fileEntry = (uri: string) => this.entry({ source, baking, stored: "file", uri });
     // The binary file downloads beside the JSON; once the JSON arrives, every texture downloads beside the binary file
     // and is decoded and compressed once a round of the encoder takes it, while the geometry decodes once its file
     // arrives.

@@ -73,6 +73,12 @@ function meshOf(mesh: Mesh, vertices: number[]): Mesh {
   geometry.setIndex(index);
   const copy = new Mesh().copy(mesh, false);
   copy.geometry = geometry;
+  copy.matrixAutoUpdate = true;
   mesh.matrixWorld.decompose(copy.position, copy.quaternion, copy.scale);
+  copy.updateMatrix();
+  // A position, rotation and scale hold no shear, such as a non-uniform scale under a turned parent gives.
+  const scale = Math.max(...mesh.matrixWorld.elements.map(Math.abs));
+  if (copy.matrix.elements.some((value, i) => Math.abs(value - mesh.matrixWorld.elements[i]) > 1e-6 * scale))
+    throw new Error(`@drawcall/mesh: partition keeps placements a mesh can hold, and "${mesh.name || mesh.type}" is sheared; scale it where it is not turned`);
   return copy;
 }
