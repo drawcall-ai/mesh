@@ -57,11 +57,12 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile && pnpm --filter @drawcall/mesh build
       # The bakes come from the examples' Drawcall project, where local builds store them: one entry per key, replaced
-      # by whichever branch last warmed it. The runner has no GPU, and a bake missing there runs on
-      # @drawcall/webgpu's CPU renderer until the job times out, so warm every example at the commit pushed to main.
+      # by whichever branch last warmed it. The runner has no GPU, so a bake missing there fails the build, listing
+      # each missing load: warm every example on a GPU at the commit pushed to main.
       - name: Build the examples
         env:
           DRAWCALL_AUTH_TOKEN: ${{ secrets.DRAWCALL_AUTH_TOKEN }}
+          DRAWCALL_CACHE_COMPUTE: 0
         run: |
           for example in house starship street; do
             pnpm --filter @drawcall/mesh-example-$example exec vite build --base /mesh/$example/ --outDir "$RUNNER_TEMP/site/$example"

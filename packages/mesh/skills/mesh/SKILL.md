@@ -13,23 +13,25 @@ description: Merge a static three.js WebGPU scene, of primitives and glTF models
 import { CachedMeshLoader } from "@drawcall/mesh";
 
 const merged = await new CachedMeshLoader().loadAsync({
-  source: async ({ manager }) => {
+  source: async () => {
     const { house } = await import("./house.ts");
-    return house(manager);
+    return house();
   },
   bake: { ao: true },
 });
 scene.add(merged);
 ```
 
-Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: it merges and bakes each load in Node during development and builds, which needs the optional peer dependencies `@drawcall/webgpu` and `sharp` installed, and pages read the result without running `source`. Write each load literally, with `source` inline and importing what it uses dynamically, as the cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` explains; editing the source's modules or the `bake` option bakes again. Under a Vite `base`, pass the cache's URL: ``new CachedMeshLoader(undefined, { basePath: `${import.meta.env.BASE_URL}_cache/` })``. A page that misses bakes the scene on its own GPU, blocking its main thread for seconds at a time, so let the plugin warm every load.
+Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: it merges and bakes each load in Node during development and builds, which needs the optional peer dependencies `@drawcall/webgpu` and `sharp` installed, and pages read the result without running `source`. Write each load literally, with `source` inline and importing what it uses dynamically, as the cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` explains; editing the source's modules or the `bake` option bakes again. A page that misses bakes the scene on its own GPU, blocking its main thread for seconds at a time, so let the plugin warm every load.
 
 ## Build the source
 
-Return the scene with its textures loaded: await the loaders, since the merge reads every texture once. In Node the source runs with the browser globals three's loaders need, but relative URLs resolve against no page; load public files through a `LoadingManager`, such as the one `source` gets, whose URL modifier applies `publicURL` from `@drawcall/cache` to their paths and passes `blob:` URLs, which textures embedded in a GLB load from, through as they are:
+Return the scene with its textures loaded: await the loaders, since the merge reads every texture once. In Node the source runs with the browser globals three's loaders need, but relative URLs resolve against no page; load public files by their paths below `public/`, such as `models/tree.gltf`, through a `LoadingManager` the source creates, whose URL modifier is `publicURL` from `@drawcall/cache`:
 
 ```ts
-manager.setURLModifier((url) => (url.startsWith("blob:") ? url : publicURL(new URL(url, "http://localhost/").pathname)));
+const manager = new LoadingManager();
+manager.setURLModifier(publicURL);
+const tree = await new GLTFLoader(manager).loadAsync("models/tree.gltf");
 ```
 
 glTF models load with `GLTFLoader` as they are, meshopt-compressed ones included. World transforms and draw ranges are baked in, instanced meshes give a copy per instance, and hidden objects are left out. Point and spot lights and `ReflectionProbe`s bake and leave the merged mesh. Anything else but static meshes, such as lines, LODs, skinned meshes, directional, hemisphere or ambient lights, or cameras, is refused with an error that names it: add the sun, the sky's lights and cameras beside the merged mesh. Faces of different materials in one plane z-fight once merged into one draw: separate them, such as by a millimetre.

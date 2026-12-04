@@ -15,14 +15,11 @@ import { garden } from "./garden.ts";
 // garden of imported models. Its outside and its rooms load apart: faces seen from inside, the walls' inner faces and
 // the room sides of window frames, sills and reveals, load with the rooms; faces seen from outside with the outside.
 
-/** Where a part of the house loads from: its textures, and its imported models. */
-function folders() {
+/** A manager that loads public files by their paths below public/. */
+function publicManager(): LoadingManager {
   const manager = new LoadingManager();
-  // Public files load beside the page, below its base; in Node, as the cache plugin runs the source, from public/.
-  // Textures embedded in a model load from blob: URLs, which stay as they are.
-  manager.setURLModifier((url) => (url.startsWith("blob:") ? url : publicURL(new URL(url).pathname)));
-  const root = globalThis.location?.href ?? "http://localhost/";
-  return { manager, house: new URL("suburban-house/", root), models: new URL("models/", root) };
+  manager.setURLModifier(publicURL);
+  return manager;
 }
 
 /**
@@ -31,12 +28,12 @@ function folders() {
  * lamp, which hangs over the room's centre.
  */
 export async function rooms({ merge }: { merge: boolean }): Promise<Group> {
-  const { manager, house, models } = folders();
-  const materials = merge ? new TableMaterials(manager, house) : new Materials(manager, house);
+  const manager = publicManager();
+  const materials = merge ? new TableMaterials(manager, "suburban-house/") : new Materials(manager, "suburban-house/");
   const params = houseParams(0);
   // The outside's faces seen from inside, such as the room sides of its window frames and sills.
   const joinery = exterior(materials, params, true);
-  const group = new Group().add(interior(materials, params), joinery, await garden(manager, models, true));
+  const group = new Group().add(interior(materials, params), joinery, await garden(manager, true));
   for (const { box } of floorPlan(params).rooms) {
     // A 60 W bulb's 60 candela.
     const lamp = new PointLight(LAMP, (60 * SKY) / 10_000, 0, 2);
@@ -57,8 +54,8 @@ export async function rooms({ merge }: { merge: boolean }): Promise<Group> {
  * material table holds, for `weather` to shade again after merging.
  */
 export async function outside({ merge }: { merge: boolean }): Promise<Group> {
-  const { manager, house, models } = folders();
-  const materials = merge ? new TableMaterials(manager, house) : new Materials(manager, house);
+  const manager = publicManager();
+  const materials = merge ? new TableMaterials(manager, "suburban-house/") : new Materials(manager, "suburban-house/");
   const params = houseParams(0);
   const building = exterior(materials, params);
   const lawn = new Mesh(new PlaneGeometry(36, 36).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "lawn", color: LAWN, roughness: 1 }));
@@ -66,7 +63,7 @@ export async function outside({ merge }: { merge: boolean }): Promise<Group> {
   // White paint over the grain of wood.
   const fence = picketFence(surface(materials, "wood_table_001", { color: "#ebe8e0", albedo: false, normalScale: 0.4 }), 14);
   fence.position.set(-16.8, 0, 13);
-  building.add(lawn, fence, porchLight(), await garden(manager, models, false));
+  building.add(lawn, fence, porchLight(), await garden(manager, false));
   await materials.ready();
   return building;
 }
