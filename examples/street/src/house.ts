@@ -1,51 +1,49 @@
 import { publicURL } from "@drawcall/cache";
-import { ReflectionProbe } from "@drawcall/mesh";
+import { ReflectionProbe, partition } from "@drawcall/mesh";
 import { exterior } from "@drawcall/mesh-example-suburban-house/exterior.ts";
-import { PARTITION, box3, floorPlan } from "@drawcall/mesh-example-suburban-house/floorplan.ts";
+import { box3, floorPlan } from "@drawcall/mesh-example-suburban-house/floorplan.ts";
 import { interior } from "@drawcall/mesh-example-suburban-house/interior.ts";
 import { ceilingLamp, probePosition } from "@drawcall/mesh-example-suburban-house/lighting.ts";
 import { low } from "@drawcall/mesh-example-suburban-house/low.ts";
-import { TableMaterials, type Materials } from "@drawcall/mesh-example-suburban-house/materials.ts";
-import { houseParams } from "@drawcall/mesh-example-suburban-house/params.ts";
-import { Group, LoadingManager, type Object3D } from "three/webgpu";
-import { split } from "./split.ts";
+import { TableMaterials } from "@drawcall/mesh-example-suburban-house/materials.ts";
+import { houseParams, wallThickness } from "@drawcall/mesh-example-suburban-house/params.ts";
+import { LoadingManager, Vector3, type Box3, type Object3D, type Triangle } from "three/webgpu";
 
-// The suburban house, variant 0, standing at the origin facing +z, in the parts the street draws it from.
+// The suburban house, variant 0, standing at the origin facing +z.
 
 const params = houseParams(0);
-const manager = new LoadingManager();
-// Public files load by their paths below public/: below the page's base or, in Node, from public/.
-manager.setURLModifier(publicURL);
-
-/** What `make` makes from the house's materials, their textures loaded. */
-async function built(make: (materials: Materials) => Group): Promise<Group> {
-  const materials = new TableMaterials(manager, "suburban-house/");
-  const object = make(materials);
-  await materials.ready();
-  return object;
-}
-
-/** In each room a ceiling lamp and a reflection probe, which merging bakes into a light map and the room's reflections. */
-const lighting = () =>
-  floorPlan(params).rooms.flatMap(({ box }) => {
-    const probe = new ReflectionProbe(box3(box));
-    probe.position.copy(probePosition(box));
-    return [ceilingLamp(box), probe];
-  });
-
-/** The house's outside. */
-export const outside = () => built((m) => exterior(m, params));
-/** The house's inside: its rooms with their lamps and probes, and the outside's faces seen from them, such as its window frames'. */
-export const inside = () => built((m) => new Group().add(interior(m, params), exterior(m, params, true), ...lighting()));
-/** The house's low shell, which its outside bakes onto. */
-export const shell = () => low(params);
 
 /**
- * The merged inside as the floor plan's rooms, one child each, named by its kind: a merge draws by material rather than by
- * room. Each room's box grows to take its walls' faces but not the next room's, beyond the partition between them.
+ * The house in the parts it merges into: its outside, which no lamp lights, then each room of the floor plan with its
+ * ceiling lamp, its reflection probe and the window and door frames' faces seen from it, their textures loaded.
  */
-export const rooms = (merged: Object3D) =>
-  split(
-    merged,
-    floorPlan(params).rooms.map(({ kind, box }) => ({ name: kind, box: box3(box).expandByScalar(PARTITION / 2) })),
-  );
+export async function parts(): Promise<Object3D[]> {
+  const manager = new LoadingManager();
+  // Public files load by their paths below public/: below the page's base or, in Node, from public/.
+  manager.setURLModifier(publicURL);
+  const materials = new TableMaterials(manager, "suburban-house/");
+  const outside = exterior(materials, params);
+  outside.userData.bake = { light: false };
+  const plan = floorPlan(params);
+  const boxes = plan.rooms.map(({ box }) => box3(box));
+  // The frames' faces seen from inside stand in the outer walls, beyond the rooms' boxes: each goes to the room whose box,
+  // grown into the walls short of their outer face, holds its centre, and the rest, such as the shutters' and bands'
+  // faces against the walls, which no room sees, to the outside.
+  const within = (box: Box3) => {
+    const reach = box.clone().expandByScalar(0.8 * wallThickness);
+    return (triangle: Triangle) => reach.containsPoint(triangle.getMidpoint(new Vector3()));
+  };
+  const frames = partition(exterior(materials, params, true), [...boxes.map(within), () => true]);
+  outside.attach(frames[boxes.length]);
+  const rooms = [...interior(materials, params).children].map((room, i) => {
+    const { box } = plan.rooms[i];
+    const probe = new ReflectionProbe(boxes[i]);
+    probe.position.copy(probePosition(box));
+    return room.add(ceilingLamp(box), probe).attach(frames[i]);
+  });
+  await materials.ready();
+  return [outside, ...rooms];
+}
+
+/** The house's low shell, which its outside bakes onto. */
+export const shell = () => low(params);
