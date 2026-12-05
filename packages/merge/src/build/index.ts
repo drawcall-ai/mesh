@@ -36,7 +36,7 @@ export type Bake = (input: BakeInput) => Promise<BakeOutput | null>;
 export async function build(source: Object3D | Object3D[], renderer: WebGPURenderer, bake?: Bake): Promise<BuiltData> {
   const { spans, parts, lights, probes } = sourceOf(source);
   if (!parts.length) throw new Error("@drawcall/mesh: the source gives no parts");
-  // A part that draws nothing is a mistake, such as an object left empty, as lamps and probes need no part of their own.
+  // A part that draws nothing is a mistake, such as an object left empty: lamps and probes need no part of their own.
   parts.forEach(({ name }, part) => {
     if (!spans.some((span) => span.part === part)) throw new Error(`@drawcall/mesh: ${name} has no visible meshes`);
   });

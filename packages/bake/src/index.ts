@@ -64,8 +64,8 @@ const BOUNCES = 3;
  *   sky's light from farther, which few rays find in a dim room, is smoothed.
  *
  * The meshes of small triangles, such as scans, take their values at their vertices, as `baked`, and the rest are
- * unwrapped into charts of a baked map, one per group of parts of one `PartBaking`, every texel bilinear filtering reads
- * traced, then smoothed and filled. Double-sided batches bake each side, which the side drawn takes. Every opaque batch
+ * unwrapped into charts of a baked map, one per group of parts of one `PartBaking`, every texel bilinear filtering
+ * reads traced, then smoothed and filled. Double-sided batches bake each side, which the side drawn takes. Every opaque batch
  * occludes, an alpha-tested one by the share of each triangle `coverage` gives; transparent batches, and batches of
  * materials kept as they are, pass unchanged.
  */
@@ -78,12 +78,12 @@ export async function bake({ parts, albedo, emission, lights }: BakeInput, devic
   // The parts by what they hold, light only where something sheds it, each group baked into one map.
   const groups = new Map<string, { baking: PartBaking; parts: number[] }>();
   bakings.forEach(({ light, ao, density }, p) => {
-    const held: PartBaking = { light: lit && light, ao, density };
-    if (!held.light && !held.ao) return;
-    const key = JSON.stringify(held);
+    const holds: PartBaking = { light: lit && light, ao, density };
+    if (!holds.light && !holds.ao) return;
+    const key = JSON.stringify(holds);
     const group = groups.get(key);
     if (group) group.parts.push(p);
-    else groups.set(key, { baking: held, parts: [p] });
+    else groups.set(key, { baking: holds, parts: [p] });
   });
   if (!groups.size) return null;
   // Lamps light nothing held where no part holds light.

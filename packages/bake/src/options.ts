@@ -35,8 +35,8 @@ export interface BakeOptions {
 
 /**
  * How a part of a load holds what the load bakes over it, in place of the load's options of these names, set as its
- * root's `userData.bake`. Its `density` is that of its baked map alone: how sharp lamp and contact shadows are follows
- * the load's.
+ * root's `userData.bake`, or a single object's. Its `density` sets how coarse its baked map is; the size of lamps
+ * and how far contact shadows reach follow the load's.
  */
 export type PartBakeOptions = Pick<BakeOptions, "density" | "ao" | "light">;
 

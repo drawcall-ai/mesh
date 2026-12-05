@@ -310,7 +310,7 @@ test("partitions a source's triangles by the first filter that accepts each, kee
   const floor = new Mesh(new PlaneGeometry(2, 2, 2, 1).rotateX(-Math.PI / 2), new MeshStandardMaterial());
   Object.assign(floor, { name: "floor", userData: { kind: "oak" }, castShadow: true });
   floor.position.set(10, 0, 0);
-  // Under a parent turned around, so at x = -10 in the world; its half towards -x by place, in world space, and the rest.
+  // Under a parent turned around, at x = -10 in the world; its half towards -x, by place in world space, and the rest.
   const turned = new Group().add(floor);
   turned.rotation.y = Math.PI;
   const [west, rest] = partition(turned, [(triangle) => triangle.getMidpoint(new Vector3()).x < -10, () => true]);
@@ -320,7 +320,8 @@ test("partitions a source's triangles by the first filter that accepts each, kee
   ] as const) {
     const [mesh] = part.children;
     if (!(mesh instanceof Mesh)) throw new Error("the part holds no mesh");
-    expect([mesh.name, mesh.userData, mesh.castShadow, mesh.material]).toEqual(["floor", { kind: "oak" }, true, floor.material]);
+    expect([mesh.name, mesh.userData, mesh.castShadow]).toEqual(["floor", { kind: "oak" }, true]);
+    expect(mesh.material).toBe(floor.material);
     expect(mesh.geometry.getAttribute("position").count).toBe(4);
     mesh.updateMatrixWorld();
     const world = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);

@@ -44,7 +44,12 @@ export function readMerged(
       batches,
       baked,
       maps: await Promise.all(
-        maps.map(async ({ width, height, view: index, bent, ...held }) => ({ width, height, bent, ...(await decodeMaps(view(index), held, decodeFile)) })),
+        maps.map(async ({ width, height, view: index, bent, ...channels }) => ({
+          width,
+          height,
+          bent,
+          ...(await decodeMaps(view(index), channels, decodeFile)),
+        })),
       ),
       probes: probes && {
         boxes: probes.boxes,
@@ -137,16 +142,16 @@ async function gunzip(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
 // The floats of what a merged mesh baked from the lossless image files `writeMerged` stores them in, as browsers decode
 // them exactly.
 
-/** The light and occlusion of an image file `encodeMaps` wrote, those it `held`. */
+/** The light and occlusion of an image file `encodeMaps` wrote, those its `channels` hold. */
 async function decodeMaps(
   file: Uint8Array,
-  held: { light: boolean; occlusion: boolean },
+  channels: { light: boolean; occlusion: boolean },
   decodeFile: DecodeFile,
 ): Promise<Pick<BakedMaps, "light" | "occlusion">> {
   const image = pixelsOf(await decodeFile(file));
   const count = image.length / 8;
-  const light = held.light ? new Uint32Array(count) : null;
-  const occlusion = held.occlusion ? new Uint16Array(count) : null;
+  const light = channels.light ? new Uint32Array(count) : null;
+  const occlusion = channels.occlusion ? new Uint16Array(count) : null;
   for (let t = 0; t < count; t++) {
     const [a, b] = [4 * t, 4 * (count + t)];
     if (light) light[t] = (image[a] | (image[a + 1] << 8) | (image[a + 2] << 16) | (image[b] << 24)) >>> 0;

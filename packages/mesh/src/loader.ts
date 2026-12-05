@@ -12,14 +12,15 @@ import type { Platform } from "./platform/platform.ts";
 export interface MeshRequest {
   /**
    * Creates the static scene to merge, its textures loaded: one object, or a list of parts, each merged into a mesh of
-   * its own and baked with the others at once. Write it inline in the load: the cache plugin warms it from its source in
-   * Node, so it may use only globals, its own declarations and what it imports dynamically.
+   * its own and baked with the others at once. Write it inline in the load: the cache plugin warms it from its source
+   * in Node, so it may use only globals, its own declarations and what it imports dynamically.
    */
   source: () => Object3D | Object3D[] | Promise<Object3D | Object3D[]>;
   /**
    * How to bake what the source holds: its point and spot lights into a light map, unless `light` is false, its
-   * reflection probes into cubemaps, and AO where asked. Materials kept as they are, and transparent ones, receive none.
-   * A part's root sets its own `ao`, `light` and `density` in `userData.bake`, as `PartBakeOptions`.
+   * reflection probes into cubemaps, and AO where asked. Materials kept as they are, and transparent ones, receive
+   * none. A part's root, or a single object, sets its own `ao`, `light` and `density` in `userData.bake`, as
+   * `PartBakeOptions`.
    */
   bake?: BakeOptions;
 }
@@ -180,8 +181,8 @@ interface SharedEncoder {
 const encoders = new Map<Platform, SharedEncoder>();
 
 /**
- * `platform`'s block encoder, leased to one more load until it calls `release`: the last load to release it destroys it and
- * its device, so that a page between loads keeps neither.
+ * `platform`'s block encoder, leased to one more load until it calls `release`: the last load to release it destroys it
+ * and its device, so that a page between loads keeps neither.
  */
 function leaseEncoder(platform: Platform): { encoder: Promise<BlockEncoder>; release(): void } {
   const shared = encoders.get(platform) ?? share(platform);
