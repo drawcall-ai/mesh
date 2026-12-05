@@ -1,4 +1,4 @@
-import { NO_PROBE, type Baked, type BakedMaps, type DrawnBatch, type MergedData, type TextureHeader } from "@drawcall/merge";
+import { NO_PROBE, type BakedMaps, type DrawnBatch, type MergedData, type TextureHeader } from "@drawcall/merge";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { DataUtils } from "three/webgpu";
 import { ATTRIBUTES, BAKED, EXTENSION, MESHOPT, type DecodeFile, type MergedGltf } from "./schema.ts";
@@ -37,20 +37,20 @@ export function readMerged(
     await MeshoptDecoder.ready;
     const view = (index: number) => viewOf(json, bytes, index);
     const batches = json.meshes.map((mesh, index) => readBatch(json, view, mesh, json.nodes[index].translation));
-    const { baked, probes } = json.extensions[EXTENSION];
+    const { listed, baked, maps, probes } = json.extensions[EXTENSION];
     return {
+      listed,
       materials,
       batches,
-      baked: baked && {
-        light: baked.light,
-        ao: baked.ao,
-        maps: baked.maps && {
-          width: baked.maps.width,
-          height: baked.maps.height,
-          bent: baked.maps.bent,
-          ...(await decodeMaps(view(baked.maps.view), baked, decodeFile)),
-        },
-      },
+      baked,
+      maps: await Promise.all(
+        maps.map(async ({ width, height, view: index, bent, ...channels }) => ({
+          width,
+          height,
+          bent,
+          ...(await decodeMaps(view(index), channels, decodeFile)),
+        })),
+      ),
       probes: probes && {
         boxes: probes.boxes,
         positions: probes.positions,
@@ -82,7 +82,7 @@ function viewOf(json: MergedGltf, bin: Uint8Array, index: number): Uint8Array {
  * one view in order.
  */
 function readBatch(json: MergedGltf, view: (index: number) => Uint8Array, mesh: MergedGltf["meshes"][number], origin: number[]): DrawnBatch {
-  const material = mesh.extensions[EXTENSION];
+  const { part, material } = mesh.extensions[EXTENSION];
   const { attributes } = mesh.primitives[0];
   const { accessors } = json;
   /** The decoded view of attribute `name`'s accessor, which holds the whole of it, or null for one the batch lacks. */
@@ -115,6 +115,7 @@ function readBatch(json: MergedGltf, view: (index: number) => Uint8Array, mesh: 
   // A side's baked values: the one view of its light and AO accessors.
   const baked = (names: { light: string; ao: string }) => floats(values(names.light) ?? values(names.ao));
   return {
+    part,
     material,
     position,
     normal,
@@ -141,12 +142,16 @@ async function gunzip(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
 // The floats of what a merged mesh baked from the lossless image files `writeMerged` stores them in, as browsers decode
 // them exactly.
 
-/** The light and occlusion of an image file `encodeMaps` wrote, those `baked`. */
-async function decodeMaps(file: Uint8Array, baked: Omit<Baked, "maps">, decodeFile: DecodeFile): Promise<Pick<BakedMaps, "light" | "occlusion">> {
+/** The light and occlusion of an image file `encodeMaps` wrote, those its `channels` hold. */
+async function decodeMaps(
+  file: Uint8Array,
+  channels: { light: boolean; occlusion: boolean },
+  decodeFile: DecodeFile,
+): Promise<Pick<BakedMaps, "light" | "occlusion">> {
   const image = pixelsOf(await decodeFile(file));
   const count = image.length / 8;
-  const light = baked.light ? new Uint32Array(count) : null;
-  const occlusion = baked.ao ? new Uint16Array(count) : null;
+  const light = channels.light ? new Uint32Array(count) : null;
+  const occlusion = channels.occlusion ? new Uint16Array(count) : null;
   for (let t = 0; t < count; t++) {
     const [a, b] = [4 * t, 4 * (count + t)];
     if (light) light[t] = (image[a] | (image[a + 1] << 8) | (image[a + 2] << 16) | (image[b] << 24)) >>> 0;

@@ -15,6 +15,7 @@ import {
   SRGBColorSpace,
   Vector3,
   type BufferGeometry,
+  type Object3D,
 } from "three/webgpu";
 import { afterAll, beforeAll, expect, test } from "vitest";
 
@@ -35,11 +36,17 @@ const saved = async () => {
 
 /** The cache plugin tags each function a load passes inline with its identity; tests stand in for it. */
 const inline = <T extends object>(fn: T, id: string): T => Object.assign(fn, { [Symbol.for("@drawcall/cache.function")]: id });
-/** A source to load under the identity of one stored before: reading what was stored must not run it. */
-const unrun = (id: string) =>
-  inline(() => {
+/**
+ * A source, of one object or with `list`, of parts, to load under the identity of one stored before: reading what was
+ * stored must not run it.
+ */
+function unrun(id: string): () => Object3D;
+function unrun(id: string, list: "list"): () => Object3D[];
+function unrun(id: string): () => never {
+  return inline(() => {
     throw new Error("the stored mesh was built again");
   }, id);
+}
 
 /** A textured box on a ground, of two materials. */
 function scene(): Group {
@@ -160,6 +167,38 @@ test("bakes what glows, where asked, into a light map without any lamp", async (
   expect(baked.occlusion).toBeNull();
   const plain = await new CachedMeshLoader().loadAsync({ source: inline(glowing, "glowing") });
   expect(plain.irradiance).toBeNull();
+});
+
+test("merges a mesh per part of a list, baked at once, holding in each what its userData.bake asks for, and reads them back", async () => {
+  // The ground without the lamp's light, and the box with the lamp.
+  const parts = () => {
+    const [ground, box] = scene().children;
+    const lamp = new PointLight("white", 2, 0, 2);
+    lamp.position.set(1, 1.5, 0);
+    ground.userData.bake = { light: false };
+    return [ground, new Group().add(box, lamp)];
+  };
+  const before = (await saved()).length;
+  const built = await new CachedMeshLoader().loadAsync({ source: inline(parts, "parts"), bake: { ao: true } });
+  const [ground, box] = built;
+  expect([ground.occlusion !== null, ground.irradiance !== null]).toEqual([true, false]);
+  expect([box.occlusion !== null, box.irradiance !== null]).toEqual([true, true]);
+  const drawn = (merged: MergedMesh) => merged.children.map((child) => (child instanceof Mesh ? triangles(child.geometry) : 0));
+  expect([drawn(ground), drawn(box)]).toEqual([[2], [12]]);
+  // One table for both.
+  expect(ground.materials).toBe(box.materials);
+  const entries = await saved();
+  // The JSON, the binary file, which holds both baked maps, the brick's map, and each baked map's bent directions.
+  expect(entries).toHaveLength(before + 5);
+  const read = await new CachedMeshLoader().loadAsync({ source: unrun("parts", "list"), bake: { ao: true } });
+  expect(await saved()).toEqual(entries);
+  expect(read.map(shape)).toEqual(built.map(shape));
+  // A list of one is still a list.
+  expect(await new CachedMeshLoader().loadAsync({ source: inline(() => [scene()], "listed") })).toHaveLength(1);
+  const misspelt = () => [Object.assign(scene(), { name: "garden", userData: { bake: { lights: false } } })];
+  await expect(new CachedMeshLoader().loadAsync({ source: inline(misspelt, "misspelt"), bake: { ao: true } })).rejects.toThrow(
+    /part 0 "garden"'s userData\.bake has no option "lights"/,
+  );
 });
 
 test("stores byte-identical entries for the same source", async () => {

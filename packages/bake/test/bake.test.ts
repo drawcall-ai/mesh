@@ -5,10 +5,11 @@ import { BoxGeometry, BufferGeometry, CylinderGeometry, DoubleSide, Float32Buffe
 import { expect, test } from "vitest";
 
 /** A table batch of `geometry`, every vertex of material `id`. */
-function batchOf(geometry: BufferGeometry, id: number, transparent = false, side: number = FrontSide): BatchData {
+function batchOf(geometry: BufferGeometry, id: number, transparent = false, side: number = FrontSide, part = 0): BatchData {
   const array = (name: string) => Float32Array.from(geometry.getAttribute(name).array);
   const count = geometry.getAttribute("position").count;
   return {
+    part,
     material: { state: { transparent, side } },
     position: array("position"),
     normal: array("normal"),
@@ -57,7 +58,7 @@ if (!adapter) throw new Error("no WebGPU adapter");
 const device = await adapter.requestDevice();
 device.addEventListener("uncapturederror", (event) => console.log("GPUERR", event.error.message));
 /** AO at the default 25 texels a metre, in a scene in metres. */
-const AO: Baking = { unit: 1, density: 25, ao: true, emissive: false, resolution: 128 };
+const AO: Baking = { unit: 1, density: 25, ao: true, light: true, emissive: false, resolution: 128 };
 /**
  * `batches` baked as `baking` says, with the lamps given, of materials `grey`, black by default, which bounce nothing,
  * so that AO is the share of the sky the geometry leaves open, and glowing as `emission` gives per material, by default
@@ -74,20 +75,31 @@ const bake = async (
   } = {},
 ) => {
   const albedo = [0, 1, 2].map((): [number, number, number] => [grey, grey, grey]);
-  const baked = await bakeWith({ batches, coverage, albedo, emission, lights }, device, baking);
-  if (!baked) throw new Error("nothing was baked");
-  return baked;
+  return single(await bakeWith({ parts: [{ name: "the source", bake: undefined, batches, coverage }], albedo, emission, lights }, device, baking));
+};
+
+/** What was baked over a part: its batches, and what was baked, its map, if any, in place of its index. */
+interface PartBake {
+  batches: BatchData[];
+  baked: { light: boolean; ao: boolean; map: BakeOutput["maps"][number] | null };
+}
+
+/** What `output` baked over part `p`. */
+const single = (output: BakeOutput | null, p = 0): PartBake => {
+  if (!output) throw new Error("nothing was baked");
+  const { batches, baked } = output.parts[p];
+  return { batches, baked: { light: baked.light, ao: baked.ao, map: baked.maps === null ? null : output.maps[baked.maps] } };
 };
 
 /** Channel `channel` of `baked`'s map at the normalized place (u, v), the texel there. */
-const texelAt = ({ map }: BakeOutput, u: number, v: number, channel: number) => {
+const texelAt = ({ map }: PartBake["baked"], u: number, v: number, channel: number) => {
   if (!map) throw new Error("nothing was baked into a map");
   const channels = map.texels.length / (map.width * map.height);
   return map.texels[channels * (Math.floor(v * map.height) * map.width + Math.floor(u * map.width)) + channel];
 };
 
 /** The value of channel `channel` of side `side` (0 the front, 1 the back) at vertex `v` of `batch`, of its vertex or its texel. */
-const valueAt = (baked: BakeOutput, batch: BatchData, v: number, side = 0, channel = 0) => {
+const valueAt = (baked: PartBake["baked"], batch: BatchData, v: number, side = 0, channel = 0) => {
   const values = side ? batch.bakedBack : batch.baked;
   const value = values?.[(values.length / (batch.position.length / 3)) * v + channel] ?? -1;
   if (value >= 0) return value;
@@ -100,7 +112,7 @@ const vertices = (batch: BatchData) =>
   [...new Set(batch.index)].map((v) => ({ x: batch.position[3 * v], y: batch.position[3 * v + 1], z: batch.position[3 * v + 2], v }));
 
 /** Channel `channel` of side `side` of the map at the point (x, z) of a horizontal `batch`. */
-const valueAtPoint = (baked: BakeOutput, batch: BatchData, x: number, z: number, side = 0, channel = 0) => {
+const valueAtPoint = (baked: PartBake["baked"], batch: BatchData, x: number, z: number, side = 0, channel = 0) => {
   const { position: p, index } = batch;
   const bakedUv = (side ? batch.bakedBackUv : null) ?? batch.bakedUv;
   if (!bakedUv) throw new Error("the batch is not in the map");
@@ -230,7 +242,7 @@ const room = (...inside: BatchData[]) => [
   ...inside,
 ];
 /** Light alone, at the default density. */
-const LIGHT: Baking = { unit: 1, density: 25, ao: false, emissive: false, resolution: 128 };
+const LIGHT: Baking = { unit: 1, density: 25, ao: false, light: true, emissive: false, resolution: 128 };
 
 test("bakes AO as the share of a uniform sky's light reaching a room through its openings, directly and off its surfaces, and the way it leaves", async () => {
   /** AO's occlusion and bent direction at the floor's points (x, z) of `batches` of `grey` materials, 10 cm a texel. */
@@ -296,9 +308,13 @@ test("bakes what glows as area lights where asked, lighting what faces it", asyn
     [0, 0, 0],
   ];
   // Not asked, it glows but bakes nothing.
-  expect(
-    await bakeWith({ batches: [floor, panel], coverage: [null, null], albedo: emission.map(() => [0, 0, 0]), emission, lights: [] }, device, LIGHT),
-  ).toBeNull();
+  const input = {
+    parts: [{ name: "the source", bake: undefined, batches: [floor, panel], coverage: [null, null] }],
+    albedo: emission.map((): [number, number, number] => [0, 0, 0]),
+    emission,
+    lights: [],
+  };
+  expect(await bakeWith(input, device, LIGHT)).toBeNull();
   const { batches, baked } = await bake([floor, panel], { ...LIGHT, emissive: true }, { emission });
   expect(baked).toMatchObject({ light: true, ao: false });
   const lit = (x: number, z: number) => valueAtPoint(baked, batches[0], x, z, 0, 0);
@@ -326,4 +342,32 @@ test("fails on more coincident occluders than the BVH holds in one place", async
   const square = batchOf(new PlaneGeometry(0.1, 0.1).translate(0, 0.5, 0), 1);
   square.index = Uint32Array.from({ length: 35000 * 6 }, (_, i) => square.index[i % 6]);
   await expect(bake([floor, square])).rejects.toThrow(/crowd one spot too densely for the bake's BVH/);
+});
+
+test("bakes parts at once, each shadowing the others, and holds in each what it asks for, in a map shared by those alike", async () => {
+  // A floor and a box on it under the lamp, and a pane, in parts apart: the floor holds AO alone, the box and the
+  // pane AO and light, and a second pane nothing.
+  const floor = batchOf(new PlaneGeometry(4, 4).rotateX(-Math.PI / 2), 0, false, FrontSide, 0);
+  const box = batchOf(new BoxGeometry(0.4, 0.4, 0.4).translate(0.75, 0.2, 0), 1, false, FrontSide, 1);
+  const pane = batchOf(new PlaneGeometry(1, 1).translate(-1, 0.5, 0), 2, false, FrontSide, 2);
+  const plain = batchOf(new PlaneGeometry(1, 1).translate(1, 0.5, -1), 2, false, FrontSide, 3);
+  const bakes = [{ light: false }, undefined, {}, { ao: false, light: false }];
+  const parts = [floor, box, pane, plain].map((batch, p) => ({ name: `part ${p}`, bake: bakes[p], batches: [batch], coverage: [null] }));
+  const black = [0, 1, 2].map((): [number, number, number] => [0, 0, 0]);
+  const output = await bakeWith({ parts, albedo: black, emission: black, lights: [lamp] }, device, AO);
+  expect(output?.parts.map(({ baked }) => baked)).toEqual([
+    { light: false, ao: true, maps: 0 },
+    { light: true, ao: true, maps: 1 },
+    { light: true, ao: true, maps: 1 },
+    { light: false, ao: false, maps: null },
+  ]);
+  expect(output?.parts[3].batches).toEqual([plain]);
+  const [ground, lit] = [single(output, 0), single(output, 1)];
+  // The box, of the other part, darkens the floor's AO along its foot.
+  expect(valueAtPoint(ground.baked, ground.batches[0], 0.97, 0)).toBeLessThan(0.6);
+  expect(valueAtPoint(ground.baked, ground.batches[0], -1.9, 1.9)).toBeGreaterThan(0.97);
+  // The lamp lights the box's top.
+  const top = vertices(lit.batches[0]).find(({ y, v }) => y > 0.39 && lit.batches[0].normal[3 * v + 1] > 0.9);
+  if (!top) throw new Error("the box has no top");
+  expect(valueAt(lit.baked, lit.batches[0], top.v)).toBeGreaterThan(0.5);
 });
