@@ -6,7 +6,6 @@ import { color, vec3 } from "three/tsl";
 import {
   Color,
   DirectionalLight,
-  Group,
   Matrix4,
   Mesh,
   MeshStandardMaterial,
@@ -21,7 +20,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSMShadowNode } from "three/addons/csm/CSMShadowNode.js";
 
 // 128 copies of one house along four streets, drawn by one Lod: up close the house merged by @drawcall/mesh, further
-// away the levels @drawcall/lod bakes from it, each level in one draw for all the houses that show it.
+// away the levels @drawcall/lod bakes from it, each level drawn once for all the houses that show it.
 
 const canvas = document.getElementById("stage");
 if (!(canvas instanceof HTMLCanvasElement)) throw new Error("#stage is not a canvas");
@@ -65,46 +64,35 @@ const follow = (viewer: PerspectiveCamera) => {
   cascades.updateFrustums();
 };
 
-const [outside, inside, levels] = await Promise.all([
-  new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).outside(), bake: { ao: true } }),
-  new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).inside(), bake: { ao: true } }),
-  new CachedLodLoader().loadAsync({
-    source: async () => (await import("./house.ts")).outside(),
-    levels: [
-      {
-        type: "baked",
-        low: async () => (await import("./house.ts")).shell(),
-        // Seen through the windows: the inside as merged, its lamps baked into its light map, a child per room. Its load
-        // repeats the page's inside load as written, so that both read one cached entry.
-        interior: async () =>
-          (await import("./house.ts")).rooms(
-            await new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).inside(), bake: { ao: true } }),
-          ),
-        // The merged house only for the nearest houses, taller than 320 pixels: drawn for more, it costs a headset's frame
-        // more than it has.
-        maxPixels: 320,
-      },
-      {
-        type: "baked",
-        low: async () => (await import("./house.ts")).shell(),
-        interior: async () =>
-          (await import("./house.ts")).rooms(
-            await new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).inside(), bake: { ao: true } }),
-          ),
-        textureSize: 128,
-        maxPixels: 40,
-      },
-      { type: "empty", maxPixels: 3 },
-    ],
-  }),
-]);
-// The inside drawn after the outside, so that where the outside's walls hide it, its fragments fail the depth test
-// before they are shaded.
-inside.traverse((node) => (node.renderOrder = 1));
-const house = new Group().add(outside, inside);
+// One load of the levels, whose source, the house merged by @drawcall/mesh with its lamps baked into its light map,
+// draws up close and lends its rooms to the baked levels, to show through their windows.
+const levels = await new CachedLodLoader().loadAsync({
+  source: async () => {
+    const { Group } = await import("three/webgpu");
+    const parts = await new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).parts(), bake: { ao: true } });
+    return new Group().add(...parts);
+  },
+  levels: [
+    {
+      type: "baked",
+      low: async () => (await import("./house.ts")).shell(),
+      interior: ({ source }) => source.children.slice(1),
+      // Up to 320 pixels tall; taller, the source draws: the merged house.
+      maxPixels: 320,
+    },
+    {
+      type: "baked",
+      low: async () => (await import("./house.ts")).shell(),
+      interior: ({ source }) => source.children.slice(1),
+      textureSize: 128,
+      maxPixels: 40,
+    },
+    { type: "empty", maxPixels: 3 },
+  ],
+});
 
-// The merged house in place of the ladder's source, on 16 lots either side of each street, facing it.
-const street = new Lod([{ object: house }, ...levels.slice(1)], 128);
+// On 16 lots either side of each street, facing it.
+const street = new Lod(levels, 128);
 for (let i = 0; i < street.count; i++) {
   const south = Math.floor(i / 16) % 2 === 0;
   const z = -Math.floor(i / 32) * 84 + (south ? 24 : -24);

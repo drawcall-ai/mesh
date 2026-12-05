@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@drawcall/cache": "^0.14.0",
-    "@drawcall/lod": "^0.13.0",
+    "@drawcall/lod": "^0.14.0",
     "@drawcall/mesh": "workspace:*",
     "@drawcall/mesh-example-headset": "workspace:*",
     "@drawcall/mesh-example-suburban-house": "workspace:*",

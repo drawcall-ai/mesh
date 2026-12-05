@@ -64,11 +64,16 @@ Split the house's faces by the side they are seen from: the walls' inner faces, 
 ```ts
 // house.ts, which the source imports
 export function houseParts(): Object3D[] {
-  // rooms: each a group and the Box3 it fills, in world space; frames: their faces seen from the rooms and from outside
+  // rooms: each a group and the Box3 it fills, in world space; frames: their faces seen from outside and from the rooms,
+  // those seen from a room lying in its outer walls, up to WALL (the walls' thickness) beyond its box
   const { outside, frames, rooms } = house();
   outside.userData.bake = { light: false };
-  const inside = (box: Box3) => (triangle: Triangle) => box.containsPoint(triangle.getMidpoint(new Vector3()));
-  const framed = partition(frames, [...rooms.map(({ box }) => inside(box)), () => true]);
+  const within = (box: Box3) => {
+    // short of the walls' outer face, where faces no room sees lie
+    const reach = box.clone().expandByScalar(0.8 * WALL);
+    return (triangle: Triangle) => reach.containsPoint(triangle.getMidpoint(new Vector3()));
+  };
+  const framed = partition(frames, [...rooms.map(({ box }) => within(box)), () => true]);
   return [outside.attach(framed[rooms.length]), ...rooms.map(({ group }, i) => group.attach(framed[i]))];
 }
 
@@ -127,7 +132,19 @@ await renderer.init();
 
 ## Draw copies
 
-A static scene repeated, such as a street of one house, loads once. `clone()` gives a copy that draws the same geometries, materials, textures and baked maps at its own place, a draw per batch of each copy. To draw every copy in the same few draws, instance it: each copy's AO, light and reflection probes follow its own placement, turned or moved, whether three's `InstancedMesh` draws a batch's geometry and material or a level of detail does. With @drawcall/lod, give the merged mesh as the finest level of a `Lod` of many copies, and lod's own levels draw them further away, as its skill shows.
+A static scene repeated, such as a street of one house, loads once. `clone()` gives a copy that draws the same geometries, materials, textures and baked maps at its own place, a draw per batch of each copy. To draw every copy in the same few draws, instance it: each copy's AO, light and reflection probes follow its own placement, turned or moved, whether three's `InstancedMesh` draws a batch's geometry and material or a level of detail does. With @drawcall/lod, make the merged mesh the source of a `CachedLodLoader`: load it nested in the inline `source`, a building's parts gathered in a group with the outside first, so that the baked levels take the rooms as their interior, as the lod skill at `node_modules/@drawcall/lod/skills/lod/SKILL.md` explains:
+
+```ts
+const levels = await new CachedLodLoader().loadAsync({
+  source: async () => {
+    const { Group } = await import("three/webgpu");
+    const parts = await new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).houseParts(), bake: { ao: true } });
+    return new Group().add(...parts);
+  },
+  levels: [{ type: "baked", low: async () => (await import("./house.ts")).shell(), interior: ({ source }) => source.children.slice(1) }],
+});
+const street = new Lod(levels, 128);
+```
 
 ## Hand the merged mesh on
 
