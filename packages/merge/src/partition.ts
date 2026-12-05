@@ -6,8 +6,8 @@ import { BatchedMesh, BufferAttribute, BufferGeometry, Group, InstancedMesh, Mes
  * every triangle, and its `mesh`: meshes keeping their material, shadow flags, name, `userData` and world placement,
  * with only the vertices they use. `object` is left as it is: give the groups in its place, or its triangles merge
  * twice. The groups stand in world space: add them as parts, or `attach` them to keep their meshes in place. A filter
- * that accepts none gives an empty group. Fails on a triangle no filter accepts, which would otherwise be lost: end
- * with `() => true` for the rest.
+ * that accepts none gives an empty group, which fails as a part of its own. Fails on a triangle no filter accepts,
+ * which would otherwise be lost: end with `() => true` for the rest.
  *
  * It splits plain meshes of one material, before merging, so that a source can return parts that cut across its
  * objects, such as the window frames' inner faces per room; nodes it cannot keep apart, such as lamps, instanced or

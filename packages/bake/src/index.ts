@@ -86,13 +86,14 @@ export async function bake({ parts, albedo, emission, lights }: BakeInput, devic
     else groups.set(key, { baking: holds, parts: [p] });
   });
   if (!groups.size) return null;
-  // Lamps light nothing held where no part holds light.
-  const lamps = [...groups.values()].some((group) => group.baking.light) ? lights : [];
+  // Lamps and what glows light nothing held where no part holds light.
+  const lightHeld = [...groups.values()].some((group) => group.baking.light);
+  const lamps = lightHeld ? lights : [];
   const perUnit = baking.density * baking.unit;
   const extent = extentOf(opaque);
   /** A length of `texels` of `density` texels per unit in the scene's units (see ACROSS). */
   const span = (texels: number, density = perUnit) => texels / Math.max(density, ACROSS / extent);
-  const glow = glowing ? emission : emission.map((): [number, number, number] => [0, 0, 0]);
+  const glow = glowing && lightHeld ? emission : emission.map((): [number, number, number] => [0, 0, 0]);
   const tracer = new Tracer(device, occluders(opaque, opaqueCoverage, albedo, glow, span(GATHERED)), {
     reach: extent,
     contact: span(CONTACT),
