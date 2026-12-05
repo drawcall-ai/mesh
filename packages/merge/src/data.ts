@@ -225,7 +225,7 @@ export interface BatchData {
   material: BatchMaterial;
   position: Float32Array;
   normal: Float32Array;
-  /** Tangents with their handedness in w, for a batch of normal-mapped spans that have them. */
+  /** Tangents with their handedness in w, for a batch of normal-mapped pieces that have them. */
   tangent: Float32Array | null;
   uv: Float32Array | null;
   /** RGBA vertex colours, normalized: 0 to 255 for 0 to 1. */

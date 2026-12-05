@@ -65,9 +65,9 @@ const BOUNCES = 3;
  *
  * The meshes of small triangles, such as scans, take their values at their vertices, as `baked`, and the rest are
  * unwrapped into charts of a baked map, one per group of parts of one `PartBaking`, every texel bilinear filtering
- * reads traced, then smoothed and filled. Double-sided batches bake each side, which the side drawn takes. Every opaque batch
- * occludes, an alpha-tested one by the share of each triangle `coverage` gives; transparent batches, and batches of
- * materials kept as they are, pass unchanged.
+ * reads traced, then smoothed and filled. Double-sided batches bake each side, which the side drawn takes. Every
+ * opaque batch occludes, an alpha-tested one by the share of each triangle `coverage` gives; transparent batches, and
+ * batches of materials kept as they are, pass unchanged.
  */
 export async function bake({ parts, albedo, emission, lights }: BakeInput, device: GPUDevice, baking: Baking): Promise<BakeOutput | null> {
   const bakings = parts.map(({ name, bake }) => partBakingOf(baking, `${name}'s userData.bake`, bake));

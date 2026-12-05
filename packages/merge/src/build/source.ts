@@ -20,7 +20,7 @@ import type { LightData, Probes } from "../data.ts";
 import type { ReflectionProbe } from "../probes.ts";
 
 /** One drawn range of a source mesh: a geometry group, or the whole geometry, with its material and placement. */
-export interface Span {
+export interface Piece {
   name: string;
   /** The part of the source it is in, by its index. */
   part: number;
@@ -40,9 +40,9 @@ export interface Span {
  */
 const INSTANCED = 1_000_000;
 
-/** What a source holds: its visible meshes as spans, its parts, and what bakes, its lamps and its reflection probes. */
+/** What a source holds: its visible meshes as pieces, its parts, and what bakes, its lamps and its reflection probes. */
 export interface Source {
-  spans: Span[];
+  pieces: Piece[];
   /** Per part, the name errors give it, and its root's `userData.bake`, unchecked, if any. */
   parts: { name: string; bake: unknown }[];
   lights: LightData[];
@@ -50,12 +50,12 @@ export interface Source {
 }
 
 /**
- * The visible meshes of `source`, one object or a list of parts, as spans in world space, instanced meshes giving a
- * span per instance and range; its point and spot lights and reflection probes, to bake.
+ * The visible meshes of `source`, one object or a list of parts, as pieces in world space, instanced meshes giving a
+ * piece per instance and range; its point and spot lights and reflection probes, to bake.
  */
 export function sourceOf(source: Object3D | Object3D[]): Source {
   const roots = Array.isArray(source) ? source : [source];
-  const spans: Span[] = [];
+  const pieces: Piece[] = [];
   const lights: LightData[] = [];
   const probes: Omit<Probes, "faces"> = { boxes: [], positions: [] };
   let instanced = 0;
@@ -104,7 +104,7 @@ export function sourceOf(source: Object3D | Object3D[]): Source {
         const material = Array.isArray(node.material) ? (materialIndex === undefined ? undefined : node.material[materialIndex]) : node.material;
         if (!material?.visible) continue;
         if (node instanceof InstancedMesh) instanced += count / 3;
-        spans.push({
+        pieces.push({
           name,
           part,
           geometry,
@@ -132,7 +132,7 @@ export function sourceOf(source: Object3D | Object3D[]): Source {
     name: Array.isArray(source) ? `part ${part}${root.name && ` "${root.name}"`}` : "the source",
     bake: root.userData.bake,
   }));
-  return { spans, parts, lights, probes };
+  return { pieces, parts, lights, probes };
 }
 
 /** `light` in world space, as a bake traces it, its size, if any, its `userData.size`. */
@@ -157,14 +157,14 @@ function lightOf(light: PointLight | SpotLight): LightData {
   };
 }
 
-/** The first index (or vertex) of each of `span`'s triangles. */
-export const trianglesOf = ({ start, count }: Span): number[] => Array.from({ length: Math.floor(count / 3) }, (_, t) => start + 3 * t);
+/** The first index (or vertex) of each of `piece`'s triangles. */
+export const trianglesOf = ({ start, count }: Piece): number[] => Array.from({ length: Math.floor(count / 3) }, (_, t) => start + 3 * t);
 
 /** Whether `node` is a reflection probe, of whichever copy of this package the source imported it from. */
 const isProbe = (node: Object3D): node is ReflectionProbe => Reflect.get(node, "isReflectionProbe") === true;
 
-/** `span`'s triangle of first index `first` as `triangle`, in world space. */
-export function triangleOf({ geometry, matrix }: Span, first: number, triangle: Triangle): Triangle {
+/** `piece`'s triangle of first index `first` as `triangle`, in world space. */
+export function triangleOf({ geometry, matrix }: Piece, first: number, triangle: Triangle): Triangle {
   const index = geometry.index;
   const [a, b, c] = [0, 1, 2].map((k) => index?.getX(first + k) ?? first + k);
   triangle.setFromAttributeAndIndices(geometry.getAttribute("position"), a, b, c);

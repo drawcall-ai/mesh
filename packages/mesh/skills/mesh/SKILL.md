@@ -54,12 +54,18 @@ The sky is not baked in but multiplied in, so the merged mesh follows whatever s
 
 Glass and other transparent or kept materials neither occlude nor receive in the bake; the sun's shadow map is three's, so turn off `castShadow` on glass for the sun to shine through it. On the merged mesh, `occlusion` and `irradiance` are nodes of the baked AO and light, for views of them alone or shading of your own.
 
-For a building, merge its outside and its rooms in one load with `ao: true`, its source returning a list of parts, such as the outside and every room, which loads as a merged mesh per part, in order: one bake lights them all, so the walls shadow the lamps, a lamp lights the next room through its door, and every room's probe sees the house as it stands, whichever part the lamps and probes are in. A part's root sets its own `PartBakeOptions` in `userData.bake`, which glTF `extras` also fill, such as `light: false` on an outside few lamps reach. Split faces by the side they are seen from, since each part draws on its own and the outside holds no lamp light: the walls' inner faces, the room sides of window and door frames and sills, and the glass's inner face go to the rooms; faces seen from outside go to the outside. Where one object holds faces of several parts, such as the frames, `partition(object, filters)` copies its triangles into a group per filter, by place or by structure; return the groups in place of the object:
+For a building, merge its outside and its rooms in one load with `ao: true`: one bake lights it all, so the walls shadow the lamps, a lamp lights the next room through its door, and every room's probe sees the house as it stands. A source that returns a list of parts loads as a merged mesh per part, in order, baked at once, whichever part the lamps and probes are in. Parts share one material table, its textures and the reflection probes, but each draws in batches of its own, so split only where something needs them apart:
+
+- **What a part holds**: a part's root sets its own `PartBakeOptions` in `userData.bake`, which glTF `extras` also fill, such as `light: false` on an outside few lamps reach, which saves its light map. Parts that hold AO and light alike at one `density` share a baked map; each other combination adds a map, and one with AO its bent directions too, which may take one more of the few texture arrays a shader samples without resource tables (see Draw it): give parts alike the same `userData.bake`.
+- **What draws apart**: such as a level of detail drawing each room on its own.
+
+Split the house's faces by the side they are seen from: the walls' inner faces, the room sides of window and door frames and sills, and the glass's inner face go to the rooms; faces seen from outside go to the outside. Where one object holds faces of several parts, such as the frames, `partition(object, filters)` copies its triangles into a group per filter, by place or by structure; return the groups in place of the object. For an outside and a part per room:
 
 ```ts
 // house.ts, which the source imports
 export function houseParts(): Object3D[] {
-  const { outside, frames, rooms } = house(); // frames: both sides, the room sides in the rooms' boxes; rooms: a group and its world-space Box3 each
+  // rooms: each a group and the Box3 it fills, in world space; frames: their faces seen from the rooms and from outside
+  const { outside, frames, rooms } = house();
   outside.userData.bake = { light: false };
   const inside = (box: Box3) => (triangle: Triangle) => box.containsPoint(triangle.getMidpoint(new Vector3()));
   const framed = partition(frames, [...rooms.map(({ box }) => inside(box)), () => true]);
@@ -73,7 +79,7 @@ const [outside, ...rooms] = await new CachedMeshLoader().loadAsync({
 });
 ```
 
-Parts share one material table, its textures and the reflection probes, but each draws in batches of its own: split only where something needs the parts apart, such as a level of detail drawing rooms one by one. Parts that hold AO and light alike at one `density` share a baked map; each other combination adds a map, and one with AO its bent directions too, which may take one more of the few texture arrays a shader samples without resource tables (see Draw it): give parts alike the same `userData.bake`. A directional light, such as the sun, is not baked: it lights every part with its shadow map, without bouncing, and its shadows need each room closed, such as walls of a single face with `shadowSide: DoubleSide`.
+A directional light, such as the sun, is not baked: it lights every part with its shadow map, without bouncing, and its shadows need each room closed, such as walls of a single face with `shadowSide: DoubleSide`.
 
 Light the scene with one sky, set as the environment and drawn as the background, so that what lights a surface through its AO is what it reflects; a studio environment such as `RoomEnvironment` outdoors, or a hemisphere light on top of an environment, lights it twice. Give the sky, the lamps and what glows one scale, as real light has: if the sky's irradiance `S`, the light it gives open ground, π times its mean radiance over the upper hemisphere, stands for about 10 000 lux, a lamp of `C` candela takes an intensity of `C × S / 10 000`, a 60 W bulb under a sky of 1 about 0.006, and a surface glowing at `L` cd/m² an emissive intensity of `L × S / 10 000`. A room lit so is far darker than the garden outside, as a real one is, its daylight a few percent of the sky's: expose the view for where the camera is, tens of times brighter indoors, such as through `renderer.toneMappingExposure`, rather than brightening the lamps.
 

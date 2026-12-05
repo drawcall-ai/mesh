@@ -34,11 +34,11 @@ export type Bake = (input: BakeInput) => Promise<BakeOutput | null>;
  * textures, which a `BlockEncoder` then compresses for the GPU that draws them.
  */
 export async function build(source: Object3D | Object3D[], renderer: WebGPURenderer, bake?: Bake): Promise<BuiltData> {
-  const { spans, parts, lights, probes } = sourceOf(source);
+  const { pieces, parts, lights, probes } = sourceOf(source);
   if (!parts.length) throw new Error("@drawcall/mesh: the source gives no parts");
   // A part that draws nothing is a mistake, such as an object left empty: lamps and probes need no part of their own.
   parts.forEach(({ name }, part) => {
-    if (!spans.some((span) => span.part === part)) throw new Error(`@drawcall/mesh: ${name} has no visible meshes`);
+    if (!pieces.some((piece) => piece.part === part)) throw new Error(`@drawcall/mesh: ${name} has no visible meshes`);
   });
   if (lights.length && !bake) throw new Error("@drawcall/mesh: the source has lights, which only a bake takes");
   const table = new TableBuilder();
@@ -48,20 +48,20 @@ export async function build(source: Object3D | Object3D[], renderer: WebGPURende
     if (!found) batches.set(key, (found = make()));
     return found;
   };
-  for (const span of spans) {
-    const { part, material, castShadow, receiveShadow } = span;
-    const triangles = trianglesOf(span);
+  for (const piece of pieces) {
+    const { part, material, castShadow, receiveShadow } = piece;
+    const triangles = trianglesOf(piece);
     if (inTable(material)) {
       const state = stateOf(material);
-      // three lights a normal map by a geometry's tangents where it has them: such spans draw in a batch that keeps
+      // three lights a normal map by a geometry's tangents where it has them: such pieces draw in a batch that keeps
       // them.
-      const tangents = material.normalMap !== null && span.geometry.getAttribute("tangent") !== undefined;
+      const tangents = material.normalMap !== null && piece.geometry.getAttribute("tangent") !== undefined;
       const builder = batch(`${part} table ${JSON.stringify(state)} ${tangents}`, () => new BatchBuilder(part, { state }, tangents));
       const id = table.idOf(material, castShadow, receiveShadow);
-      for (const [probe, taken] of trianglesByProbe(span, triangles, probes)) builder.add(span, id, taken, probe);
+      for (const [probe, taken] of trianglesByProbe(piece, triangles, probes)) builder.add(piece, id, taken, probe);
     } else {
-      const kept = () => ({ kept: keptJSON(material, span.name, batches.size), castShadow, receiveShadow });
-      batch(`${part} kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(part, kept(), false)).add(span, 0, triangles);
+      const kept = () => ({ kept: keptJSON(material, piece.name, batches.size), castShadow, receiveShadow });
+      batch(`${part} kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(part, kept(), false)).add(piece, 0, triangles);
     }
   }
   const built = parts.map((): BatchData[] => []);

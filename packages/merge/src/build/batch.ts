@@ -1,8 +1,8 @@
 import { Matrix3, Vector3 } from "three/webgpu";
 import { NO_PROBE, type BatchData, type BatchMaterial } from "../data.ts";
-import type { Span } from "./source.ts";
+import type { Piece } from "./source.ts";
 
-/** A batch's geometry as it grows, span by span. */
+/** A batch's geometry as it grows, piece by piece. */
 export class BatchBuilder {
   private readonly position: number[] = [];
   private readonly normal: number[] = [];
@@ -21,7 +21,7 @@ export class BatchBuilder {
     /** The part of the source it draws. */
     private readonly part: number,
     private readonly material: BatchMaterial,
-    /** Whether its spans have tangents, which it keeps. */
+    /** Whether its pieces have tangents, which it keeps. */
     private readonly tangents: boolean,
   ) {
     this.table = "state" in material;
@@ -50,17 +50,17 @@ export class BatchBuilder {
   }
 
   /**
-   * Add `span`'s `triangles`, by their first index, in world space, their vertices of material `id` and, in a table
+   * Add `piece`'s `triangles`, by their first index, in world space, their vertices of material `id` and, in a table
    * batch, of reflection probe `probe`, if any.
    */
-  add(span: Span, id: number, triangles: number[], probe = NO_PROBE): void {
-    const { geometry, matrix } = span;
+  add(piece: Piece, id: number, triangles: number[], probe = NO_PROBE): void {
+    const { geometry, matrix } = piece;
     const position = geometry.getAttribute("position");
     // Unlit materials read no normals; lit ones without them three lights as facing up, which merging would not keep.
     const normal = geometry.getAttribute("normal");
-    if (!normal && !("isMeshBasicMaterial" in span.material)) throw new Error(`@drawcall/mesh: "${span.name}" is lit but has no normals; give it normals`);
+    if (!normal && !("isMeshBasicMaterial" in piece.material)) throw new Error(`@drawcall/mesh: "${piece.name}" is lit but has no normals; give it normals`);
     const uv = geometry.getAttribute("uv");
-    const color = span.material.vertexColors ? geometry.getAttribute("color") : undefined;
+    const color = piece.material.vertexColors ? geometry.getAttribute("color") : undefined;
     const tangent = this.tangents ? geometry.getAttribute("tangent") : undefined;
     const normalMatrix = new Matrix3().getNormalMatrix(matrix);
     const linear = new Matrix3().setFromMatrix4(matrix);
@@ -89,7 +89,7 @@ export class BatchBuilder {
       }
       // three multiplies colour and opacity by a vertex colour's four components, or by its three and 1.
       const rgba = [color?.getX(source) ?? 1, color?.getY(source) ?? 1, color?.getZ(source) ?? 1, color && color.itemSize === 4 ? color.getW(source) : 1];
-      if (rgba.some((v) => !(v >= 0 && v <= 1))) throw new Error(`@drawcall/mesh: "${span.name}" has vertex colours outside 0 to 1, which do not merge`);
+      if (rgba.some((v) => !(v >= 0 && v <= 1))) throw new Error(`@drawcall/mesh: "${piece.name}" has vertex colours outside 0 to 1, which do not merge`);
       this.color.push(...rgba);
       return target;
     };
