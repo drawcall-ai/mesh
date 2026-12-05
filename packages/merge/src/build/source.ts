@@ -54,7 +54,7 @@ export interface Source {
  * span per instance and range; its point and spot lights and reflection probes, to bake.
  */
 export function sourceOf(source: Object3D | Object3D[]): Source {
-  const parts = Array.isArray(source) ? source : [source];
+  const roots = Array.isArray(source) ? source : [source];
   const spans: Span[] = [];
   const lights: LightData[] = [];
   const probes: Omit<Probes, "faces"> = { boxes: [], positions: [] };
@@ -117,10 +117,10 @@ export function sourceOf(source: Object3D | Object3D[]): Source {
         });
       }
   };
-  parts.forEach((root, part) => {
+  roots.forEach((root, part) => {
     for (let node: Object3D | null = root; node; node = node.parent)
-      if (parts.indexOf(node) !== (node === root ? part : -1))
-        throw new Error(`@drawcall/mesh: part ${part} is also part ${parts.indexOf(node)} or inside it; give each object once`);
+      if (roots.indexOf(node) !== (node === root ? part : -1))
+        throw new Error(`@drawcall/mesh: part ${part} is also part ${roots.indexOf(node)} or inside it; give each object once`);
     root.updateWorldMatrix(true, true);
     root.traverseVisible(visit(part));
   });
@@ -128,11 +128,11 @@ export function sourceOf(source: Object3D | Object3D[]): Source {
     console.warn(
       `@drawcall/mesh: instanced meshes expand to ${Math.round(instanced).toLocaleString("en-US")} triangles in the merged mesh; keep large sets of instances as instanced meshes beside it`,
     );
-  const named = parts.map((root, part) => ({
+  const parts = roots.map((root, part) => ({
     name: Array.isArray(source) ? `part ${part}${root.name && ` "${root.name}"`}` : "the source",
     bake: root.userData.bake,
   }));
-  return { spans, parts: named, lights, probes };
+  return { spans, parts, lights, probes };
 }
 
 /** `light` in world space, as a bake traces it, its size, if any, its `userData.size`. */
