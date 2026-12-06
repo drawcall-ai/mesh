@@ -165,8 +165,8 @@ export function paint(materials: Materials, color: string): Surface {
  * Window glass: the pane reflects (its Fresnel reflection of the sky carries the look from
  * outside) and lets the room behind show through. Blended as premultiplied light: the
  * reflection is added whole and the room behind is dimmed by the opacity, as with real
- * glass, rather than fading the reflection with it. Its base colour is black, which is
- * also what the baked levels show of it (they bake blended surfaces opaque).
+ * glass, rather than fading the reflection with it. Its base colour is black: baked
+ * levels show it as the room behind, dimmed by the opacity, under its reflection.
  */
 // ior 2.2 gives F0 ≈ 0.14, the combined reflectance of the four faces of double glazing
 export const glass = (materials: Materials) =>
