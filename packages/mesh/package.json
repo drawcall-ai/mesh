@@ -1,6 +1,6 @@
 {
   "name": "@drawcall/mesh",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
   "description": "Merge a static three.js scene into as few draw calls as possible, baking what it holds: lights into a light map, reflection probes into cubemaps, and ambient occlusion. World transforms baked into one mesh per pipeline state, PBR materials in a table, textures sampled bindlessly as GPU blocks. Cached with @drawcall/cache. WebGPURenderer only.",
   "keywords": [

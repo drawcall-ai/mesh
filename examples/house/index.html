@@ -201,10 +201,10 @@
           <h1>Merged house, garden and rooms</h1>
           <p class="lede">
             The Drawcall Market's suburban house, a mesh per material with Poly Haven PBR textures, in a garden of scanned models: a tree and shrubs with
-            alpha-tested leaves, a car, furniture, a gnome and plants, and a picket fence. Its outside and its rooms merge apart into a draw per pipeline state:
-            both with the share of the sky's light that reaches each surface baked as ambient occlusion, which the scene's sky, at whatever hour, lights them
-            by; inside also with its ceiling lamps baked into a lightmap, and a reflection probe baked in each room. Everything is baked when the page is built.
-            Drag to orbit.
+            alpha-tested leaves, a car, furniture, a gnome and plants, and a picket fence. The house, its rooms and its garden merge in one load into a draw per
+            pipeline state, with the share of the sky's light that reaches each surface baked as ambient occlusion, which the scene's sky, at whatever hour,
+            lights them by, its ceiling lamps and porch light baked into a light map, and a reflection probe baked in each room. Everything is baked when the
+            page is built. Drag to orbit.
           </p>
         </header>
         <div class="group">
@@ -256,9 +256,9 @@
               the sky a window shows, so the rooms follow the time of day.
             </li>
             <li>
-              Inside, the lamps' light, direct with soft shadows and bounced, is baked into an HDR lightmap; the sun shines in with its shadow map. Each room's
-              reflection probe is a pair of cubemaps of the room, lit by its lamps and by the sky through its windows, captured and prefiltered at bake time,
-              which the room's surfaces reflect instead of the outside sky.
+              The lamps' light, in the rooms and at the porch, direct with soft shadows and bounced, is baked into an HDR light map; the sun shines in with its
+              shadow map. Each room's reflection probe is a pair of cubemaps of the room, lit by its lamps and by the sky through its windows, captured and
+              prefiltered at bake time, which the room's surfaces reflect instead of the outside sky.
             </li>
           </ol>
         </div>

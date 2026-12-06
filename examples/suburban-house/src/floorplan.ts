@@ -65,7 +65,7 @@ export interface FloorPlan {
 }
 
 /** Half the thickness of an inner partition: rooms stop this short of it on each side. */
-export const PARTITION = 0.06;
+const PARTITION = 0.06;
 /** Floor slab between storeys: a room's ceiling is this far below the next storey's floor. */
 export const SLAB = 0.25;
 /** Space kept clear at the front and back of the stairwell for the doors into the rooms. */

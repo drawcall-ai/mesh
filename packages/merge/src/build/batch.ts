@@ -18,8 +18,6 @@ export class BatchBuilder {
   private readonly table: boolean;
 
   constructor(
-    /** The part of the source it draws. */
-    private readonly part: number,
     private readonly material: BatchMaterial,
     /** Whether its pieces have tangents, which it keeps. */
     private readonly tangents: boolean,
@@ -31,7 +29,6 @@ export class BatchBuilder {
   build(): BatchData {
     const textured = "state" in this.material && Number(this.material.state.maps) > 0;
     return {
-      part: this.part,
       material: this.material,
       position: new Float32Array(this.position),
       normal: new Float32Array(this.normal),

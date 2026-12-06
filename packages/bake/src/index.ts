@@ -1,6 +1,6 @@
-import { channelsOf, UNBAKED, type BakeInput, type BakeOutput, type BatchData, type LightData } from "@drawcall/merge";
+import { channelsOf, type BakeInput, type BakeOutput, type BatchData, type LightData } from "@drawcall/merge";
 import { BackSide, DoubleSide } from "three/webgpu";
-import { partBakingOf, type Baking, type PartBaking } from "./options.ts";
+import type { Baking } from "./options.ts";
 import { smoothed } from "./spatial.ts";
 import { blurred, mapOf, texelsOf } from "./texels.ts";
 import { occluders } from "./trace/occluders.ts";
@@ -50,9 +50,8 @@ const GATHER_RAYS = 128;
 const BOUNCES = 3;
 
 /**
- * Bake over the opaque table batches of a merged mesh's parts on `device`, as `baking`, the load's options, says, once
- * over them all, every part shadowing and bouncing the light of the others. Each part holds the `ao`, `light` and
- * `density` its own `bake` sets over the load's. Gives null where no part holds AO, nor light that something sheds.
+ * Bake over the opaque table batches of a merged mesh on `device`, as `baking` says, or nothing, as null, where it
+ * asks for no AO and nothing in the source sheds light:
  *
  * - Light, where the source has lights or, where asked, opaque surfaces that glow: the irradiance of its point and
  *   spot lights, direct with soft shadows, and of what glows, as area lights, the rays that meet it, both bounced
@@ -64,156 +63,112 @@ const BOUNCES = 3;
  *   sky's light from farther, which few rays find in a dim room, is smoothed.
  *
  * The meshes of small triangles, such as scans, take their values at their vertices, as `baked`, and the rest are
- * unwrapped into charts of a baked map, one per group of parts of one `PartBaking`, every texel bilinear filtering
- * reads traced, then smoothed and filled. Double-sided batches bake each side, which the side drawn takes. Every
- * opaque batch occludes, an alpha-tested one by the share of each triangle `coverage` gives; transparent batches, and
- * batches of materials kept as they are, pass unchanged.
+ * unwrapped into charts of the baked map, every texel bilinear filtering reads traced, then smoothed and filled.
+ * Double-sided batches bake each side, which the side drawn takes. Every opaque batch occludes, an alpha-tested one by
+ * the share of each triangle `coverage` gives; transparent batches, and batches of materials kept as they are, pass
+ * unchanged.
  */
-export async function bake({ parts, albedo, emission, lights }: BakeInput, device: GPUDevice, baking: Baking): Promise<BakeOutput | null> {
-  const bakings = parts.map(({ name, bake }) => partBakingOf(baking, `${name}'s userData.bake`, bake));
-  const opaque = parts.flatMap(({ batches }) => batches.filter((batch) => !transparent(batch)));
-  const opaqueCoverage = parts.flatMap(({ batches, coverage }) => batches.flatMap((batch, b) => (transparent(batch) ? [] : [coverage[b]])));
-  const glowing = baking.emissive && opaque.some(({ materialId }) => materialId?.some((id) => emission[id].some((v) => v > 0)));
+export async function bake({ batches, coverage, albedo, emission, lights }: BakeInput, device: GPUDevice, baking: Baking): Promise<BakeOutput | null> {
+  const opaque = batches.filter((batch) => !transparent(batch));
+  const opaqueCoverage = batches.flatMap((batch, b) => (transparent(batch) ? [] : [coverage[b]]));
+  const { ao, emissive } = baking;
+  const glowing = emissive && opaque.some(({ materialId }) => materialId?.some((id) => emission[id].some((v) => v > 0)));
   const lit = lights.length > 0 || glowing;
-  // The parts by what they hold, light only where something sheds it, each group baked into one map.
-  const groups = new Map<string, { baking: PartBaking; parts: number[] }>();
-  bakings.forEach(({ light, ao, density }, p) => {
-    const holds: PartBaking = { light: lit && light, ao, density };
-    if (!holds.light && !holds.ao) return;
-    const key = JSON.stringify(holds);
-    const group = groups.get(key);
-    if (group) group.parts.push(p);
-    else groups.set(key, { baking: holds, parts: [p] });
-  });
-  if (!groups.size) return null;
-  // Lamps and what glows light nothing held where no part holds light.
-  const lightHeld = [...groups.values()].some((group) => group.baking.light);
-  const lamps = lightHeld ? lights : [];
-  const perUnit = baking.density * baking.unit;
+  if (!lit && !ao) return null;
+  const density = baking.density * baking.unit;
   const extent = extentOf(opaque);
-  /** A length of `texels` of `density` texels per unit in the scene's units (see ACROSS). */
-  const span = (texels: number, density = perUnit) => texels / Math.max(density, ACROSS / extent);
-  const glow = glowing && lightHeld ? emission : emission.map((): [number, number, number] => [0, 0, 0]);
+  /** A length of `texels` in the scene's units (see ACROSS). */
+  const span = (texels: number) => texels / Math.max(density, ACROSS / extent);
+  const glow = glowing ? emission : emission.map((): [number, number, number] => [0, 0, 0]);
   const tracer = new Tracer(device, occluders(opaque, opaqueCoverage, albedo, glow, span(GATHERED)), {
     reach: extent,
     contact: span(CONTACT),
     offset: OFFSET / baking.unit,
-    lights: lamps,
+    lights,
     lamp: span(LAMP),
     rays: RAYS,
   });
   try {
-    await unenclosed(tracer, lamps);
+    await unenclosed(tracer, lights);
     await tracer.gather(BOUNCES, span(GATHERED / 2), GATHER_RAYS);
-    const output: BakeOutput = { parts: parts.map(({ batches }) => ({ batches, baked: UNBAKED })), maps: [] };
-    for (const group of groups.values()) {
-      const { light, ao } = group.baking;
-      const { batches, map } = await bakeGroup(
-        tracer,
-        group.parts.flatMap((p) => parts[p].batches),
-        group.baking,
-        baking.unit,
-        span,
+    // The receivers, the opaque table batches, turned to face the way they show, if back-sided, and per triangle
+    // whether it takes values at its vertices.
+    const tabled = opaque.filter((batch) => batch.materialId);
+    const receivers = tabled.map(turnedBack);
+    const dense = receivers.map((batch) => denseTriangles(batch, SMALL / density));
+    const channels = channelsOf({ light: lit, ao });
+    const values = await vertexValues(receivers, dense, receivers.map(twoSided), channels, async (points) => {
+      const traced = await tracer.trace(points);
+      const out = new Float32Array((traced.length / TRACED) * channels);
+      for (let i = 0; i < traced.length / TRACED; i++) {
+        const at = TRACED * i;
+        const occlusion = traced[at + AT.far] + traced[at + AT.near];
+        const point = [
+          ...(lit ? [0, 1, 2].map((k) => traced[at + AT.direct + k] + traced[at + AT.bounced + k]) : []),
+          ...(ao
+            ? [
+                occlusion,
+                ...bent(
+                  [0, 1, 2].map((k) => traced[at + AT.leaving + k]),
+                  occlusion,
+                ),
+              ]
+            : []),
+        ];
+        out.set(Number.isNaN(traced[at + AT.open]) ? point.map(() => NaN) : point, channels * i);
+      }
+      return out;
+    });
+    const valued = receivers.map((batch, b) => ({ ...batch, baked: values[b].front, bakedBack: values[b].back }));
+    // AO is mipmapped, as it is seen from afar; light alone is seen up close, without mip levels.
+    const unwrapped = await unwrap(valued, dense, receivers.map(twoSided), density, ao);
+    if (unwrapped.density < density)
+      console.warn(
+        `@drawcall/mesh: the baked map holds ${(unwrapped.density / baking.unit).toPrecision(3)} texels per metre rather than the ${baking.density} asked, to fit its largest size; shadows on large surfaces are softer`,
       );
-      if (map) output.maps.push({ light, ao, ...map });
-      const baked = { light, ao, maps: map ? output.maps.length - 1 : null };
-      for (const p of group.parts) output.parts[p] = { batches: batches.filter((batch) => batch.part === p), baked };
+    let map: BakeOutput["map"] = null;
+    if (unwrapped.width) {
+      const texels = texelsOf(unwrapped.batches, unwrapped.width, unwrapped.height);
+      const traced = await tracer.trace(texels.points);
+      const count = traced.length / TRACED;
+      // A channel of what was traced, unknown inside a solid.
+      const channel = (k: number) =>
+        Float32Array.from({ length: count }, (_, i) => (Number.isNaN(traced[TRACED * i + AT.open]) ? NaN : traced[TRACED * i + k]));
+      const sharp = (k: number) => blurred(texels, channel(k), BLUR);
+      // What varies slowly, smoothed in space at once: the lamps' bounced light, and the sky's open share, the light its
+      // open rays bring, the light the others bring, and the directions it leaves by.
+      const slow = [
+        ...(lit ? [AT.bounced, AT.bounced + 1, AT.bounced + 2] : []),
+        ...(ao ? [AT.open, AT.far, AT.near, AT.leaving, AT.leaving + 1, AT.leaving + 2] : []),
+      ];
+      const smooth = smoothed(texels.points, slow.map(channel), span(SMOOTH[0]), span(SMOOTH[1]));
+      const slowly = (k: number) => smooth[slow.indexOf(k)];
+      const stored: Float32Array[] = [];
+      if (lit)
+        for (let k = 0; k < 3; k++) {
+          // The direct light, of lamps and what glows, kept sharp.
+          const [direct, bounced] = [sharp(AT.direct + k), slowly(AT.bounced + k)];
+          stored.push(direct.map((v, i) => v + bounced[i]));
+        }
+      if (ao) {
+        // The sky's light from beyond the contact distance as its sharp open share times the light its open rays bring
+        // each, which varies slowly, as the ratio of the smoothed.
+        const [open, wide, far, near] = [sharp(AT.open), slowly(AT.open), slowly(AT.far), slowly(AT.near)];
+        const leaving = [0, 1, 2].map((k) => slowly(AT.leaving + k));
+        const pointwise = Array.from({ length: 4 }, () => new Float32Array(count));
+        for (let i = 0; i < count; i++) {
+          const occlusion = (wide[i] > 0 ? (open[i] * far[i]) / wide[i] : 0) + near[i];
+          [occlusion, ...bent([leaving[0][i], leaving[1][i], leaving[2][i]], far[i] + near[i])].forEach((v, k) => (pointwise[k][i] = v));
+        }
+        stored.push(...pointwise);
+      }
+      map = { width: unwrapped.width, height: unwrapped.height, texels: mapOf(texels, stored) };
     }
-    return output;
+    const baked = new Map(tabled.map((batch, b) => [batch, turnedBack(unwrapped.batches[b].batch)]));
+    return { batches: batches.map((batch) => baked.get(batch) ?? batch), light: lit, ao, map };
   } finally {
     tracer.destroy();
   }
-}
-
-/**
- * Bake with `tracer` the `light` and `ao` of a group of parts into the opaque table batches of `batches`, its parts',
- * and one map of `density` texels per metre, in a scene of `unit` metres per unit; `spanOf` turns texels of a density
- * into the scene's units. Gives the batches baked over, and the map, or null where every batch takes its values at its
- * vertices.
- */
-async function bakeGroup(
-  tracer: Tracer,
-  batches: BatchData[],
-  { light, ao, density: perMetre }: PartBaking,
-  unit: number,
-  spanOf: (texels: number, density: number) => number,
-): Promise<{ batches: BatchData[]; map: { width: number; height: number; texels: Float32Array } | null }> {
-  const density = perMetre * unit;
-  const span = (texels: number) => spanOf(texels, density);
-  // The receivers, the opaque table batches, turned to face the way they show, if back-sided, and per triangle
-  // whether it takes values at its vertices.
-  const tabled = batches.filter((batch) => !transparent(batch) && batch.materialId);
-  const receivers = tabled.map(turnedBack);
-  const dense = receivers.map((batch) => denseTriangles(batch, SMALL / density));
-  const channels = channelsOf({ light, ao });
-  const values = await vertexValues(receivers, dense, receivers.map(twoSided), channels, async (points) => {
-    const traced = await tracer.trace(points);
-    const out = new Float32Array((traced.length / TRACED) * channels);
-    for (let i = 0; i < traced.length / TRACED; i++) {
-      const at = TRACED * i;
-      const occlusion = traced[at + AT.far] + traced[at + AT.near];
-      const point = [
-        ...(light ? [0, 1, 2].map((k) => traced[at + AT.direct + k] + traced[at + AT.bounced + k]) : []),
-        ...(ao
-          ? [
-              occlusion,
-              ...bent(
-                [0, 1, 2].map((k) => traced[at + AT.leaving + k]),
-                occlusion,
-              ),
-            ]
-          : []),
-      ];
-      out.set(Number.isNaN(traced[at + AT.open]) ? point.map(() => NaN) : point, channels * i);
-    }
-    return out;
-  });
-  const valued = receivers.map((batch, b) => ({ ...batch, baked: values[b].front, bakedBack: values[b].back }));
-  // AO is mipmapped, as it is seen from afar; light alone is seen up close, without mip levels.
-  const unwrapped = await unwrap(valued, dense, receivers.map(twoSided), density, ao);
-  if (unwrapped.density < density)
-    console.warn(
-      `@drawcall/mesh: a baked map holds ${((unwrapped.density / density) * perMetre).toPrecision(3)} texels per metre rather than the ${perMetre} asked, to fit its largest size; shadows on large surfaces are softer`,
-    );
-  let map: { width: number; height: number; texels: Float32Array } | null = null;
-  if (unwrapped.width) {
-    const texels = texelsOf(unwrapped.batches, unwrapped.width, unwrapped.height);
-    const traced = await tracer.trace(texels.points);
-    const count = traced.length / TRACED;
-    // A channel of what was traced, unknown inside a solid.
-    const channel = (k: number) => Float32Array.from({ length: count }, (_, i) => (Number.isNaN(traced[TRACED * i + AT.open]) ? NaN : traced[TRACED * i + k]));
-    const sharp = (k: number) => blurred(texels, channel(k), BLUR);
-    // What varies slowly, smoothed in space at once: the lamps' bounced light, and the sky's open share, the light its
-    // open rays bring, the light the others bring, and the directions it leaves by.
-    const slow = [
-      ...(light ? [AT.bounced, AT.bounced + 1, AT.bounced + 2] : []),
-      ...(ao ? [AT.open, AT.far, AT.near, AT.leaving, AT.leaving + 1, AT.leaving + 2] : []),
-    ];
-    const smooth = smoothed(texels.points, slow.map(channel), span(SMOOTH[0]), span(SMOOTH[1]));
-    const slowly = (k: number) => smooth[slow.indexOf(k)];
-    const stored: Float32Array[] = [];
-    if (light)
-      for (let k = 0; k < 3; k++) {
-        // The direct light, of lamps and what glows, kept sharp.
-        const [direct, bounced] = [sharp(AT.direct + k), slowly(AT.bounced + k)];
-        stored.push(direct.map((v, i) => v + bounced[i]));
-      }
-    if (ao) {
-      // The sky's light from beyond the contact distance as its sharp open share times the light its open rays bring
-      // each, which varies slowly, as the ratio of the smoothed.
-      const [open, wide, far, near] = [sharp(AT.open), slowly(AT.open), slowly(AT.far), slowly(AT.near)];
-      const leaving = [0, 1, 2].map((k) => slowly(AT.leaving + k));
-      const pointwise = Array.from({ length: 4 }, () => new Float32Array(count));
-      for (let i = 0; i < count; i++) {
-        const occlusion = (wide[i] > 0 ? (open[i] * far[i]) / wide[i] : 0) + near[i];
-        [occlusion, ...bent([leaving[0][i], leaving[1][i], leaving[2][i]], far[i] + near[i])].forEach((v, k) => (pointwise[k][i] = v));
-      }
-      stored.push(...pointwise);
-    }
-    map = { width: unwrapped.width, height: unwrapped.height, texels: mapOf(texels, stored) };
-  }
-  const baked = new Map(tabled.map((batch, b) => [batch, turnedBack(unwrapped.batches[b].batch)]));
-  return { batches: batches.map((batch) => baked.get(batch) ?? batch), map };
 }
 
 /** The axes a lamp traces the hemispheres around, which together cover every way its light leaves. */

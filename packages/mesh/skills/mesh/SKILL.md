@@ -39,7 +39,7 @@ glTF models load with `GLTFLoader` as they are, meshopt-compressed ones included
 What a material is decides its draw:
 
 - `MeshStandardMaterial`, a `MeshStandardNodeMaterial` without nodes of its own, or a `MeshPhysicalMaterial` whose only physical features are its index of refraction and specular, as glTF exporters give, goes into the table with its factors and its `map`, `normalMap` (tangent space), `emissiveMap`, `aoMap`, `roughnessMap` and `metalnessMap`, each with its own uv transform and sampler, except that the last three pack into one texture and must share them. Anything else on it, such as other maps, a second uv set, `envMapIntensity` other than 1, or nodes, is refused with an error that names it.
-- Table materials that agree on pipeline state (side, transparency, blending, depth, alpha testing) and on which maps they have share a draw. Each distinct state costs a draw: prefer opaque single-sided materials, and alpha testing only where needed. Shadow flags never split a draw. Transparent table materials of one state blend in one draw in source order, unsorted, so keep transparent objects that overlap as ordinary meshes beside the merged mesh.
+- Table materials that agree on pipeline state (side, transparency, blending, depth, alpha testing) and on which maps they have share a draw. Each distinct state costs a draw, two in a load with reflection probes where some of its triangles take a probe and some none: prefer opaque single-sided materials, and alpha testing only where needed. Shadow flags never split a draw. Transparent table materials of one state blend in one draw in source order, unsorted, so keep transparent objects that overlap as ordinary meshes beside the merged mesh.
 - Any other material without textures, such as a transmissive `MeshPhysicalMaterial` for glass, draws as it is in a draw of its own. Other textured materials, and node and shader materials, are refused.
 
 Textures are stretched to the smallest power-of-two square that holds them, so a 2048×1024 map stores as 2048². Without resource tables (see Draw it), each combination of size, colour space, mip levels and sampler takes one of the few texture arrays a shader samples: keep a scene's textures to a few sizes and samplers, or the first draw fails naming the texture.
@@ -49,41 +49,16 @@ Textures are stretched to the smallest power-of-two square that holds them, so a
 The sky is not baked in but multiplied in, so the merged mesh follows whatever sky the scene it is added to has, at any hour:
 
 - **AO**: `bake: { ao: true }` bakes the share of the sky's light that reaches each surface, directly or bounced, about 1 in the open and a few percent in a room, and the way it comes from. It multiplies the scene's environment and its ambient and hemisphere lights, and the environment lights each surface from the way its light comes, the sky a window shows rather than the sky overhead. So rooms lit through their windows follow the scene's sky, its hour, tint or HDRI, with nothing switched at runtime.
-- **Light map**: point and spot lights bake, unless `bake: { light: false }`, direct with soft shadows as wide as a light's `userData.size`, and bounced. The light adds to the scene's own lighting, whatever the sky. With `bake: { emissive: true }`, opaque table materials' emission also lights the rest as area lights, so screens and light strips light what faces them without lamps of their own. Leave it off where a lamp already gives what glows its light, as a bulb does its shade, or that light counts twice; without it, emissive surfaces glow but light nothing.
-- **Reflection probes**: add a `ReflectionProbe` per room, with a `Box3` holding the room's surfaces, both in the space of the probe's parent. It stands at the box's centre: set its position to eye height away from the room's lamps, whose light up close would show in every reflection. Triangles whose centre lies in its box, or just around it facing the probe, reflect its baked cubemaps, box-projected, in place of the scene's environment. A large triangle running through two rooms, such as one floor under both, reflects one of them throughout: split such faces at the walls. A probe sees a uniform sky through the windows, not the scene's.
+- **Light map**: point and spot lights bake, direct with soft shadows as wide as a light's `userData.size`, and bounced. The light adds to the scene's own lighting, whatever the sky. With `bake: { emissive: true }`, opaque table materials' emission also lights the rest as area lights, so screens and light strips light what faces them without lamps of their own. Leave it off where a lamp already gives what glows its light, as a bulb does its shade, or that light counts twice; without it, emissive surfaces glow but light nothing.
+- **Reflection probes**: add a `ReflectionProbe` per room, with a `Box3` holding the room's surfaces, both in the space of the probe's parent. It stands at the box's centre: set its position to eye height away from the room's lamps, whose light up close would show in every reflection. Triangles whose centre lies in its box, or just around it facing back into it, such as a window frame's inner side, reflect its baked cubemaps, box-projected, in place of the scene's environment; a wall's outer face and what stands out from it do not. A large triangle running through two rooms, such as one floor under both, reflects one of them throughout: split such faces at the walls. A probe sees a uniform sky through the windows, not the scene's.
 
 Glass and other transparent or kept materials neither occlude nor receive in the bake; the sun's shadow map is three's, so turn off `castShadow` on glass for the sun to shine through it. On the merged mesh, `occlusion` and `irradiance` are nodes of the baked AO and light, for views of them alone or shading of your own.
 
-For a building, merge its outside and its rooms in one load with `ao: true`: one bake lights it all, so the walls shadow the lamps, a lamp lights the next room through its door, and every room's probe sees the house as it stands. A source that returns a list of parts loads as a merged mesh per part, in order, baked at once, whichever part the lamps and probes are in. Parts share one material table, its textures and the reflection probes, but each draws in batches of its own, so split only where something needs them apart:
-
-- **What a part holds**: a part's root sets its own `PartBakeOptions` in `userData.bake`, which glTF `extras` also fill, such as `light: false` on an outside few lamps reach, which saves its light map. Parts that hold AO and light alike at one `density` share a baked map; each other combination adds a map, and one with AO its bent directions too, which may take one more of the few texture arrays a shader samples without resource tables (see Draw it): give parts alike the same `userData.bake`.
-- **What draws apart**: such as a level of detail drawing each room on its own.
-
-Split the house's faces by the side they are seen from: the walls' inner faces, the room sides of window and door frames and sills, and the glass's inner face go to the rooms; faces seen from outside go to the outside. Where one object holds faces of several parts, such as the frames, `partition(object, filters)` copies its triangles into a group per filter, by place or by structure; return the groups in place of the object. For an outside and a part per room:
-
-```ts
-// house.ts, which the source imports
-export function houseParts(): Object3D[] {
-  // rooms: each a group and the Box3 it fills, in world space; frames: their faces seen from the rooms and from outside
-  const { outside, frames, rooms } = house();
-  outside.userData.bake = { light: false };
-  const inside = (box: Box3) => (triangle: Triangle) => box.containsPoint(triangle.getMidpoint(new Vector3()));
-  const framed = partition(frames, [...rooms.map(({ box }) => inside(box)), () => true]);
-  return [outside.attach(framed[rooms.length]), ...rooms.map(({ group }, i) => group.attach(framed[i]))];
-}
-
-// the page
-const [outside, ...rooms] = await new CachedMeshLoader().loadAsync({
-  source: async () => (await import("./house.ts")).houseParts(),
-  bake: { ao: true },
-});
-```
-
-A directional light, such as the sun, is not baked: it lights every part with its shadow map, without bouncing, and its shadows need each room closed, such as walls of a single face with `shadowSide: DoubleSide`.
+For a building, merge its outside and its rooms, with their lamps and probes, in one load with `ao: true`: one bake lights it all, so the walls shadow the lamps, a lamp lights the next room through its door and the garden through its window, and every room's probe sees the house as it stands. A directional light, such as the sun, is not baked: it lights the merged mesh with its shadow map, without bouncing, and its shadows need each room closed, such as walls of a single face with `shadowSide: DoubleSide`.
 
 Light the scene with one sky, set as the environment and drawn as the background, so that what lights a surface through its AO is what it reflects; a studio environment such as `RoomEnvironment` outdoors, or a hemisphere light on top of an environment, lights it twice. Give the sky, the lamps and what glows one scale, as real light has: if the sky's irradiance `S`, the light it gives open ground, π times its mean radiance over the upper hemisphere, stands for about 10 000 lux, a lamp of `C` candela takes an intensity of `C × S / 10 000`, a 60 W bulb under a sky of 1 about 0.006, and a surface glowing at `L` cd/m² an emissive intensity of `L × S / 10 000`. A room lit so is far darker than the garden outside, as a real one is, its daylight a few percent of the sky's: expose the view for where the camera is, tens of times brighter indoors, such as through `renderer.toneMappingExposure`, rather than brightening the lamps.
 
-Give a scene in centimetres or inches its `unit`. A higher `density` sharpens lamp shadows and contact shadows at more memory and bake time; a small scene, such as a tabletop, needs a higher one for its shadows to show at all. Over every baked surface of a load, the light map takes 4 bytes a texel once anything in it sheds light, and AO about 4, so a large outside with one lamp pays for a whole light map: give a part of surfaces few lamps reach `userData.bake = { light: false }`, and a vast surface, such as a field, a part or load of its own at a lower `density`, its shadows as coarse as its map.
+Give a scene in centimetres or inches its `unit`. A higher `density` sharpens lamp shadows and contact shadows at more memory and bake time; a small scene, such as a tabletop, needs a higher one for its shadows to show at all. Over every baked surface of a load, the light map takes 4 bytes a texel once anything in it sheds light, and AO about 4, so a large outside with one lamp pays for a whole light map, and a vast surface, such as a field, is better in a load of its own at a lower `density`.
 
 ## Shade merged materials
 
@@ -123,14 +98,28 @@ const renderer = new WebGPURenderer({ device: await bindlessDevice() });
 await renderer.init();
 ```
 
-`bindless(renderer).byteLength` reports the texture memory they hold. On a device with resource tables, three's `BundleGroup` cannot draw. Dispose a merged mesh before its renderer; its clones and the other parts of its load share what it frees.
+`bindless(renderer).byteLength` reports the texture memory they hold. On a device with resource tables, three's `BundleGroup` cannot draw. Dispose a merged mesh before its renderer; its clones share what it frees.
 
 ## Draw copies
 
-A static scene repeated, such as a street of one house, loads once. `clone()` gives a copy that draws the same geometries, materials, textures and baked maps at its own place, a draw per batch of each copy. To draw every copy in the same few draws, instance it: each copy's AO, light and reflection probes follow its own placement, turned or moved, whether three's `InstancedMesh` draws a batch's geometry and material or a level of detail does. With @drawcall/lod, give the merged mesh as the finest level of a `Lod` of many copies, and lod's own levels draw them further away, as its skill shows.
+A static scene repeated, such as a street of one house, loads once. `clone()` gives a copy that draws the same geometries, materials, textures and baked maps at its own place, a draw per batch of each copy. To draw every copy in the same few draws, instance it: each copy's AO, light and reflection probes follow its own placement, turned or moved, whether three's `InstancedMesh` draws a batch's geometry and material or a level of detail does. With @drawcall/lod, make the merged mesh's load the inline source of a `CachedLodLoader` load, each call of which gives a fresh merged mesh, as lod needs of an inline source. lod draws the merged mesh for the nearest copies and its levels, baked from it, for the rest:
+
+```ts
+import { CachedLodLoader, Lod } from "@drawcall/lod";
+import { CachedMeshLoader } from "@drawcall/mesh";
+
+const levels = await new CachedLodLoader().loadAsync({
+  source: () => new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).house(), bake: { ao: true } }),
+  levels: [
+    { type: "baked", maxPixels: 320 },
+    { type: "empty", maxPixels: 3 },
+  ],
+});
+const street = new Lod(levels, 50);
+```
 
 ## Hand the merged mesh on
 
-What a merged mesh baked, its lamps' light and AO, is in its materials and geometry, so wherever three draws it with its own materials, such as in another library's bake, its surfaces show that light on top of that scene's own; give such a consumer a merged mesh, not the source, where it should see the lamps. A consumer that needs parts of it apart, such as one per room, takes the merged meshes of a source that returns those parts.
+What a merged mesh baked, its lamps' light and AO, is in its materials and geometry, so wherever three draws it with its own materials, such as in another library's bake, its surfaces show that light on top of that scene's own; give such a consumer a merged mesh, not the source, where it should see the lamps.
 
 A consumer with its own renderer (see Draw it), or another cached load's inline function, which cannot take the merged mesh the page holds, needs its own load of it: inside an inline function, load the scene again, as the cache skill's nested loads show. Written in the same module with its `loadAsync` arguments as the same text, indentation included, it keys the same entry and the scene bakes once. Arguments on one line, such as `{ source: async () => (await import("./house.ts")).house(), bake: { ao: true } }`, stay the same text at any indentation, unless a formatter wraps them.

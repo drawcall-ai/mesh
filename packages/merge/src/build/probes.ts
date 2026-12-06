@@ -1,6 +1,6 @@
 import { BackSide, DoubleSide, Triangle, Vector3 } from "three/webgpu";
-import { NO_PROBE, type Probes } from "../data.ts";
-import { triangleOf, type Piece } from "./source.ts";
+import { NO_PROBE } from "../data.ts";
+import { trianglesOf, type Piece } from "./source.ts";
 
 /**
  * How far past its box a triangle still takes a probe, as a share of the box's smallest side: the walls, floor and
@@ -9,41 +9,44 @@ import { triangleOf, type Piece } from "./source.ts";
 const MARGIN = 0.25;
 
 /**
- * `piece`'s `triangles`, by their first index, by the reflection probe of `probes` they take, or `NO_PROBE`: the probe of
- * the box nearest a triangle's centre, within the box's margin, where it faces the probe; a box that holds it is 0 away,
- * so that a window between two rooms takes the nearer's, and a triangle in it takes it whichever way it faces. A wall's
- * face outside, which faces away from the room's probe, takes none.
+ * `piece`'s triangles, by their first index, by the reflection probe of `boxes` they take, or `NO_PROBE`: the probe of
+ * the box nearest a triangle's centre, within the box's margin. A box that holds the centre is 0 away, so that a
+ * triangle between two boxes takes the nearer's, and one inside takes it whichever way it faces. One outside takes it
+ * only in front of a single face of the box, not past its edges, and facing back into it, which excludes one at right
+ * angles to that face or facing away; a double-sided one needs only to be in front of the face.
  */
-export function trianglesByProbe(piece: Piece, triangles: number[], { boxes, positions }: Omit<Probes, "faces">): Map<number, number[]> {
-  if (boxes.length === 0) return new Map([[NO_PROBE, triangles]]);
-  const { matrix, material } = piece;
+export function trianglesByProbe(piece: Piece, boxes: number[][]): Map<number, number[]> {
+  if (boxes.length === 0) return new Map([[NO_PROBE, trianglesOf(piece)]]);
+  const { geometry, matrix, material } = piece;
+  const position = geometry.getAttribute("position");
+  const index = geometry.index;
   const margins = boxes.map((box) => MARGIN * Math.min(box[3] - box[0], box[4] - box[1], box[5] - box[2]));
   // The side shown, which a mirroring placement turns around, as merging does its triangles; both for a double-sided one.
   const facing = material.side === DoubleSide ? 0 : (material.side === BackSide ? -1 : 1) * Math.sign(matrix.determinant());
   const byProbe = new Map<number, number[]>();
   const triangle = new Triangle();
+  const corners = [triangle.a, triangle.b, triangle.c];
   const centre = new Vector3();
   const normal = new Vector3();
-  const toward = new Vector3();
-  for (const first of triangles) {
-    triangleOf(piece, first, triangle).getMidpoint(centre);
+  const outward = new Vector3();
+  for (const first of trianglesOf(piece)) {
+    corners.forEach((corner, k) => corner.fromBufferAttribute(position, index ? index.getX(first + k) : first + k).applyMatrix4(matrix));
+    triangle.getMidpoint(centre);
     triangle.getNormal(normal).multiplyScalar(facing);
     let probe = NO_PROBE;
     let nearest = Infinity;
     boxes.forEach((box, i) => {
-      let squared = 0;
-      for (let k = 0; k < 3; k++) {
-        const out = Math.max(box[k] - centre.getComponent(k), centre.getComponent(k) - box[k + 3], 0);
-        squared += out * out;
-      }
-      const away = Math.sqrt(squared);
+      // From the box's nearest point to the centre.
+      for (let k = 0; k < 3; k++) outward.setComponent(k, centre.getComponent(k) - Math.min(Math.max(centre.getComponent(k), box[k]), box[k + 3]));
+      const away = outward.length();
       if (away > margins[i] || away >= nearest) return;
-      if (away > 0 && normal.dot(toward.fromArray(positions[i]).sub(centre)) < 0) return;
+      const past = [0, 1, 2].filter((k) => outward.getComponent(k) !== 0).length;
+      if (past > 1 || (away > 0 && facing !== 0 && normal.dot(outward) >= 0)) return;
       probe = i;
       nearest = away;
     });
-    const taking = byProbe.get(probe);
-    if (taking) taking.push(first);
+    const triangles = byProbe.get(probe);
+    if (triangles) triangles.push(first);
     else byProbe.set(probe, [first]);
   }
   return byProbe;

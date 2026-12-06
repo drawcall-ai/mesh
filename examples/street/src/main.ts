@@ -6,7 +6,6 @@ import { color, vec3 } from "three/tsl";
 import {
   Color,
   DirectionalLight,
-  Group,
   Matrix4,
   Mesh,
   MeshStandardMaterial,
@@ -35,8 +34,8 @@ await renderer.init();
 
 const scene = new Scene();
 // Late dusk, its light on the scale of the house's lamps, so that the rooms they light show through the windows: one sky,
-// as the background and, as a texture, which lod's rooms need, the light the houses reflect; and a low sun, which casts
-// the houses' long shadows.
+// as the background and, as a texture, the light the houses reflect, which also lights what lod's baked levels show
+// through their windows; and a low sun, which casts the houses' long shadows.
 const sky = new Color("#9fb3cf").multiplyScalar((0.003 * SKY) / Math.PI);
 // A node rather than a clear colour, which a headset's view would show unexposed.
 scene.backgroundNode = color(sky);
@@ -65,46 +64,25 @@ const follow = (viewer: PerspectiveCamera) => {
   cascades.updateFrustums();
 };
 
-const [outside, inside, levels] = await Promise.all([
-  new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).outside(), bake: { ao: true } }),
-  new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).inside(), bake: { ao: true } }),
-  new CachedLodLoader().loadAsync({
-    source: async () => (await import("./house.ts")).outside(),
-    levels: [
-      {
-        type: "baked",
-        low: async () => (await import("./house.ts")).shell(),
-        // Seen through the windows: the inside as merged, its lamps baked into its light map, a child per room. Its load
-        // repeats the page's inside load as written, so that both read one cached entry.
-        interior: async () =>
-          (await import("./house.ts")).rooms(
-            await new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).inside(), bake: { ao: true } }),
-          ),
-        // The merged house only for the nearest houses, taller than 320 pixels: drawn for more, it costs a headset's frame
-        // more than it has.
-        maxPixels: 320,
-      },
-      {
-        type: "baked",
-        low: async () => (await import("./house.ts")).shell(),
-        interior: async () =>
-          (await import("./house.ts")).rooms(
-            await new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).inside(), bake: { ao: true } }),
-          ),
-        textureSize: 128,
-        maxPixels: 40,
-      },
-      { type: "empty", maxPixels: 3 },
-    ],
-  }),
-]);
-// The inside drawn after the outside, so that where the outside's walls hide it, its fragments fail the depth test
-// before they are shaded.
-inside.traverse((node) => (node.renderOrder = 1));
-const house = new Group().add(outside, inside);
+// One load of the levels, whose source, the house merged by @drawcall/mesh with its lamps baked into its light map, draws
+// up close; further away, the levels baked from it show its lamp-lit rooms through the windows.
+const levels = await new CachedLodLoader().loadAsync({
+  source: () => new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).house(), bake: { ao: true } }),
+  levels: [
+    {
+      type: "baked",
+      low: async () => (await import("./house.ts")).shell(),
+      // The merged house only for the nearest houses, taller than 320 pixels: drawn for more, it costs a headset's frame
+      // more than it has.
+      maxPixels: 320,
+    },
+    { type: "baked", low: async () => (await import("./house.ts")).shell(), textureSize: 128, maxPixels: 40 },
+    { type: "empty", maxPixels: 3 },
+  ],
+});
 
-// The merged house in place of the ladder's source, on 16 lots either side of each street, facing it.
-const street = new Lod([{ object: house }, ...levels.slice(1)], 128);
+// On 16 lots either side of each street, facing it.
+const street = new Lod(levels, 128);
 for (let i = 0; i < street.count; i++) {
   const south = Math.floor(i / 16) % 2 === 0;
   const z = -Math.floor(i / 32) * 84 + (south ? 24 : -24);
