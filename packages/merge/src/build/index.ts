@@ -9,7 +9,7 @@ import {
   type Object3D,
   type WebGPURenderer,
 } from "three/webgpu";
-import { channelsOf, UNBAKED, type BakeInput, type BakedMaps, type BakeOutput, type BuiltData, type BatchData, type TextureImage } from "../data.ts";
+import { channelsOf, NO_PROBE, type BakeInput, type Baked, type BakeOutput, type BuiltData, type TextureImage } from "../data.ts";
 import { draw } from "./draw.ts";
 import { albedoOf, coverageOf, emissionOf } from "./coverage.ts";
 import { BatchBuilder } from "./batch.ts";
@@ -21,26 +21,21 @@ import { trianglesByProbe } from "./probes.ts";
 export { capture } from "./capture.ts";
 
 /**
- * Bakes over the merged batches of every part at once, returning per part its batches, unwrapped into a map
- * or with their values, and the maps, or null where nothing is baked.
+ * Bakes over merged batches into a map and their vertices, returning them unwrapped into the map or with their values,
+ * or null where there is nothing to bake.
  */
 export type Bake = (input: BakeInput) => Promise<BakeOutput | null>;
 
 /**
- * Merge the meshes of `source`, an object or a list of parts, in world space into batches: per part, one batch per
- * pipeline state of the table's materials, which hold their factors and textures in the table, and one per material
- * kept as it is. With `bake`, also baked maps of its lights and AO, baked over every part at once, wherever in the
- * source its lights stand. Its reflection probes are placed, for `capture` to capture. `renderer` bakes the table's
- * textures, which a `BlockEncoder` then compresses for the GPU that draws them.
+ * Merge `object`'s meshes into batches in world space: one per pipeline state of the table's materials, which hold
+ * their factors and textures in the table, and one per material kept as it is; with `bake`, also baked maps of its
+ * lights and AO. Its reflection probes are placed, for `capture` to capture. `renderer` bakes the table's textures,
+ * which a `BlockEncoder` then compresses for the GPU that draws them.
  */
-export async function build(source: Object3D | Object3D[], renderer: WebGPURenderer, bake?: Bake): Promise<BuiltData> {
-  const { pieces, parts, lights, probes } = sourceOf(source);
-  if (!parts.length) throw new Error("@drawcall/mesh: the source gives no parts");
-  // A part that draws nothing is a mistake, such as an object left empty: lamps and probes need no part of their own.
-  parts.forEach(({ name }, part) => {
-    if (!pieces.some((piece) => piece.part === part)) throw new Error(`@drawcall/mesh: ${name} has no visible meshes`);
-  });
+export async function build(object: Object3D, renderer: WebGPURenderer, bake?: Bake): Promise<BuiltData> {
+  const { pieces, lights, probes } = sourceOf(object);
   if (lights.length && !bake) throw new Error("@drawcall/mesh: the source has lights, which only a bake takes");
+  if (!pieces.length) throw new Error("@drawcall/mesh: the source has no visible meshes");
   const table = new TableBuilder();
   const batches = new Map<string, BatchBuilder>();
   const batch = (key: string, make: () => BatchBuilder) => {
@@ -49,26 +44,24 @@ export async function build(source: Object3D | Object3D[], renderer: WebGPURende
     return found;
   };
   for (const piece of pieces) {
-    const { part, material, castShadow, receiveShadow } = piece;
-    const triangles = trianglesOf(piece);
+    const { material, castShadow, receiveShadow } = piece;
     if (inTable(material)) {
       const state = stateOf(material);
       // three lights a normal map by a geometry's tangents where it has them: such pieces draw in a batch that keeps
       // them.
       const tangents = material.normalMap !== null && piece.geometry.getAttribute("tangent") !== undefined;
-      const builder = batch(`${part} table ${JSON.stringify(state)} ${tangents}`, () => new BatchBuilder(part, { state }, tangents));
       const id = table.idOf(material, castShadow, receiveShadow);
-      for (const [probe, taken] of trianglesByProbe(piece, triangles, probes)) builder.add(piece, id, taken, probe);
+      // Triangles that take no probe draw apart, by shaders that read none.
+      for (const [probe, triangles] of trianglesByProbe(piece, probes.boxes)) {
+        const key = `table ${JSON.stringify(state)} ${tangents} ${probe === NO_PROBE ? "unprobed" : "probed"}`;
+        batch(key, () => new BatchBuilder({ state }, tangents)).add(piece, id, triangles, probe);
+      }
     } else {
       const kept = () => ({ kept: keptJSON(material, piece.name, batches.size), castShadow, receiveShadow });
-      batch(`${part} kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(part, kept(), false)).add(piece, 0, triangles);
+      batch(`kept ${material.uuid} ${castShadow} ${receiveShadow}`, () => new BatchBuilder(kept(), false)).add(piece, 0, trianglesOf(piece));
     }
   }
-  const built = parts.map((): BatchData[] => []);
-  for (const builder of batches.values()) {
-    const data = builder.build();
-    built[data.part].push(data);
-  }
+  const built = [...batches.values()].map((builder) => builder.build());
   const images: TextureImage[] = [];
   for (const recipe of table.recipes) {
     const { srgb, size, mipmapped, sampler } = recipe;
@@ -83,28 +76,29 @@ export async function build(source: Object3D | Object3D[], renderer: WebGPURende
   }
   const baked = bake
     ? await bake({
-        parts: built.map((batches, part) => ({ ...parts[part], batches, coverage: batches.map((batch) => coverageOf(batch, table.materials, images)) })),
+        batches: built,
+        coverage: built.map((batch) => coverageOf(batch, table.materials, images)),
         albedo: albedoOf(table.materials, images),
         emission: emissionOf(table.materials, images),
         lights,
       })
     : null;
   return {
-    listed: Array.isArray(source),
     materials: table.materials,
-    batches: (baked?.parts.map(({ batches }) => batches) ?? built).flat(),
-    baked: baked?.parts.map(({ baked }) => baked) ?? built.map(() => UNBAKED),
-    maps: baked?.maps.map((map) => stored(map, images)) ?? [],
+    batches: baked?.batches ?? built,
+    baked: baked && stored(baked, images),
     probes: probes.boxes.length ? { ...probes, faces: null } : null,
     images,
   };
 }
 
 /**
- * A map of what was baked as merged data keeps it: light as RGB9E5 and occlusion as half floats, as dim light and AO
- * need, and the bent direction as a table texture added to `images`, which compresses to a byte a texel.
+ * What was baked as merged data keeps it: light as RGB9E5 and occlusion as half floats, as dim light and AO need, and
+ * the bent direction as a table texture added to `images`, which compresses to a byte a texel.
  */
-function stored({ light, ao, width, height, texels }: BakeOutput["maps"][number], images: TextureImage[]): BakedMaps {
+function stored({ light, ao, map }: BakeOutput, images: TextureImage[]): Baked {
+  if (!map) return { light, ao, maps: null };
+  const { width, height, texels } = map;
   const channels = channelsOf({ light, ao });
   const count = width * height;
   const sky = channels - 4;
@@ -117,13 +111,17 @@ function stored({ light, ao, width, height, texels }: BakeOutput["maps"][number]
     bent = images.push({ name: "baked bent directions", srgb: false, width, height, sampler, levels: fullChain(width, height), opaque: true, pixels }) - 1;
   }
   return {
-    width,
-    height,
-    light: light
-      ? Uint32Array.from({ length: count }, (_, i) => sharedExponent(texels[channels * i], texels[channels * i + 1], texels[channels * i + 2]))
-      : null,
-    occlusion: ao ? Uint16Array.from({ length: count }, (_, i) => DataUtils.toHalfFloat(Math.min(1, Math.max(0, texels[channels * i + sky])))) : null,
-    bent,
+    light,
+    ao,
+    maps: {
+      width,
+      height,
+      light: light
+        ? Uint32Array.from({ length: count }, (_, i) => sharedExponent(texels[channels * i], texels[channels * i + 1], texels[channels * i + 2]))
+        : null,
+      occlusion: ao ? Uint16Array.from({ length: count }, (_, i) => DataUtils.toHalfFloat(Math.min(1, Math.max(0, texels[channels * i + sky])))) : null,
+      bent,
+    },
   };
 }
 

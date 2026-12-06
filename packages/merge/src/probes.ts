@@ -4,7 +4,6 @@ import {
   If,
   attribute,
   float,
-  int,
   min,
   normalView,
   positionGeometry,
@@ -18,7 +17,7 @@ import {
   vec3,
 } from "three/tsl";
 import { Box3, ExternalTexture, Object3D, Vector3, Vector4, type Node, type TextureNode, type UniformArrayNode } from "three/webgpu";
-import { NO_PROBE, type Probes } from "./data.ts";
+import type { Probes } from "./data.ts";
 import { meshToView } from "./material.ts";
 
 /**
@@ -54,8 +53,6 @@ type CapturedProbes = Probes & { faces: NonNullable<Probes["faces"]> };
  * scales by the scene's.
  */
 export interface ProbeLighting {
-  /** Whether the fragment's triangle took a probe. */
-  probed: Node<"bool">;
   lamps: Node<"vec3">;
   sky: Node<"vec3">;
 }
@@ -103,11 +100,9 @@ export class ProbeSet {
     const { probes } = this;
     // Where the fragment is in the merged mesh, from its geometry, which a placement of the mesh or of its copies leaves.
     const position = positionGeometry.add(uniform(new Vector3().fromArray(origin)));
-    // Its triangle's probe, of the box nearest the triangle's centre, as the merge chose it.
-    const probe = attribute<"uint">("probe", "uint").toInt();
-    const probed = probe.notEqual(NO_PROBE);
-    // The probe's place in the arrays, the first's for a triangle that took none, whose light `probed` leaves out.
-    const slot = probed.select(probe, int(0));
+    // Its triangle's probe, of the box nearest the triangle's centre, as the merge chose it: a batch whose triangles took
+    // none draws without probes.
+    const slot = attribute<"uint">("probe", "uint").toInt();
     const [lower, upper, capture] = [0, 1, 2].map((k) => probes.element(slot.mul(3).add(k)));
     const [low, high, from] = [lower.xyz, upper.xyz, capture.xyz];
     const reflected = meshToView
@@ -126,7 +121,7 @@ export class ProbeSet {
         this.upload(deviceOf(builder.renderer));
         return this.faces.sample(face.xy).depth(slot.mul(12).add(first).toFloat().add(face.z)).level(level).rgb;
       })();
-    return { probed, lamps: sample(0), sky: sample(6) };
+    return { lamps: sample(0), sky: sample(6) };
   }
 
   /** Upload every probe's faces into one texture array on `device`, once, at the first compile, and free their texels. */

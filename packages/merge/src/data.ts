@@ -17,39 +17,30 @@ export type BlockFormat = "bc7" | "astc";
 export const blockFormatOf = (features: ReadonlySet<string>): BlockFormat => (features.has("texture-compression-bc") ? "bc7" : "astc");
 
 export interface MergedData {
-  /** Whether the source gave a list of parts, rather than one object, which is one part. */
-  listed: boolean;
   /** The block format of every table texture. */
   format: BlockFormat;
   /** The material table, by material ID. */
   materials: MaterialData[];
   textures: TextureData[];
   batches: DrawnBatch[];
-  /** Per part of the source, in order, what was baked over its batches. */
-  baked: Baked[];
-  /** The maps of what was baked, which parts that hold it alike share. */
-  maps: BakedMaps[];
+  baked: Baked | null;
   /** The reflection probes, and their baked cubemaps once captured. */
   probes: Probes | null;
 }
 
 /**
- * What was baked over a part, which its batches take from its maps at their `bakedUv` or at their vertices as
+ * What was baked over a merged mesh, which batches take from its maps at their `bakedUv` or at their vertices as
  * `baked`: `light`, the irradiance of the source's lights, red, green and blue, in three's units of a light's colour
  * times its intensity; then `ao`, the share of a uniform sky's irradiance that reaches a point, directly or off the
  * surfaces, from 0 to 1 (open), and its bent direction, the mean of the directions that light leaves the scene by, in
- * the merged mesh's space, whose length, up to 1, is how alike they are; each where it was baked. Its maps are an
- * index into `MergedData.maps`, which hold both where it was baked, or null where every batch takes its values at its
- * vertices.
+ * the merged mesh's space, whose length, up to 1, is how alike they are; each where it was baked. The maps are null
+ * where every batch takes its values at its vertices.
  */
 export interface Baked {
   light: boolean;
   ao: boolean;
-  maps: number | null;
+  maps: BakedMaps | null;
 }
-
-/** What a part over which nothing was baked has. */
-export const UNBAKED: Baked = { light: false, ao: false, maps: null };
 
 /**
  * The maps of what was baked, `width`×`height` in rows from v = 0: the light as RGB9E5 shared-exponent floats, which
@@ -79,20 +70,14 @@ export interface Probes {
 }
 
 /**
- * What a bake reads: per part its batches and per batch the share of each triangle that alpha testing keeps, or
- * null for one of whole triangles; per material ID its mean diffuse colour, linear, which light bounces off, by a
- * triangle's vertex colours where it has them, and its mean emitted radiance, linear, in three's units of an emissive
- * colour times its intensity, which lights the others; and the lamps.
+ * What a bake reads: the batches; per batch the share of each triangle that alpha testing keeps, or null for
+ * one of whole triangles; per material ID its mean diffuse colour, linear, which light bounces off, by a triangle's
+ * vertex colours where it has them, and its mean emitted radiance, linear, in three's units of an emissive colour times
+ * its intensity, which lights the others; and the lamps.
  */
 export interface BakeInput {
-  parts: {
-    /** The part as errors name it. */
-    name: string;
-    /** Its root's `userData.bake`, unchecked: how it holds what is baked over it, in place of the load's options. */
-    bake: unknown;
-    batches: BatchData[];
-    coverage: (Float32Array | null)[];
-  }[];
+  batches: BatchData[];
+  coverage: (Float32Array | null)[];
   albedo: [number, number, number][];
   emission: [number, number, number][];
   lights: LightData[];
@@ -114,21 +99,20 @@ export interface LightData {
 }
 
 /**
- * What a bake makes: per part its batches, baked over, and what was baked into them, as `Baked` describes; and the
- * maps, one per group of parts that hold alike, which their batches' `bakedUv` place them in, `width`×`height`, its
- * sides multiples of 4, as block compression needs: per texel the light's three channels and AO's four, occlusion and
- * the bent direction, of those baked.
+ * What a bake makes: the batches, baked over; light and AO, as `Baked` describes; and the map of the batches with
+ * `bakedUv`, `width`×`height`, its sides multiples of 4, as block compression needs, or null for none: per texel the
+ * light's three channels and AO's four, occlusion and the bent direction, of those baked.
  */
 export interface BakeOutput {
-  parts: { batches: BatchData[]; baked: Baked }[];
-  maps: {
-    light: boolean;
-    ao: boolean;
+  batches: BatchData[];
+  light: boolean;
+  ao: boolean;
+  map: {
     width: number;
     height: number;
     /** Its texels, channels interleaved, in rows from v = 0. */
     texels: Float32Array;
-  }[];
+  } | null;
 }
 
 /**
@@ -137,7 +121,7 @@ export interface BakeOutput {
  */
 export const channelsOf = ({ light, ao }: { light: boolean; ao: boolean }): number => (light ? 3 : 0) + (ao ? 4 : 0);
 
-/** A vertex's `probe` where its triangle took no probe. */
+/** The probe of a triangle that takes none, where the merge groups triangles by probe and in a stored batch's primitives. */
 export const NO_PROBE = 0xffff;
 
 /** A standard material as a table row and a glTF material hold it: its factors and the textures of its slots. */
@@ -220,8 +204,6 @@ export type BuiltData = Omit<MergedData, "format" | "textures" | "batches"> & { 
 export type BatchMaterial = { state: Record<string, number | boolean> } | { kept: MaterialJSON; castShadow: boolean; receiveShadow: boolean };
 
 export interface BatchData {
-  /** The part of the source it draws, by its index into `MergedData.baked`. */
-  part: number;
   material: BatchMaterial;
   position: Float32Array;
   normal: Float32Array;
@@ -233,8 +215,8 @@ export interface BatchData {
   /** Each vertex's material ID, for table batches. */
   materialId: Uint16Array | null;
   /**
-   * Each vertex's reflection probe, by its index into `Probes.boxes`, or `NO_PROBE`: its triangle's, which its vertices
-   * share; for table batches with a triangle that took a probe.
+   * Each vertex's reflection probe, by its index into `Probes.boxes`: its triangle's, which its vertices share; for table
+   * batches whose triangles took a probe, which all of a batch's take or none.
    */
   probe: Uint16Array | null;
   /** Each vertex's place in the baked map, normalized: 0 to 65535 for 0 to 1, for table batches that sample it. */

@@ -17,13 +17,14 @@ export interface WrittenMerged {
  * page compresses as it arrives.
  */
 export async function writeMerged(merged: BuiltData, encodeFile: EncodeFile): Promise<WrittenMerged> {
-  const { listed, materials, batches, baked, maps, probes, images } = merged;
+  const { materials, batches, baked, probes, images } = merged;
   await Promise.all([MeshoptEncoder.ready, MeshoptDecoder.ready]);
   const writer = new GltfWriter();
+  const bakedMaps = baked?.maps;
   // Every file encoded at once, then added in order, so that the same mesh stores the same bytes.
-  const [textureFiles, mapsFiles, probeFiles] = await Promise.all([
+  const [textureFiles, maps, probeFiles] = await Promise.all([
     Promise.all(images.map(({ pixels, width, height }) => encodeFile(pixels, width, height, uniform(pixels) ? "exact" : "lossy"))),
-    Promise.all(maps.map((map) => encodeMaps(map, encodeFile))),
+    bakedMaps && encodeMaps(bakedMaps, encodeFile).then((file) => ({ ...bakedMaps, file })),
     probes && encodeProbes(probes, encodeFile),
   ]);
   const files = images.map(({ pixels, ...image }, index) => {
@@ -36,16 +37,11 @@ export async function writeMerged(merged: BuiltData, encodeFile: EncodeFile): Pr
   materials.forEach((row, id) => writer.material(row, looks.get(id) ?? {}));
   for (const batch of batches) writeBatch(writer, batch);
   const root: RootExtension = {
-    listed,
-    baked,
-    maps: maps.map(({ width, height, light, occlusion, bent }, i) => ({
-      width,
-      height,
-      light: light !== null,
-      occlusion: occlusion !== null,
-      view: writer.embed(mapsFiles[i]),
-      bent,
-    })),
+    baked: baked && {
+      light: baked.light,
+      ao: baked.ao,
+      maps: maps ? { width: maps.width, height: maps.height, view: writer.embed(maps.file), bent: maps.bent } : null,
+    },
     probes: probeFiles && { ...probeFiles.probes, views: probeFiles.levels.map((chain) => chain.map((file) => writer.embed(file))) },
   };
   const { json, bin } = writer.gltf(root);
@@ -139,7 +135,7 @@ function writeBatch(writer: GltfWriter, unordered: BatchData): void {
     ...("state" in material && { material: row }),
     ...(probe !== NO_PROBE && { extensions: { [EXTENSION]: { probe } } }),
   }));
-  writer.node({ primitives, extensions: { [EXTENSION]: { part: batch.part, material } } }, centre);
+  writer.node({ primitives, extensions: { [EXTENSION]: material } }, centre);
 }
 
 /**

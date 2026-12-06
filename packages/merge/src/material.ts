@@ -335,7 +335,7 @@ class SkyEnvironment extends EnvironmentNode {
 }
 
 /**
- * Physical lighting with what was baked: in a triangle that took a probe, the probe's reflection in place of the
+ * Physical lighting with what was baked: with probes, its triangles' probe's reflection in place of the
  * scene's environment's, after AO, which its capture holds already, its sky's scaled by the scene's light at the
  * fragment, the irradiance of its environment and ambient lights, so that it follows the scene's sky; then the baked
  * light, after AO, which its occlusion is baked into, reflected diffusely as three reflects indirect diffuse light.
@@ -354,7 +354,7 @@ class BakedLighting extends PhysicalLightingModel {
     if (probes) {
       const [radiance, environment, ambient] = ["radiance", "iblIrradiance", "irradiance"].map((name) => contextNode(builder, "vec3", name));
       reflected.assign(probes.lamps.add(probes.sky.mul(environment.add(ambient))));
-      radiance.assign(select(probes.probed, vec3(0), radiance));
+      radiance.assign(vec3(0));
     }
     super.indirect(builder);
     const { dfg, singleScatteringDielectric, multiScatteringDielectric } = this;
@@ -363,7 +363,7 @@ class BakedLighting extends PhysicalLightingModel {
     if (probes) {
       // three's single scattering of a reflection, of the dielectric's and the metal's colour by metalness.
       const scattered = mix(specularColor, diffuseColor.rgb, metalness).mul(dfg.x).add(specularF90.mul(dfg.y));
-      contextNode(builder, "vec3", "reflectedLight", "indirectSpecular").addAssign(select(probes.probed, reflected.mul(scattered), vec3(0)));
+      contextNode(builder, "vec3", "reflectedLight", "indirectSpecular").addAssign(reflected.mul(scattered));
     }
     if (light) {
       const diffuse = light.mul(diffuseContribution).mul(singleScatteringDielectric.add(multiScatteringDielectric).oneMinus()).div(Math.PI);

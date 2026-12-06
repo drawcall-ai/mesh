@@ -12,7 +12,6 @@ import {
   type Material,
   PointLight,
   SpotLight,
-  Triangle,
   Vector3,
   type Object3D,
 } from "three/webgpu";
@@ -22,8 +21,6 @@ import type { ReflectionProbe } from "../probes.ts";
 /** One drawn range of a source mesh: a geometry group, or the whole geometry, with its material and placement. */
 export interface Piece {
   name: string;
-  /** The part of the source it is in, by its index. */
-  part: number;
   geometry: BufferGeometry;
   /** The first index (or vertex, without an index) and how many. */
   start: number;
@@ -40,26 +37,24 @@ export interface Piece {
  */
 const INSTANCED = 1_000_000;
 
-/** What a source holds: its visible meshes as pieces, its parts, and what bakes, its lamps and its reflection probes. */
+/** What a source holds: its visible meshes as pieces, and what bakes, its lamps and its reflection probes. */
 export interface Source {
   pieces: Piece[];
-  /** Per part, the name errors give it, and its root's `userData.bake`, unchecked, if any. */
-  parts: { name: string; bake: unknown }[];
   lights: LightData[];
   probes: Omit<Probes, "faces">;
 }
 
 /**
- * The visible meshes of `source`, one object or a list of parts, as pieces in world space, instanced meshes giving a
- * piece per instance and range; its point and spot lights and reflection probes, to bake.
+ * The visible meshes of `object` as pieces in world space, instanced meshes giving a piece per instance and range; its
+ * point and spot lights and its reflection probes, to bake.
  */
-export function sourceOf(source: Object3D | Object3D[]): Source {
-  const roots = Array.isArray(source) ? source : [source];
+export function sourceOf(object: Object3D): Source {
+  object.updateWorldMatrix(true, true);
   const pieces: Piece[] = [];
   const lights: LightData[] = [];
   const probes: Omit<Probes, "faces"> = { boxes: [], positions: [] };
   let instanced = 0;
-  const visit = (part: number) => (node: Object3D) => {
+  object.traverseVisible((node) => {
     const name = node.name || node.type;
     if (node instanceof Line || node instanceof Points || node instanceof Sprite)
       throw new Error(`@drawcall/mesh: "${name}" is a ${node.type}; only meshes merge`);
@@ -106,7 +101,6 @@ export function sourceOf(source: Object3D | Object3D[]): Source {
         if (node instanceof InstancedMesh) instanced += count / 3;
         pieces.push({
           name,
-          part,
           geometry,
           start,
           count,
@@ -116,23 +110,12 @@ export function sourceOf(source: Object3D | Object3D[]): Source {
           receiveShadow: node.receiveShadow,
         });
       }
-  };
-  roots.forEach((root, part) => {
-    for (let node: Object3D | null = root; node; node = node.parent)
-      if (roots.indexOf(node) !== (node === root ? part : -1))
-        throw new Error(`@drawcall/mesh: part ${part} is also part ${roots.indexOf(node)} or inside it; give each object once`);
-    root.updateWorldMatrix(true, true);
-    root.traverseVisible(visit(part));
   });
   if (instanced > INSTANCED)
     console.warn(
       `@drawcall/mesh: instanced meshes expand to ${Math.round(instanced).toLocaleString("en-US")} triangles in the merged mesh; keep large sets of instances as instanced meshes beside it`,
     );
-  const parts = roots.map((root, part) => ({
-    name: Array.isArray(source) ? `part ${part}${root.name && ` "${root.name}"`}` : "the source",
-    bake: root.userData.bake,
-  }));
-  return { pieces, parts, lights, probes };
+  return { pieces, lights, probes };
 }
 
 /** `light` in world space, as a bake traces it, its size, if any, its `userData.size`. */
@@ -162,12 +145,3 @@ export const trianglesOf = ({ start, count }: Piece): number[] => Array.from({ l
 
 /** Whether `node` is a reflection probe, of whichever copy of this package the source imported it from. */
 const isProbe = (node: Object3D): node is ReflectionProbe => Reflect.get(node, "isReflectionProbe") === true;
-
-/** `piece`'s triangle of first index `first` as `triangle`, in world space. */
-export function triangleOf({ geometry, matrix }: Piece, first: number, triangle: Triangle): Triangle {
-  const index = geometry.index;
-  const [a, b, c] = [0, 1, 2].map((k) => index?.getX(first + k) ?? first + k);
-  triangle.setFromAttributeAndIndices(geometry.getAttribute("position"), a, b, c);
-  for (const corner of [triangle.a, triangle.b, triangle.c]) corner.applyMatrix4(matrix);
-  return triangle;
-}
