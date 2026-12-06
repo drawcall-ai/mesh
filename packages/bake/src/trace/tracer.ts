@@ -299,7 +299,7 @@ export class Tracer {
     const [count, most] = [triangles.length / 9, Math.floor(Math.min(maxBufferSize, maxStorageBufferBindingSize) / (4 * STRIDE))];
     if (count > most)
       throw new Error(
-        `@drawcall/mesh: the bake traces ${count} triangles, long ones split, of which this GPU's buffers hold at most ${most}; split the scene into several loads`,
+        `@drawcall/mesh: the bake traces ${count} triangles, long ones split, of which this GPU's buffers hold at most ${most}; lower the bake's density or split the scene into several loads`,
       );
     const bvh = (this.bvh = bvhOf(triangles));
     const shades = new Float32Array(bvh.order.length * 8);
