@@ -36,8 +36,8 @@ importers:
   examples/house:
     dependencies:
       '@drawcall/cache':
-        specifier: ^0.14.0
-        version: 0.14.0(vite@8.4.0(@types/node@24.19.4))
+        specifier: ^0.14.1
+        version: 0.14.1(vite@8.4.0(@types/node@24.19.4))
       '@drawcall/mesh':
         specifier: workspace:*
         version: link:../../packages/mesh
@@ -76,8 +76,8 @@ importers:
   examples/starship:
     dependencies:
       '@drawcall/cache':
-        specifier: ^0.14.0
-        version: 0.14.0(vite@8.4.0(@types/node@24.19.4))
+        specifier: ^0.14.1
+        version: 0.14.1(vite@8.4.0(@types/node@24.19.4))
       '@drawcall/mesh':
         specifier: workspace:*
         version: link:../../packages/mesh
@@ -113,11 +113,11 @@ importers:
   examples/street:
     dependencies:
       '@drawcall/cache':
-        specifier: ^0.14.0
-        version: 0.14.0(vite@8.4.0(@types/node@24.19.4))
+        specifier: ^0.14.1
+        version: 0.14.1(vite@8.4.0(@types/node@24.19.4))
       '@drawcall/lod':
-        specifier: ^0.15.0
-        version: 0.15.0(@drawcall/cache@0.14.0(vite@8.4.0(@types/node@24.19.4)))(@types/node@24.19.4)(three@0.187.0)
+        specifier: ^0.15.1
+        version: 0.15.1(@drawcall/cache@0.14.1(vite@8.4.0(@types/node@24.19.4)))(@types/node@24.19.4)(three@0.187.0)
       '@drawcall/mesh':
         specifier: workspace:*
         version: link:../../packages/mesh
@@ -284,8 +284,8 @@ importers:
         specifier: workspace:*
         version: link:../bindless
       '@drawcall/cache':
-        specifier: ^0.14.0
-        version: 0.14.0(vite@8.4.0(@types/node@24.19.4))
+        specifier: ^0.14.1
+        version: 0.14.1(vite@8.4.0(@types/node@24.19.4))
       '@drawcall/merge':
         specifier: workspace:*
         version: link:../merge
@@ -333,8 +333,8 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  '@drawcall/cache@0.14.0':
-    resolution: {integrity: sha512-VtIknElw22ZUxzb5e9vwYa4vtq+8240mzvas8AARISjbI5S0UNyvnDHyQFai+i7gNfmy5/s69Xjhk+tBR6wJSQ==}
+  '@drawcall/cache@0.14.1':
+    resolution: {integrity: sha512-zGjvaWb/pMZPkOjHNK/j5Bg2f8VcWWtsY3ShLc4H7lOJTyw7xInI+aragHR1n1C3qvTuC28J8LS37QnKII3I1A==}
     engines: {node: '>=20.19.0'}
     hasBin: true
     peerDependencies:
@@ -343,8 +343,8 @@ packages:
       vite:
         optional: true
 
-  '@drawcall/lod@0.15.0':
-    resolution: {integrity: sha512-2WnheGmfvbQjitl1ywwsNdg7mT1H7YUa/Df9m5krPvUI0M5JEtIVrouX9y88EqDj1gs2StVRkr97KgXitGFRJQ==}
+  '@drawcall/lod@0.15.1':
+    resolution: {integrity: sha512-KAAsWLN2hCpQjj61VcBhUsWuqjAlzvgpPXqpk5R+Q12/2/W2oLm8VSc4Bzf73SMeijjRujtAIw/m8MswjAjTRQ==}
     peerDependencies:
       '@drawcall/cache': ^0.14.0
       '@drawcall/glts': ^7.2.0 || ^8.0.0
@@ -353,8 +353,8 @@ packages:
       '@drawcall/glts':
         optional: true
 
-  '@drawcall/project@0.2.0':
-    resolution: {integrity: sha512-Ov0UoevYXlvZXCbFzMCRf3+IbgfXR/xy6KDdi4VOnjZI7jL9MK4yKNSt5EMq86Cz/X4/x7Waxi7xS9KxTiS9Lw==}
+  '@drawcall/project@0.3.0':
+    resolution: {integrity: sha512-yrzdBAPRHjmTuuUbwRxw+g0EkaW3DCjII7eyiE7NJV4IhnrUV0BbHgnpkaucjPV2fO5N7KBJdKzXMkR6j9nQsA==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -1416,10 +1416,10 @@ snapshots:
     transitivePeerDependencies:
       - '@opentelemetry/api'
 
-  '@drawcall/cache@0.14.0(vite@8.4.0(@types/node@24.19.4))':
+  '@drawcall/cache@0.14.1(vite@8.4.0(@types/node@24.19.4))':
     dependencies:
       '@drawcall/auth': 1.2.2
-      '@drawcall/project': 0.2.0
+      '@drawcall/project': 0.3.0
       '@noble/hashes': 2.4.0
       magic-string: 0.30.21
       picocolors: 1.1.1
@@ -1432,9 +1432,9 @@ snapshots:
     transitivePeerDependencies:
       - '@opentelemetry/api'
 
-  '@drawcall/lod@0.15.0(@drawcall/cache@0.14.0(vite@8.4.0(@types/node@24.19.4)))(@types/node@24.19.4)(three@0.187.0)':
+  '@drawcall/lod@0.15.1(@drawcall/cache@0.14.1(vite@8.4.0(@types/node@24.19.4)))(@types/node@24.19.4)(three@0.187.0)':
     dependencies:
-      '@drawcall/cache': 0.14.0(vite@8.4.0(@types/node@24.19.4))
+      '@drawcall/cache': 0.14.1(vite@8.4.0(@types/node@24.19.4))
       '@drawcall/webgpu': 0.3.0(@types/node@24.19.4)
       '@jsquash/webp': 1.5.0
       fflate: 0.8.3
@@ -1446,7 +1446,7 @@ snapshots:
     transitivePeerDependencies:
       - '@types/node'
 
-  '@drawcall/project@0.2.0':
+  '@drawcall/project@0.3.0':
     dependencies:
       '@drawcall/auth': 1.2.2
       '@orpc/client': 1.16.6
