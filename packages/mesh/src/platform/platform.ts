@@ -29,7 +29,7 @@ export const encoding = (features: ReadonlySet<string>): GPUFeatureName[] =>
  * The limits a session's device requests: the largest buffers `adapter` has, rather than WebGPU's default ones, since a
  * bake holds its whole scene in a few.
  */
-export const buffers = ({ limits }: GPUAdapter): Record<"maxBufferSize" | "maxStorageBufferBindingSize", number> => ({
+export const bufferLimits = ({ limits }: GPUAdapter): Record<"maxBufferSize" | "maxStorageBufferBindingSize", number> => ({
   maxBufferSize: limits.maxBufferSize,
   maxStorageBufferBindingSize: limits.maxStorageBufferBindingSize,
 });

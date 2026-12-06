@@ -1,7 +1,7 @@
 import { WebGPURenderer } from "three/webgpu";
 import { writeMerged } from "../merged/write.ts";
 import type { EncodeFile } from "../merged/schema.ts";
-import { buffers, encoding, type Platform } from "./platform.ts";
+import { bufferLimits, encoding, type Platform } from "./platform.ts";
 
 let sessions: Promise<unknown> = Promise.resolve();
 
@@ -39,7 +39,7 @@ export const node: Platform = {
   },
   session(build) {
     const run = sessions.then(async () => {
-      const requiredLimits = buffers(await requestAdapter());
+      const requiredLimits = bufferLimits(await requestAdapter());
       const canvas = await (await webgpu()).createCanvas(1, 1);
       // @types/three types the canvas as the DOM's, which the Node canvas implements as far as the renderer uses it.
       const renderer = new WebGPURenderer({ canvas: canvas as unknown as HTMLCanvasElement, requiredLimits });

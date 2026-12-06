@@ -9,7 +9,10 @@ const CALL = 1 << 20;
 /** The share of a point's rays meeting a back face first past which it lies inside a solid, hidden. */
 const HIDDEN = 0.5;
 const WORKGROUP = 64;
-/** Floats per triangle of the light gathered, which no other buffer of the scene outgrows. */
+/**
+ * Floats per triangle of the light gathered, the scene's largest buffer: the BVH's nodes, eight words each and fewer than
+ * two per triangle, stay below it.
+ */
 const STRIDE = 16;
 /** Shadow rays per point toward the brightest light reaching it, in the lamp's ball; fainter lights cast fewer. */
 const SHADOWS = 16;
@@ -299,7 +302,7 @@ export class Tracer {
     const [count, most] = [triangles.length / 9, Math.floor(Math.min(maxBufferSize, maxStorageBufferBindingSize) / (4 * STRIDE))];
     if (count > most)
       throw new Error(
-        `@drawcall/mesh: the bake traces ${count} triangles, long ones split, of which this GPU's buffers hold at most ${most}; lower the bake's density or split the scene into several loads`,
+        `@drawcall/mesh: the bake traces ${count} triangles, counted after splitting long ones, but this GPU's buffers hold at most ${most}; lower the bake's density or split the scene into several loads`,
       );
     const bvh = (this.bvh = bvhOf(triangles));
     const shades = new Float32Array(bvh.order.length * 8);

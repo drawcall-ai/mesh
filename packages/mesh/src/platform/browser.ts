@@ -1,5 +1,5 @@
 import { WebGPURenderer } from "three/webgpu";
-import { buffers, encoding, type Platform } from "./platform.ts";
+import { bufferLimits, encoding, type Platform } from "./platform.ts";
 
 async function requestAdapter(): Promise<GPUAdapter> {
   const adapter = await navigator.gpu?.requestAdapter();
@@ -16,7 +16,7 @@ export const browser: Platform = {
     return adapter.requestDevice({ requiredFeatures: encoding(adapter.features) });
   },
   async session(build) {
-    const renderer = new WebGPURenderer({ requiredLimits: buffers(await requestAdapter()) });
+    const renderer = new WebGPURenderer({ requiredLimits: bufferLimits(await requestAdapter()) });
     try {
       await renderer.init();
       return await build(renderer);
