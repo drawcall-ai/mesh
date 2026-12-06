@@ -13,27 +13,26 @@ import { picketFence } from "./fence.ts";
 import { garden } from "./garden.ts";
 
 // The Drawcall Market's suburban house, built from its source: a mesh per material, with Poly Haven textures, in a
-// garden of imported models. Its outside and its rooms load apart: faces seen from inside, the walls' inner faces and
-// the room sides of window frames, sills and reveals, load with the rooms; faces seen from outside with the outside.
-
-/** A manager that loads public files by their paths below public/. */
-function publicManager(): LoadingManager {
-  const manager = new LoadingManager();
-  manager.setURLModifier(publicURL);
-  return manager;
-}
+// garden of imported models.
 
 /**
- * House variant 0's rooms with their textures loaded, the rooms' models, and a ceiling lamp in each room; to `merge`,
- * also a reflection probe in each.
+ * House variant 0 with its textures loaded: its outside on a lawn behind a picket fence, its rooms with their models
+ * and a ceiling lamp each, the garden's models, and to `merge`, a reflection probe in each room. Its weathered surfaces
+ * shade grime with nodes; `merge` keeps their strength in `userData.weather` instead, which a material table holds, for
+ * `weather` to shade again after merging.
  */
-export async function rooms({ merge }: { merge: boolean }): Promise<Group> {
-  const manager = publicManager();
+export async function house({ merge }: { merge: boolean }): Promise<Group> {
+  const manager = new LoadingManager();
+  // Public files load by their paths below public/.
+  manager.setURLModifier(publicURL);
   const materials = merge ? new TableMaterials(manager, "suburban-house/") : new Materials(manager, "suburban-house/");
   const params = houseParams(0);
-  // The outside's faces seen from inside, such as the room sides of its window frames and sills.
-  const joinery = exterior(materials, params, true);
-  const group = new Group().add(interior(materials, params), joinery, await garden(manager, true));
+  const lawn = new Mesh(new PlaneGeometry(36, 36).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "lawn", color: LAWN, roughness: 1 }));
+  lawn.receiveShadow = true;
+  // White paint over the grain of wood.
+  const fence = picketFence(surface(materials, "wood_table_001", { color: "#ebe8e0", albedo: false, normalScale: 0.4 }), 14);
+  fence.position.set(-16.8, 0, 13);
+  const group = new Group().add(exterior(materials, params), interior(materials, params), lawn, fence, porchLight(), await garden(manager));
   for (const { box } of floorPlan(params).rooms) {
     group.add(ceilingLamp(box));
     if (!merge) continue;
@@ -43,26 +42,6 @@ export async function rooms({ merge }: { merge: boolean }): Promise<Group> {
   }
   await materials.ready();
   return group;
-}
-
-/**
- * House variant 0's outside with its textures loaded, on a lawn behind a picket fence, with the garden's models. Its
- * weathered surfaces shade grime with nodes; `merge` keeps their strength in `userData.weather` instead, which a
- * material table holds, for `weather` to shade again after merging.
- */
-export async function outside({ merge }: { merge: boolean }): Promise<Group> {
-  const manager = publicManager();
-  const materials = merge ? new TableMaterials(manager, "suburban-house/") : new Materials(manager, "suburban-house/");
-  const params = houseParams(0);
-  const building = exterior(materials, params);
-  const lawn = new Mesh(new PlaneGeometry(36, 36).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "lawn", color: LAWN, roughness: 1 }));
-  lawn.receiveShadow = true;
-  // White paint over the grain of wood.
-  const fence = picketFence(surface(materials, "wood_table_001", { color: "#ebe8e0", albedo: false, normalScale: 0.4 }), 14);
-  fence.position.set(-16.8, 0, 13);
-  building.add(lawn, fence, porchLight(), await garden(manager, false));
-  await materials.ready();
-  return building;
 }
 
 /** A lantern on the front wall beside the door, glowing, and its lamp just in front of it. */

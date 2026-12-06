@@ -1,4 +1,4 @@
-import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice, materialId, type MergedMesh } from "@drawcall/mesh";
+import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice, materialId } from "@drawcall/mesh";
 import { Headset } from "@drawcall/mesh-example-headset";
 import { Fn, If, mix, pass, smoothstep, uniform, uniformArray, uv, vec3, vec4 } from "three/tsl";
 import {
@@ -26,7 +26,7 @@ import { bloom } from "three/addons/tsl/display/BloomNode.js";
 import { box3, floorPlan } from "@drawcall/mesh-example-suburban-house/floorplan.ts";
 import { LAMP } from "@drawcall/mesh-example-suburban-house/lighting.ts";
 import { houseParams } from "@drawcall/mesh-example-suburban-house/params.ts";
-import { LAWN, outside, rooms, weather } from "./house.ts";
+import { LAWN, house, weather } from "./house.ts";
 import { Daylight } from "./sky.ts";
 
 const $ = (id: string) => {
@@ -97,21 +97,11 @@ try {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
 
-  // The outside, and the rooms, the inside faces of the walls and windows, both lit by the scene's sky through their AO;
-  // the rooms with their lamps baked into a light map, and a reflection probe each.
+  // The house and its garden in one load, lit by the scene's sky through its AO, its lamps baked into a light map, and a
+  // reflection probe in each room.
   const started = performance.now();
-  const [house, inside] = await Promise.all([
-    new CachedMeshLoader().loadAsync({
-      source: async () => (await import("./house.ts")).outside({ merge: true }),
-      bake: { ao: true },
-    }),
-    new CachedMeshLoader().loadAsync({
-      source: async () => (await import("./house.ts")).rooms({ merge: true }),
-      bake: { ao: true },
-    }),
-  ]);
+  const merged = await new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).house({ merge: true }), bake: { ao: true } });
   const loaded = { merged: performance.now() - started, original: 0 };
-  const merged = new Group().add(house, inside);
   // The scene as it was, for comparison, loaded when first shown: its lamps live lights, without shadows.
   const original = new Group();
   // The fields beyond the garden's lawn, fading into the haze, which the merged and the original views share.
@@ -125,7 +115,7 @@ try {
 
   // The house's weathering, shaded again per material from the strength its table kept, for the materials that have it.
   const strength = uniformArray<"float">(
-    house.materials.map((material) => Number(material.userData.weather ?? 0)),
+    merged.materials.map((material) => Number(material.userData.weather ?? 0)),
     "float",
   ).element(materialId);
   const grime = Fn(() => {
@@ -138,19 +128,17 @@ try {
   // Each merged draw, with a material showing what was baked alone, as a light grey surface shows it: the lamps' light
   // and the sky's through the AO.
   const draws: { mesh: Mesh; material: MergedMaterial; baked: MeshBasicNodeMaterial }[] = [];
-  for (const load of [house, inside] satisfies MergedMesh[]) {
-    const { occlusion, irradiance: lamps } = load;
-    if (!occlusion || !lamps) throw new Error("the house loaded without baking");
-    load.traverse((mesh) => {
-      if (!(mesh instanceof Mesh && mesh.material instanceof MergedMaterial)) return;
-      const material = mesh.material;
-      if (load === house) material.colorNode = material.colorNode.mul(grime);
-      const baked = new MeshBasicNodeMaterial({ side: material.side });
-      baked.colorNode = vec4(lamps.add(occlusion.mul(sky)).mul(0.6 / Math.PI), material.colorNode.w);
-      baked.alphaTestNode = material.alphaTestNode;
-      draws.push({ mesh, material, baked });
-    });
-  }
+  const { occlusion, irradiance: lamps } = merged;
+  if (!occlusion || !lamps) throw new Error("the house loaded without baking");
+  merged.traverse((mesh) => {
+    if (!(mesh instanceof Mesh && mesh.material instanceof MergedMaterial)) return;
+    const material = mesh.material;
+    material.colorNode = material.colorNode.mul(grime);
+    const baked = new MeshBasicNodeMaterial({ side: material.side });
+    baked.colorNode = vec4(lamps.add(occlusion.mul(sky)).mul(0.6 / Math.PI), material.colorNode.w);
+    baked.alphaTestNode = material.alphaTestNode;
+    draws.push({ mesh, material, baked });
+  });
 
   // A photograph of the scene, antialiased: exposed for where the camera is, its brightest lamps and windows glowing
   // into their surroundings, as much as a lamp seen up close at most, its corners darkened, then tone mapped. In a
@@ -342,7 +330,7 @@ try {
     try {
       if (original.children.length === 0) {
         const start = performance.now();
-        original.add(...(await Promise.all([outside({ merge: false }), rooms({ merge: false })])));
+        original.add(await house({ merge: false }));
         loaded.original = performance.now() - start;
       }
       measuring = true;

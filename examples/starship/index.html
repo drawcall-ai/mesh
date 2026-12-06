@@ -198,10 +198,10 @@
           <p class="lede">
             A small starship built from three.js primitives, in orbit over a planet: a smooth hull clad in plates of procedural panelling, a glass canopy over
             the bridge, swept wings carrying two engines, a fin and a main engine, and inside the bridge and a corridor with consoles, screens, light strips and
-            lamps. Its outside and its inside merge apart into a draw per pipeline state, both with the share of space's light that reaches each surface baked
-            as ambient occlusion, and what glows baked as area lights into a light map: outside its engines, windows and lights, inside its screens and strips,
-            with its lamps, and a reflection probe in each room. The star shines on both live; the canopy's tinted glass keeps it off the bridge. Everything is
-            baked when the page is built. Drag to orbit.
+            lamps. The whole ship merges in one load into a draw per pipeline state, with the share of space's light that reaches each surface baked as ambient
+            occlusion, and what glows baked as area lights into a light map: outside its engines, windows and lights, inside its screens and strips, with its
+            lamps, and a reflection probe in each room. The star shines on both live; the canopy's tinted glass keeps it off the bridge. Everything is baked
+            when the page is built. Drag to orbit.
           </p>
         </header>
         <div class="group">
@@ -241,8 +241,8 @@
               canopy and the sealed corridor none.
             </li>
             <li>
-              The light the engines, windows, screens and strips shed, and inside the lamps', direct with soft shadows and bounced, are baked into HDR light
-              maps. Each room's reflection probe is captured lit by its lamps and what glows, and its floors and consoles reflect it instead of space.
+              The light the engines, windows, screens and strips shed, and inside the lamps', direct with soft shadows and bounced, is baked into an HDR light
+              map. Each room's reflection probe is captured lit by its lamps and what glows, and its floors and consoles reflect it instead of space.
             </li>
           </ol>
         </div>

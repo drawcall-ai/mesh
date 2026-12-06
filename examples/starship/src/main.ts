@@ -1,8 +1,7 @@
-import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice, type MergedMesh } from "@drawcall/mesh";
+import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice } from "@drawcall/mesh";
 import { Headset } from "@drawcall/mesh-example-headset";
 import { mix, pass, smoothstep, uniform, uv, vec3, vec4 } from "three/tsl";
 import {
-  Group,
   HalfFloatType,
   MathUtils,
   Mesh,
@@ -20,8 +19,9 @@ import {
 } from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
-import { ROOMS, inside } from "./cabin.ts";
-import { exhaust, outside } from "./hull.ts";
+import { ROOMS } from "./cabin.ts";
+import { exhaust } from "./hull.ts";
+import { ship } from "./ship.ts";
 import { ENVIRONMENT, space } from "./space.ts";
 
 const $ = (id: string) => {
@@ -70,25 +70,18 @@ try {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
 
-  // The outside, lit by space through its AO, with what glows, its engines, windows and lights, baked into a light map;
-  // and the inside, the bridge and corridor, with their lamps and what glows, its screens and strips, a reflection probe
-  // each, and AO through which the canopy lets space in.
+  // The whole ship in one load, lit by space through its AO, with its lamps and what glows, its engines, windows, lights,
+  // screens and strips, baked into a light map; the bridge and the corridor with a reflection probe each, and AO through
+  // which the canopy lets space in.
   let started = performance.now();
-  const loads = await Promise.all([
-    new CachedMeshLoader().loadAsync({
-      source: async () => (await import("./hull.ts")).outside(),
-      bake: { ao: true, emissive: true },
-    }),
-    new CachedMeshLoader().loadAsync({
-      source: async () => (await import("./cabin.ts")).inside({ merge: true }),
-      bake: { ao: true, emissive: true },
-    }),
-  ]);
+  const merged = await new CachedMeshLoader().loadAsync({
+    source: async () => (await import("./ship.ts")).ship({ merge: true }),
+    bake: { ao: true, emissive: true },
+  });
   const loaded = { merged: performance.now() - started, original: 0 };
-  const merged = new Group().add(...loads);
   started = performance.now();
   // The ship as it was, for comparison: its lamps live lights, without shadows.
-  const original = new Group().add(outside(), inside({ merge: false }));
+  const original = ship({ merge: false });
   loaded.original = performance.now() - started;
   scene.add(original, merged, exhaust());
   const sun = space(scene, renderer);
@@ -96,18 +89,16 @@ try {
   // Each merged draw, with a material showing what was baked alone, as a light grey surface shows it: the light map's
   // light and space's through the AO.
   const draws: { mesh: Mesh; material: MergedMaterial; baked: MeshBasicNodeMaterial }[] = [];
-  for (const load of loads satisfies MergedMesh[]) {
-    const { occlusion, irradiance } = load;
-    if (!occlusion || !irradiance) throw new Error("the ship loaded without baking");
-    load.traverse((mesh) => {
-      if (!(mesh instanceof Mesh && mesh.material instanceof MergedMaterial)) return;
-      const material = mesh.material;
-      const baked = new MeshBasicNodeMaterial({ side: material.side });
-      baked.colorNode = vec4(irradiance.add(occlusion.mul(ENVIRONMENT)).mul(0.6 / Math.PI), material.colorNode.w);
-      [baked.transparent, baked.opacityNode] = [material.transparent, material.opacityNode];
-      draws.push({ mesh, material, baked });
-    });
-  }
+  const { occlusion, irradiance } = merged;
+  if (!occlusion || !irradiance) throw new Error("the ship loaded without baking");
+  merged.traverse((mesh) => {
+    if (!(mesh instanceof Mesh && mesh.material instanceof MergedMaterial)) return;
+    const material = mesh.material;
+    const baked = new MeshBasicNodeMaterial({ side: material.side });
+    baked.colorNode = vec4(irradiance.add(occlusion.mul(ENVIRONMENT)).mul(0.6 / Math.PI), material.colorNode.w);
+    [baked.transparent, baked.opacityNode] = [material.transparent, material.opacityNode];
+    draws.push({ mesh, material, baked });
+  });
 
   // A photograph of the scene, antialiased: exposed for where the camera is, its engines, screens and the star glowing
   // into their surroundings, its corners darkened, then tone mapped. In a headset, exposed and tone mapped alone.
