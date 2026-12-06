@@ -61,7 +61,7 @@
   "devDependencies": {
     "@drawcall/bake": "workspace:*",
     "@drawcall/bindless": "workspace:*",
-    "@drawcall/cache": "^0.14.0",
+    "@drawcall/cache": "^0.14.1",
     "@drawcall/merge": "workspace:*",
     "@drawcall/mesh": "link:",
     "@drawcall/webgpu": "^0.3.0",
