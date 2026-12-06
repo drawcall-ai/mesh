@@ -9,6 +9,8 @@ const CALL = 1 << 20;
 /** The share of a point's rays meeting a back face first past which it lies inside a solid, hidden. */
 const HIDDEN = 0.5;
 const WORKGROUP = 64;
+/** Floats per triangle of the light gathered, which no other buffer of the scene outgrows. */
+const STRIDE = 16;
 /** Shadow rays per point toward the brightest light reaching it, in the lamp's ball; fainter lights cast fewer. */
 const SHADOWS = 16;
 
@@ -293,6 +295,12 @@ export class Tracer {
     private readonly tracing: Tracing,
   ) {
     const { lights, lamp } = tracing;
+    const { maxBufferSize, maxStorageBufferBindingSize } = device.limits;
+    const [count, most] = [triangles.length / 9, Math.floor(Math.min(maxBufferSize, maxStorageBufferBindingSize) / (4 * STRIDE))];
+    if (count > most)
+      throw new Error(
+        `@drawcall/mesh: the bake traces ${count} triangles, long ones split, of which this GPU's buffers hold at most ${most}; split the scene into several loads`,
+      );
     const bvh = (this.bvh = bvhOf(triangles));
     const shades = new Float32Array(bvh.order.length * 8);
     bvh.order.forEach((t, i) => shades.set([...albedo.subarray(3 * t, 3 * t + 3), coverage[t], ...emission.subarray(3 * t, 3 * t + 3), 0], 8 * i));
@@ -302,7 +310,7 @@ export class Tracer {
       ...[...position, distance, ...color, decay],
       ...[...direction, cone[0], cone[1], size ?? lamp, 0, 0],
     ]);
-    const buffers = [bvh.nodes, bvh.triangles, shades, Float32Array.from(lit), new Float32Array(bvh.order.length * 16)];
+    const buffers = [bvh.nodes, bvh.triangles, shades, Float32Array.from(lit), new Float32Array(bvh.order.length * STRIDE)];
     this.scene = buffers.map((data) => {
       // A binding of vec4s takes at least 16 bytes, so a scene without occluders or lights binds zeros.
       const buffer = device.createBuffer({ size: Math.max(16, data.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -327,7 +335,7 @@ export class Tracer {
   async gather(bounces: number, near: number, rays: number): Promise<void> {
     const { triangles } = this.bvh;
     const count = triangles.length / 9;
-    const gathered = new Float32Array(count * 16);
+    const gathered = new Float32Array(count * STRIDE);
     // The sides gathering, each a triangle in leaf order times 2 plus its side, and their points.
     const sides: number[] = [];
     const points: number[] = [];

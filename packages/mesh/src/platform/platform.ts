@@ -24,3 +24,12 @@ export interface Platform {
  */
 export const encoding = (features: ReadonlySet<string>): GPUFeatureName[] =>
   (["texture-compression-bc", "texture-compression-astc", "shader-f16"] as const).filter((feature) => features.has(feature));
+
+/**
+ * The limits a session's device requests: the largest buffers `adapter` has, rather than WebGPU's default ones, since a
+ * bake holds its whole scene in a few.
+ */
+export const buffers = ({ limits }: GPUAdapter): Record<"maxBufferSize" | "maxStorageBufferBindingSize", number> => ({
+  maxBufferSize: limits.maxBufferSize,
+  maxStorageBufferBindingSize: limits.maxStorageBufferBindingSize,
+});

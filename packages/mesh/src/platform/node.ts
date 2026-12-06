@@ -1,7 +1,7 @@
 import { WebGPURenderer } from "three/webgpu";
 import { writeMerged } from "../merged/write.ts";
 import type { EncodeFile } from "../merged/schema.ts";
-import { encoding, type Platform } from "./platform.ts";
+import { buffers, encoding, type Platform } from "./platform.ts";
 
 let sessions: Promise<unknown> = Promise.resolve();
 
@@ -20,6 +20,11 @@ async function peer<T>(name: string, load: () => Promise<T>): Promise<T> {
   }
 }
 const webgpu = () => peer("@drawcall/webgpu", () => import("@drawcall/webgpu"));
+async function requestAdapter(): Promise<GPUAdapter> {
+  const adapter = await (await webgpu()).requestAdapter();
+  if (!adapter) throw new Error("@drawcall/mesh: @drawcall/webgpu found no adapter");
+  return adapter;
+}
 const sharp = async () => (await peer("sharp", () => import("sharp"))).default;
 
 /**
@@ -29,15 +34,15 @@ const sharp = async () => (await peer("sharp", () => import("sharp"))).default;
  */
 export const node: Platform = {
   async device() {
-    const adapter = await (await webgpu()).requestAdapter();
-    if (!adapter) throw new Error("@drawcall/mesh: @drawcall/webgpu found no adapter");
+    const adapter = await requestAdapter();
     return adapter.requestDevice({ requiredFeatures: encoding(adapter.features) });
   },
   session(build) {
     const run = sessions.then(async () => {
+      const requiredLimits = buffers(await requestAdapter());
       const canvas = await (await webgpu()).createCanvas(1, 1);
       // @types/three types the canvas as the DOM's, which the Node canvas implements as far as the renderer uses it.
-      const renderer = new WebGPURenderer({ canvas: canvas as unknown as HTMLCanvasElement });
+      const renderer = new WebGPURenderer({ canvas: canvas as unknown as HTMLCanvasElement, requiredLimits });
       try {
         await renderer.init();
         return await build(renderer);

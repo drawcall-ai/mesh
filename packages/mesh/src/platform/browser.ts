@@ -1,17 +1,22 @@
 import { WebGPURenderer } from "three/webgpu";
-import { encoding, type Platform } from "./platform.ts";
+import { buffers, encoding, type Platform } from "./platform.ts";
+
+async function requestAdapter(): Promise<GPUAdapter> {
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter) throw new Error("@drawcall/mesh: this browser has no WebGPU adapter");
+  return adapter;
+}
 
 /** Loading in a browser, on its own GPU. */
 export const browser: Platform = {
   // On the default adapter, which every WebGPURenderer on it samples the block formats of: three requests every
   // texture-compression feature the adapter has. A renderer on a device of its own needs the same compression feature.
   async device() {
-    const adapter = await navigator.gpu?.requestAdapter();
-    if (!adapter) throw new Error("@drawcall/mesh: this browser has no WebGPU adapter");
+    const adapter = await requestAdapter();
     return adapter.requestDevice({ requiredFeatures: encoding(adapter.features) });
   },
   async session(build) {
-    const renderer = new WebGPURenderer();
+    const renderer = new WebGPURenderer({ requiredLimits: buffers(await requestAdapter()) });
     try {
       await renderer.init();
       return await build(renderer);
