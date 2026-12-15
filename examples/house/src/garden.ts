@@ -66,7 +66,7 @@ export async function garden(manager: LoadingManager): Promise<Group> {
   const loader = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder);
   const group = new Group();
   group.name = "garden";
-  const models = await Promise.all(PLACEMENTS.map(async (placement) => [placement, (await loader.loadAsync(`models/${placement.file}`)).scene] as const));
+  const models = await Promise.all(PLACEMENTS.map(async (placement) => [placement, (await loader.loadAsync(`/models/${placement.file}`)).scene] as const));
   for (const [{ at, y = 0, scale = 1, instanced, node }, scene] of models) {
     const model = node ? scene.getObjectByName(node) : scene;
     if (!model) throw new Error(`garden: no node ${node}`);

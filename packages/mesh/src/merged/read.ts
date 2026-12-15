@@ -3,8 +3,8 @@ import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { DataUtils } from "three/webgpu";
 import { ATTRIBUTES, BAKED, EXTENSION, MESHOPT, type DecodeFile, type MergedGltf } from "./schema.ts";
 
-/** Loads the file a glTF names at `uri`, relative to it, or undefined where there is none. */
-type LoadUri = (uri: string) => Promise<Uint8Array | undefined>;
+/** Loads the file a glTF names at `uri`, relative to it. */
+type LoadUri = (uri: string) => Promise<Uint8Array>;
 
 /** A stored table texture: its header, and the image file that holds its texels. */
 export interface StoredTexture {
@@ -15,25 +15,23 @@ export interface StoredTexture {
 /**
  * The merged mesh of the glTF JSON `writeMerged` wrote, whose binary file, gzip-compressed, `gzipped` gives and whose
  * textures' image files `load` loads, every one at once: all but its textures, decoded as `merged` resolves, and each
- * texture as its image file arrives, left for its encode to decode; each undefined where its file is missing.
+ * texture as its image file arrives, left for its encode to decode.
  */
 export function readMerged(
   file: Uint8Array,
   decodeFile: DecodeFile,
-  gzipped: Promise<Uint8Array | undefined>,
+  gzipped: Uint8Array,
   load: LoadUri,
-): { merged: Promise<Omit<MergedData, "format" | "textures"> | undefined>; textures: Promise<StoredTexture | undefined>[] } {
+): { merged: Promise<Omit<MergedData, "format" | "textures">>; textures: Promise<StoredTexture>[] } {
   // The entry's version names the layout `writeMerged` writes.
   const json: MergedGltf = JSON.parse(new TextDecoder().decode(file));
-  const bin = gzipped.then((file) => file && gunzip(file));
   const materials = (json.materials ?? []).map((material) => material.extensions[EXTENSION]);
-  const textures = (json.textures ?? []).map(async (texture): Promise<StoredTexture | undefined> => {
+  const textures = (json.textures ?? []).map(async (texture): Promise<StoredTexture> => {
     const file = await load((json.images ?? [])[texture.extensions.EXT_texture_webp.source].uri);
-    return file && { header: texture.extensions[EXTENSION], file };
+    return { header: texture.extensions[EXTENSION], file };
   });
   const merged = (async () => {
-    const bytes = await bin;
-    if (!bytes) return undefined;
+    const bytes = await gunzip(gzipped);
     await MeshoptDecoder.ready;
     const view = (index: number) => viewOf(json, bytes, index);
     const batches = json.meshes.map((mesh, index) => readBatch(json, view, mesh, json.nodes[index].translation));

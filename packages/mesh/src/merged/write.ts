@@ -6,31 +6,26 @@ import { DataUtils, DoubleSide } from "three/webgpu";
 import { GltfWriter } from "./gltf.ts";
 import { ATTRIBUTES, BAKED, BAKED_VALUES, BIN, COMPONENT, EXTENSION, type EncodeFile, type GltfMaterial, type RootExtension } from "./schema.ts";
 
-/** A merged mesh as written: its glTF's JSON and the files it names by URI, stored beside it. */
-export interface WrittenMerged {
-  json: Uint8Array;
-  files: { uri: string; file: Uint8Array }[];
-}
-
 /**
  * `merged` as a glTF's JSON and the files it names: its binary file and its textures' image files, each of which a
  * page compresses as it arrives.
  */
-export async function writeMerged(merged: BuiltData, encodeFile: EncodeFile): Promise<WrittenMerged> {
+export async function writeMerged(merged: BuiltData, encodeFile: EncodeFile): Promise<Record<string, Uint8Array>> {
   const { materials, batches, baked, probes, images } = merged;
   await Promise.all([MeshoptEncoder.ready, MeshoptDecoder.ready]);
   const writer = new GltfWriter();
   const bakedMaps = baked?.maps;
   // Every file encoded at once, then added in order, so that the same mesh stores the same bytes.
   const [textureFiles, maps, probeFiles] = await Promise.all([
-    Promise.all(images.map(({ pixels, width, height }) => encodeFile(pixels, width, height, uniform(pixels) ? "exact" : "lossy"))),
+    Promise.all(images.map(({ pixels, width, height }) => encodeFile(pixels, width, height, fitsPalette(pixels) ? "exact" : "lossy"))),
     bakedMaps && encodeMaps(bakedMaps, encodeFile).then((file) => ({ ...bakedMaps, file })),
     probes && encodeProbes(probes, encodeFile),
   ]);
-  const files = images.map(({ pixels, ...image }, index) => {
+  const files: Record<string, Uint8Array> = {};
+  images.forEach(({ pixels, ...image }, index) => {
     const uri = `${index}.webp`;
     writer.texture(writer.image(uri), image);
-    return { uri, file: textureFiles[index] };
+    files[uri] = textureFiles[index];
   });
   const looks = looksOf(batches);
   // A row's glTF material index is its material ID.
@@ -46,7 +41,7 @@ export async function writeMerged(merged: BuiltData, encodeFile: EncodeFile): Pr
   };
   const { json, bin } = writer.gltf(root);
   // gzip-compressed, as meshoptimizer's codecs expect their output to be, whose trailer browsers check as they inflate.
-  return { json, files: [{ uri: BIN, file: gzipSync(bin) }, ...files] };
+  return { "merged.gltf": json, [BIN]: gzipSync(bin), ...files };
 }
 
 /**
@@ -205,8 +200,14 @@ function looksOf(batches: BatchData[]): Map<number, Pick<GltfMaterial, "doubleSi
   return looks;
 }
 
-/** Whether every texel of `pixels` has one colour, whose lossless file is a few bytes. */
-function uniform(pixels: Uint8Array): boolean {
-  for (let i = 4; i < pixels.length; i++) if (pixels[i] !== pixels[i % 4]) return false;
+// Lossy WebP subsamples chroma, erasing fine stripes and corrupting normal maps.
+// Keep textures that fit a WebP palette lossless, including transparent texels.
+function fitsPalette(pixels: Uint8Array): boolean {
+  const colors = new Set<number>();
+  const view = new DataView(pixels.buffer, pixels.byteOffset, pixels.byteLength);
+  for (let i = 0; i < pixels.byteLength; i += 4) {
+    colors.add(view.getUint32(i));
+    if (colors.size > 256) return false;
+  }
   return true;
 }

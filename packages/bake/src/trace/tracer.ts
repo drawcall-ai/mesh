@@ -3,7 +3,7 @@ import type { LightData } from "@drawcall/merge";
 import type { Occluders } from "./occluders.ts";
 
 /** Points per dispatch, so that no single dispatch runs long enough for a GPU watchdog to reset the device. */
-const CHUNK = 1 << 16;
+const CHUNK = 1 << 13;
 /** Points per set of GPU buffers, which bounds the memory a trace takes. */
 const CALL = 1 << 20;
 /** The share of a point's rays meeting a back face first past which it lies inside a solid, hidden. */
@@ -427,6 +427,8 @@ export class Tracer {
         pass.end();
         if (first + chunk >= count) encoder.copyBufferToBuffer(output, 0, read, 0, bytes);
         device.queue.submit([encoder.finish()]);
+        // Metal can coalesce queued submissions into a single command buffer and trip its watchdog.
+        await device.queue.onSubmittedWorkDone();
       }
       await read.mapAsync(GPUMapMode.READ);
       return new Float32Array(read.getMappedRange().slice(0));

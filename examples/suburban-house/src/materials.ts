@@ -16,7 +16,7 @@ export class Materials {
   readonly #textures = new Map<string, THREE.Texture>();
   readonly #loading: Promise<void>[] = [];
 
-  /** `folder` is the public path of this package's public/, such as `suburban-house/`; `manager` resolves public paths, as with `publicURL`. */
+  /** `folder` is the public path of this package's public/, such as `/suburban-house/`; `manager` resolves public paths, as with `resolvePublicURL`. */
   constructor(
     private readonly manager: THREE.LoadingManager,
     private readonly folder: string,

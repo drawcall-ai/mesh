@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { globSync } from "node:fs";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -42,15 +43,10 @@ afterAll(async () => {
 /** The cache plugin tags each function a load passes inline with its identity; tests stand in for it. */
 const inline = <T extends object>(fn: T, id: string): T => Object.assign(fn, { [Symbol.for("@drawcall/cache.function")]: id });
 
-/** The name and bytes of every stored entry, without the cache's header. */
 async function stored(): Promise<[string, Uint8Array][]> {
   const cache = join(directory, "public/_cache");
-  return Promise.all(
-    (await readdir(cache)).map(async (name): Promise<[string, Uint8Array]> => {
-      const file = new Uint8Array(await readFile(join(cache, name)));
-      return [name, file.subarray(4 + new DataView(file.buffer).getUint32(0, true))];
-    }),
-  );
+  const files = globSync("entries/*/*", { cwd: cache });
+  return Promise.all(files.map(async (name): Promise<[string, Uint8Array]> => [name, new Uint8Array(await readFile(join(cache, name)))]));
 }
 
 /** Whether `bytes` are gzip-compressed, as the stored binary file is. */
@@ -130,7 +126,7 @@ test("stores a merged mesh as a valid glTF that three's GLTFLoader opens with it
   // The reader takes rows and texture data from DRAWCALL_merged rather than from the glTF materials and samplers viewers
   // draw: the box's roughness beyond glTF's range, and its colour texture's anisotropy, which glTF samplers lack.
   const decodeFile = async (file: Uint8Array) => new Uint8Array(await sharp(file).ensureAlpha().raw().toBuffer());
-  const read = readMerged(json, decodeFile, Promise.resolve(gzipped), async (uri) => files(uri));
+  const read = readMerged(json, decodeFile, gzipped, async (uri) => files(uri));
   const [mesh, textures] = await Promise.all([read.merged, Promise.all(read.textures)]);
   expect(mesh?.batches.some(({ material }) => "kept" in material && material.kept.type === "MeshPhysicalMaterial")).toBe(true);
   expect(mesh?.materials.find((row) => row.name === "brick")?.roughness).toBe(1.5);
@@ -164,9 +160,6 @@ test("fails once, without an unhandled rejection, where a stored binary file is 
   }, "gltf");
   const load = () => new CachedMeshLoader().loadAsync({ source: unrun, bake: { ao: true, resolution: 16 } });
   await expect(load()).rejects.not.toThrow(/built again/);
-  // Cut inside the cache's own header, which fails its load while the JSON's is under way.
-  await writeFile(join(cache, binary), new Uint8Array(2));
-  await expect(load()).rejects.toThrow(/truncated/);
   await rm(join(cache, binary));
   await expect(load()).rejects.toThrow(/built again/);
 });

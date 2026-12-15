@@ -1,4 +1,4 @@
-import { publicURL } from "@drawcall/cache";
+import { resolvePublicURL } from "@drawcall/cache";
 import { Fn, clamp, max, mix, mx_noise_float, positionWorld, smoothstep, vec3 } from "three/tsl";
 import { BoxGeometry, Group, LoadingManager, Mesh, MeshStandardMaterial, PlaneGeometry, type Node } from "three/webgpu";
 import { ReflectionProbe } from "@drawcall/mesh";
@@ -24,8 +24,8 @@ import { garden } from "./garden.ts";
 export async function house({ merge }: { merge: boolean }): Promise<Group> {
   const manager = new LoadingManager();
   // Public files load by their paths below public/.
-  manager.setURLModifier(publicURL);
-  const materials = merge ? new TableMaterials(manager, "suburban-house/") : new Materials(manager, "suburban-house/");
+  manager.setURLModifier(resolvePublicURL);
+  const materials = merge ? new TableMaterials(manager, "/suburban-house/") : new Materials(manager, "/suburban-house/");
   const params = houseParams(0);
   const lawn = new Mesh(new PlaneGeometry(36, 36).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "lawn", color: LAWN, roughness: 1 }));
   lawn.receiveShadow = true;

@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { globSync } from "node:fs";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CachedMeshLoader, MergedMaterial, ReflectionProbe, type MergedMesh } from "@drawcall/mesh";
@@ -29,7 +30,11 @@ afterAll(async () => {
 });
 const saved = async () => {
   const cache = join(directory, "public/_cache");
-  return Promise.all((await readdir(cache).catch(() => [])).sort().map(async (name) => [name, (await stat(join(cache, name))).mtimeMs]));
+  return Promise.all(
+    globSync("entries/*/*", { cwd: cache })
+      .sort()
+      .map(async (name) => [name, (await stat(join(cache, name))).mtimeMs]),
+  );
 };
 
 /** The cache plugin tags each function a load passes inline with its identity; tests stand in for it. */
@@ -174,7 +179,11 @@ test("stores byte-identical entries for the same source", async () => {
   const entries = async () => {
     await rm(cache, { recursive: true, force: true });
     await new CachedMeshLoader().loadAsync({ source: inline(probed, "same"), bake: { ao: true, resolution: 16 } });
-    return Promise.all((await readdir(cache)).sort().map((name) => readFile(join(cache, name))));
+    return Promise.all(
+      globSync("entries/*/*", { cwd: cache })
+        .sort()
+        .map((name) => readFile(join(cache, name))),
+    );
   };
   const first = await entries();
   expect(first).toHaveLength(4);
