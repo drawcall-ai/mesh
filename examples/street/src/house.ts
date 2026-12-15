@@ -1,4 +1,4 @@
-import { publicURL } from "@drawcall/cache";
+import { resolvePublicURL } from "@drawcall/cache";
 import { ReflectionProbe } from "@drawcall/mesh";
 import { exterior } from "@drawcall/mesh-example-suburban-house/exterior.ts";
 import { box3, floorPlan } from "@drawcall/mesh-example-suburban-house/floorplan.ts";
@@ -20,8 +20,8 @@ const params = houseParams(0);
 export async function house(): Promise<Group> {
   const manager = new LoadingManager();
   // Public files load by their paths below public/: below the page's base or, in Node, from public/.
-  manager.setURLModifier(publicURL);
-  const materials = new TableMaterials(manager, "suburban-house/");
+  manager.setURLModifier(resolvePublicURL);
+  const materials = new TableMaterials(manager, "/suburban-house/");
   const lighting = floorPlan(params).rooms.flatMap(({ box }) => {
     const probe = new ReflectionProbe(box3(box));
     probe.position.copy(probePosition(box));

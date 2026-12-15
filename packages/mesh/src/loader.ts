@@ -1,6 +1,5 @@
-import { CacheEntry, type Value } from "@drawcall/cache";
-import { bakingOf, type BakeOptions, type Baking } from "@drawcall/bake/options";
-import { deviceOf } from "@drawcall/bindless";
+import { CacheEntry } from "@drawcall/cache";
+import { bakingOf, type BakeOptions } from "@drawcall/bake/options";
 import { MergedMesh } from "@drawcall/merge";
 import { BlockEncoder } from "./blocks.ts";
 import { Loader, type Object3D } from "three/webgpu";
@@ -27,7 +26,7 @@ export interface MeshRequest {
  * stored in @drawcall/cache keyed by the source function and the bake options: its geometry and what was baked, and its
  * textures as image files, which each page block-compresses on its GPU, BC7 or ASTC 4x4. The cache plugin warms each
  * literal `new CachedMeshLoader().loadAsync({ ... })` in Node, so browsers read the merged mesh without running the
- * source; a browser that misses merges it for itself.
+ * source. Deploy the warmed files with the page.
  */
 export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** Where the loader runs. */
@@ -47,89 +46,26 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     // The encoder that compresses the textures gets ready while the entries download.
     const lease = leaseEncoder(this.platform);
     try {
-      return await this.loadMerged(source, baking, lease.encoder);
+      const { resolve, compute, decodeFile } = this.platform;
+      const entry = new CacheEntry({
+        version: "@drawcall/mesh@30",
+        inputs: { source, baking },
+        resolve: ({ source }) => resolve(source),
+        compute: ({ baking }, object) => compute(object, baking, lease.encoder),
+      });
+      const [json, bin] = await settled([entry.load("merged.gltf"), entry.load(BIN)]);
+      const read = readMerged(json, decodeFile, bin, (uri) => entry.load(uri));
+      const textures = settled(
+        read.textures.map(async (pending) => {
+          const { header, file } = await pending;
+          return (await lease.encoder).encode(header, () => decodeFile(file));
+        }),
+      );
+      const [merged, encoded] = await settled([read.merged, textures]);
+      return new MergedMesh({ ...merged, format: (await lease.encoder).format, textures: encoded });
     } finally {
       lease.release();
     }
-  }
-
-  /** The merged mesh as the cache holds it, or merged, stored, then compressed by `encoder`. */
-  private async loadMerged(source: MeshRequest["source"], baking: Baking, encoder: Promise<BlockEncoder>): Promise<MergedMesh> {
-    const { session, write, decodeFile } = this.platform;
-    // The glTF's JSON, and each file it names by URI, its binary file and its textures' image files, in entries of
-    // their own.
-    const jsonEntry = this.entry({ source, baking, stored: "gltf" });
-    const fileEntry = (uri: string) => this.entry({ source, baking, stored: "file", uri });
-    // The binary file downloads beside the JSON; once the JSON arrives, every texture downloads beside the binary file
-    // and is decoded and compressed once a round of the encoder takes it, while the geometry decodes once its file
-    // arrives.
-    const bin = fileEntry(BIN).load();
-    // Handled here: where the JSON is stored, the read awaits it, a failure failing the load there; where it is not, the
-    // mesh merges again and the binary file's load is moot.
-    bin.catch(() => {});
-    const json = await jsonEntry.load();
-    const read = json && readMerged(json, decodeFile, bin, (uri) => fileEntry(uri).load());
-    const reading =
-      read &&
-      settled(
-        read.textures.map(async (pending) => {
-          const texture = await pending;
-          return texture && (await encoder).encode(texture.header, () => decodeFile(texture.file));
-        }),
-      );
-    const [stored, cachedTextures] = await settled([read?.merged, reading, ...(read?.textures ?? [])]);
-    const textures = cachedTextures?.filter((texture) => texture !== undefined);
-    // A cache missing the mesh's JSON, its binary file or some of its textures merges it again.
-    if (stored && textures && textures.length === cachedTextures?.length) return new MergedMesh({ ...stored, format: (await encoder).format, textures });
-    const { build, capture } = await import("@drawcall/merge/build");
-    const built = await session((renderer) =>
-      scoped(deviceOf(renderer), async () => {
-        const object = await source();
-        return build(object, renderer, async (input) => {
-          const { bake } = await import("@drawcall/bake");
-          return bake(input, deviceOf(renderer), baking);
-        });
-      }),
-    );
-    const blocks = await encoder;
-    const builtTextures = await settled(built.images.map(({ pixels, ...header }) => blocks.encode(header, async () => pixels)));
-    // The reflection probes captured as the merged mesh stands, lit by what was baked.
-    const { probes } = built;
-    const merged = probes
-      ? {
-          ...built,
-          probes: {
-            ...probes,
-            faces: await session((renderer) =>
-              scoped(deviceOf(renderer), () => capture({ ...built, format: blocks.format, textures: builtTextures }, renderer, baking.resolution)),
-            ),
-          },
-        }
-      : built;
-    // Browsers store no entries: their cache only warns, once, that the mesh was merged here.
-    if (!write) await jsonEntry.save(new Uint8Array(0));
-    else {
-      const written = await write(merged);
-      // Which files need entries is known only now; their entries depend on nothing the build reads. The JSON is saved
-      // after them, so that a cache holding it holds them.
-      await Promise.all(
-        written.files.map(async ({ uri, file }) => {
-          const entry = fileEntry(uri);
-          await entry.load();
-          await entry.save(file);
-        }),
-      );
-      await jsonEntry.save(written.json);
-    }
-    return new MergedMesh({ ...merged, format: blocks.format, textures: builtTextures });
-  }
-
-  /** The entry of what `dependencies` derive, by name. Bump the version when the build, the bake or a stored layout changes. */
-  private entry(dependencies: Record<string, Value>): CacheEntry {
-    return new CacheEntry({
-      version: "@drawcall/mesh@29",
-      dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, { value }])),
-    });
   }
 }
 
@@ -141,23 +77,6 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
 async function settled<T extends readonly unknown[] | []>(promises: T): Promise<{ -readonly [K in keyof T]: Awaited<T[K]> }> {
   await Promise.allSettled(promises);
   return Promise.all(promises);
-}
-
-/**
- * `work` on `device`, a session's own, failing with the first GPU error it caused, which WebGPU otherwise only logs, so
- * that nothing broken is stored. A GPU error wins over `work`'s own, which may follow from it.
- */
-async function scoped<T>(device: GPUDevice, work: () => Promise<T>): Promise<T> {
-  device.pushErrorScope("out-of-memory");
-  device.pushErrorScope("validation");
-  const done = work();
-  await done.catch(() => {});
-  await device.queue.onSubmittedWorkDone();
-  const invalid = await device.popErrorScope();
-  const outOfMemory = await device.popErrorScope();
-  const failure = invalid ?? outOfMemory;
-  if (failure) throw new Error(`@drawcall/mesh: the GPU failed while merging: ${failure.message}`);
-  return done;
 }
 
 /** A block encoder that the loads in flight share, and how many they are. */

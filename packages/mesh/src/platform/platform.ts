@@ -1,20 +1,12 @@
-import type { WebGPURenderer } from "three/webgpu";
-import type { BuiltData } from "@drawcall/merge";
+import type { Object3D } from "three/webgpu";
+import type { Baking } from "@drawcall/bake/options";
+import type { BlockEncoder } from "../blocks.ts";
 import type { DecodeFile } from "../merged/schema.ts";
-import type { WrittenMerged } from "../merged/write.ts";
 
-/** What loading needs from where it runs: its GPU, a renderer to build with, decoding image files, and writing entries. */
 export interface Platform {
-  /** A new device, which the caller owns and destroys, with the adapter's texture compression, which textures are encoded to. */
   device(): Promise<GPUDevice>;
-  /** Run `build`, the source included, with a WebGPURenderer of its own. */
-  session<T>(build: (renderer: WebGPURenderer) => Promise<T>): Promise<T>;
-  /**
-   * `merged` as the glTF JSON and the files it names, which its entries store. Only a platform that stores entries,
-   * which browsers do not, writes them, so that pages load no writer.
-   */
-  write?(merged: BuiltData): Promise<WrittenMerged>;
-  /** An image file `write` wrote decoded to RGBA8 texels, or to a bitmap of them. */
+  resolve(source: () => Object3D | Promise<Object3D>): Promise<Object3D>;
+  compute(object: Object3D, baking: Baking, encoder: Promise<BlockEncoder>): Promise<Record<string, Uint8Array>>;
   decodeFile: DecodeFile;
 }
 

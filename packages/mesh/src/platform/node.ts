@@ -1,3 +1,4 @@
+import { deviceOf } from "@drawcall/bindless";
 import { WebGPURenderer } from "three/webgpu";
 import { writeMerged } from "../merged/write.ts";
 import type { EncodeFile } from "../merged/schema.ts";
@@ -37,24 +38,39 @@ export const node: Platform = {
     const adapter = await requestAdapter();
     return adapter.requestDevice({ requiredFeatures: encoding(adapter.features) });
   },
-  session(build) {
-    const run = sessions.then(async () => {
-      const requiredLimits = bufferLimits(await requestAdapter());
-      const canvas = await (await webgpu()).createCanvas(1, 1);
-      // @types/three types the canvas as the DOM's, which the Node canvas implements as far as the renderer uses it.
-      const renderer = new WebGPURenderer({ canvas: canvas as unknown as HTMLCanvasElement, requiredLimits });
-      try {
-        await renderer.init();
-        return await build(renderer);
-      } finally {
-        await renderer.dispose();
-        await canvas.dispose();
-      }
-    });
-    sessions = run.catch(() => {});
-    return run;
+  async resolve(source) {
+    // Install the browser globals Three's loaders use before resolving any public files.
+    await webgpu();
+    return source();
   },
-  write: (merged) => writeMerged(merged, encodeFile),
+  async compute(object, baking, encoder) {
+    const { build, capture } = await import("@drawcall/merge/build");
+    const built = await session((renderer) =>
+      scoped(deviceOf(renderer), async () => {
+        return build(object, renderer, async (input) => {
+          const { bake } = await import("@drawcall/bake");
+          return bake(input, deviceOf(renderer), baking);
+        });
+      }),
+    );
+    if (!built.probes) return writeMerged(built, encodeFile);
+    const blocks = await encoder;
+    const builtTextures = await Promise.all(built.images.map(({ pixels, ...header }) => blocks.encode(header, async () => pixels)));
+    // The reflection probes captured as the merged mesh stands, lit by what was baked.
+    const { probes } = built;
+    return writeMerged(
+      {
+        ...built,
+        probes: {
+          ...probes,
+          faces: await session((renderer) =>
+            scoped(deviceOf(renderer), () => capture({ ...built, format: blocks.format, textures: builtTextures }, renderer, baking.resolution)),
+          ),
+        },
+      },
+      encodeFile,
+    );
+  },
   // RGBA8 texels off sharp's pooled buffer, which may be shared.
   async decodeFile(file) {
     const { data, info } = await (await sharp())(file).toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -68,6 +84,41 @@ export const node: Platform = {
 // sharper conversion to YUV keeps them.
 const encodeFile: EncodeFile = async (texels, width, height, kind) => {
   const image = (await sharp())(texels, { raw: { width, height, channels: 4 } });
-  const file = kind === "exact" ? image.webp({ lossless: true, effort: 4 }) : image.webp({ quality: 90, alphaQuality: 100, smartSubsample: true, effort: 4 });
+  const file = kind === "exact" ? image.webp({ lossless: true, exact: true, effort: 4 }) : image.webp({ quality: 90, alphaQuality: 100, smartSubsample: true, effort: 4 });
   return new Uint8Array(await file.toBuffer());
 };
+
+function session<T>(build: (renderer: WebGPURenderer) => Promise<T>): Promise<T> {
+  const run = sessions.then(async () => {
+    const requiredLimits = bufferLimits(await requestAdapter());
+    const canvas = await (await webgpu()).createCanvas(1, 1);
+    // @types/three types the canvas as the DOM's, which the Node canvas implements as far as the renderer uses it.
+    const renderer = new WebGPURenderer({ canvas: canvas as unknown as HTMLCanvasElement, requiredLimits });
+    try {
+      await renderer.init();
+      return await build(renderer);
+    } finally {
+      await renderer.dispose();
+      await canvas.dispose();
+    }
+  });
+  sessions = run.catch(() => {});
+  return run;
+}
+
+/**
+ * `work` on `device`, a session's own, failing with the first GPU error it caused, which WebGPU otherwise only logs, so
+ * that nothing broken is stored. A GPU error wins over `work`'s own, which may follow from it.
+ */
+async function scoped<T>(device: GPUDevice, work: () => Promise<T>): Promise<T> {
+  device.pushErrorScope("out-of-memory");
+  device.pushErrorScope("validation");
+  const done = work();
+  await done.catch(() => {});
+  await device.queue.onSubmittedWorkDone();
+  const invalid = await device.popErrorScope();
+  const outOfMemory = await device.popErrorScope();
+  const failure = invalid ?? outOfMemory;
+  if (failure) throw new Error(`@drawcall/mesh: the GPU failed while merging: ${failure.message}`);
+  return done;
+}

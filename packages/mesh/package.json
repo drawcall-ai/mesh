@@ -45,7 +45,7 @@
     "three-mesh-bvh": "0.10.0"
   },
   "peerDependencies": {
-    "@drawcall/cache": "^0.14.0",
+    "@drawcall/cache": "^0.15.0",
     "@drawcall/webgpu": "^0.2.1 || ^0.3.0",
     "sharp": "^0.35.5",
     "three": ">=0.187.0 <0.188.0"
@@ -61,7 +61,7 @@
   "devDependencies": {
     "@drawcall/bake": "workspace:*",
     "@drawcall/bindless": "workspace:*",
-    "@drawcall/cache": "^0.14.1",
+    "@drawcall/cache": "^0.15.0",
     "@drawcall/merge": "workspace:*",
     "@drawcall/mesh": "link:",
     "@drawcall/webgpu": "^0.3.0",
