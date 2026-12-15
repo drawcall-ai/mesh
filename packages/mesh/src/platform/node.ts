@@ -84,7 +84,8 @@ export const node: Platform = {
 // sharper conversion to YUV keeps them.
 const encodeFile: EncodeFile = async (texels, width, height, kind) => {
   const image = (await sharp())(texels, { raw: { width, height, channels: 4 } });
-  const file = kind === "exact" ? image.webp({ lossless: true, exact: true, effort: 4 }) : image.webp({ quality: 90, alphaQuality: 100, smartSubsample: true, effort: 4 });
+  const file =
+    kind === "exact" ? image.webp({ lossless: true, exact: true, effort: 1 }) : image.webp({ quality: 90, alphaQuality: 100, smartSubsample: true, effort: 4 });
   return new Uint8Array(await file.toBuffer());
 };
 

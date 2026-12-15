@@ -29,13 +29,21 @@ export function smoothed(points: Float32Array, channels: Float32Array[], cell: n
       const n = points[6 * i + 3 + axis];
       if (n * n < 1e-3) continue;
       const side = 2 * axis + (n < 0 ? 1 : 0);
-      const u = [0, 1, 2].map((k) => (points[6 * i + k] - low[k]) / (k === axis ? depth : cell) + 0.5);
-      const base = u.map(Math.floor);
-      const f = u.map((v, k) => v - base[k]);
+      const x = (points[6 * i] - low[0]) / (axis === 0 ? depth : cell) + 0.5;
+      const y = (points[6 * i + 1] - low[1]) / (axis === 1 ? depth : cell) + 0.5;
+      const z = (points[6 * i + 2] - low[2]) / (axis === 2 ? depth : cell) + 0.5;
+      const bx = Math.floor(x),
+        by = Math.floor(y),
+        bz = Math.floor(z);
+      const fx = x - bx,
+        fy = y - by,
+        fz = z - bz;
       for (let c = 0; c < 8; c++) {
         const [dx, dy, dz] = [c & 1, (c >> 1) & 1, (c >> 2) & 1];
-        const weight = n * n * (dx ? f[0] : 1 - f[0]) * (dy ? f[1] : 1 - f[1]) * (dz ? f[2] : 1 - f[2]);
-        const key = (((base[0] + dx) * CELLS + base[1] + dy) * CELLS + base[2] + dz) * 6 + side;
+        const weight = n * n * (dx ? fx : 1 - fx) * (dy ? fy : 1 - fy) * (dz ? fz : 1 - fz);
+        // A sample on a grid plane contributes nothing to the opposite corners. They may have zero total weight.
+        if (weight === 0) continue;
+        const key = (((bx + dx) * CELLS + by + dy) * CELLS + bz + dz) * 6 + side;
         let slot = slots.get(key);
         if (slot === undefined) {
           slots.set(key, (slot = weights.length));
@@ -50,18 +58,19 @@ export function smoothed(points: Float32Array, channels: Float32Array[], cell: n
     if (known(i))
       corners(i, (slot, weight) => {
         weights[slot] += weight;
-        channels.forEach((channel, k) => (sums[slot * channels.length + k] += weight * channel[i]));
+        for (let k = 0; k < channels.length; k++) sums[slot * channels.length + k] += weight * channels[k][i];
       });
   const out = channels.map(() => new Float32Array(count).fill(NaN));
+  const value = new Float64Array(channels.length);
   for (let i = 0; i < count; i++) {
     if (!known(i)) continue;
     let total = 0;
-    const value = channels.map(() => 0);
+    value.fill(0);
     corners(i, (slot, weight) => {
       total += weight;
-      value.forEach((_, k) => (value[k] += (weight * sums[slot * channels.length + k]) / weights[slot]));
+      for (let k = 0; k < channels.length; k++) value[k] += (weight * sums[slot * channels.length + k]) / weights[slot];
     });
-    value.forEach((v, k) => (out[k][i] = v / total));
+    for (let k = 0; k < channels.length; k++) out[k][i] = value[k] / total;
   }
   return out;
 }

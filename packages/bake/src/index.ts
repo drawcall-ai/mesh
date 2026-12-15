@@ -2,7 +2,8 @@ import { channelsOf, type BakeInput, type BakeOutput, type BatchData, type Light
 import { BackSide, DoubleSide } from "three/webgpu";
 import type { Baking } from "./options.ts";
 import { smoothed } from "./spatial.ts";
-import { blurred, mapOf, texelsOf } from "./texels.ts";
+import { filterMap } from "./filter.ts";
+import { blurred, mapOf, texelsOf, type Texels } from "./texels.ts";
 import { occluders } from "./trace/occluders.ts";
 import { AT, TRACED, Tracer } from "./trace/tracer.ts";
 import { unwrap } from "./unwrap.ts";
@@ -88,12 +89,14 @@ export async function bake({ batches, coverage, albedo, emission, lights }: Bake
     lamp: span(LAMP),
     rays: RAYS,
   });
+  const tabled = opaque.filter((batch) => batch.materialId);
+  let baked: Map<BatchData, BatchData>;
+  let samples: { texels: Texels; traced: Float32Array } | undefined;
   try {
     await unenclosed(tracer, lights);
     await tracer.gather(BOUNCES, span(GATHERED / 2), GATHER_RAYS);
     // The receivers, the opaque table batches, turned to face the way they show, if back-sided, and per triangle
     // whether it takes values at its vertices.
-    const tabled = opaque.filter((batch) => batch.materialId);
     const receivers = tabled.map(turnedBack);
     const dense = receivers.map((batch) => denseTriangles(batch, SMALL / density));
     const channels = channelsOf({ light: lit, ao });
@@ -126,49 +129,65 @@ export async function bake({ batches, coverage, albedo, emission, lights }: Bake
       console.warn(
         `@drawcall/mesh: the baked map holds ${(unwrapped.density / baking.unit).toPrecision(3)} texels per metre rather than the ${baking.density} asked, to fit its largest size; shadows on large surfaces are softer`,
       );
-    let map: BakeOutput["map"] = null;
+    baked = new Map(tabled.map((batch, b) => [batch, turnedBack(unwrapped.batches[b].batch)]));
     if (unwrapped.width) {
       const texels = texelsOf(unwrapped.batches, unwrapped.width, unwrapped.height);
-      const traced = await tracer.trace(texels.points);
-      const count = traced.length / TRACED;
-      // A channel of what was traced, unknown inside a solid.
-      const channel = (k: number) =>
-        Float32Array.from({ length: count }, (_, i) => (Number.isNaN(traced[TRACED * i + AT.open]) ? NaN : traced[TRACED * i + k]));
-      const sharp = (k: number) => blurred(texels, channel(k), BLUR);
-      // What varies slowly, smoothed in space at once: the lamps' bounced light, and the sky's open share, the light its
-      // open rays bring, the light the others bring, and the directions it leaves by.
-      const slow = [
-        ...(lit ? [AT.bounced, AT.bounced + 1, AT.bounced + 2] : []),
-        ...(ao ? [AT.open, AT.far, AT.near, AT.leaving, AT.leaving + 1, AT.leaving + 2] : []),
-      ];
-      const smooth = smoothed(texels.points, slow.map(channel), span(SMOOTH[0]), span(SMOOTH[1]));
-      const slowly = (k: number) => smooth[slow.indexOf(k)];
-      const stored: Float32Array[] = [];
-      if (lit)
-        for (let k = 0; k < 3; k++) {
-          // The direct light, of lamps and what glows, kept sharp.
-          const [direct, bounced] = [sharp(AT.direct + k), slowly(AT.bounced + k)];
-          stored.push(direct.map((v, i) => v + bounced[i]));
-        }
-      if (ao) {
-        // The sky's light from beyond the contact distance as its sharp open share times the light its open rays bring
-        // each, which varies slowly, as the ratio of the smoothed.
-        const [open, wide, far, near] = [sharp(AT.open), slowly(AT.open), slowly(AT.far), slowly(AT.near)];
-        const leaving = [0, 1, 2].map((k) => slowly(AT.leaving + k));
-        const pointwise = Array.from({ length: 4 }, () => new Float32Array(count));
-        for (let i = 0; i < count; i++) {
-          const occlusion = (wide[i] > 0 ? (open[i] * far[i]) / wide[i] : 0) + near[i];
-          [occlusion, ...bent([leaving[0][i], leaving[1][i], leaving[2][i]], far[i] + near[i])].forEach((v, k) => (pointwise[k][i] = v));
-        }
-        stored.push(...pointwise);
-      }
-      map = { width: unwrapped.width, height: unwrapped.height, texels: mapOf(texels, stored) };
+      samples = { texels, traced: await tracer.trace(texels.points) };
     }
-    const baked = new Map(tabled.map((batch, b) => [batch, turnedBack(unwrapped.batches[b].batch)]));
-    return { batches: batches.map((batch) => baked.get(batch) ?? batch), light: lit, ao, map };
   } finally {
+    // Release the scene before allocating the atlas buffers.
     tracer.destroy();
   }
+  let map: BakeOutput["map"] = null;
+  if (samples) {
+    const { texels, traced } = samples;
+    map = { width: texels.width, height: texels.height, texels: await filtered(device, texels, traced, lit, ao, span(SMOOTH[0]), span(SMOOTH[1])) };
+  }
+  return { batches: batches.map((batch) => baked.get(batch) ?? batch), light: lit, ao, map };
+}
+
+async function filtered(device: GPUDevice, texels: Texels, traced: Float32Array, lit: boolean, ao: boolean, cell: number, depth: number) {
+  const count = traced.length / TRACED;
+  // A channel of what was traced, unknown inside a solid.
+  const channel = (k: number) => {
+    const values = new Float32Array(count);
+    for (let i = 0, at = 0; i < count; i++, at += TRACED) values[i] = Number.isNaN(traced[at + AT.open]) ? NaN : traced[at + k];
+    return values;
+  };
+  const sharp = (k: number) => blurred(texels, channel(k), BLUR);
+  // What varies slowly, smoothed in space at once: the lamps' bounced light, and the sky's open share, the light its
+  // open rays bring, the light the others bring, and the directions it leaves by.
+  const slow = [
+    ...(lit ? [AT.bounced, AT.bounced + 1, AT.bounced + 2] : []),
+    ...(ao ? [AT.open, AT.far, AT.near, AT.leaving, AT.leaving + 1, AT.leaving + 2] : []),
+  ];
+  const smooth = smoothed(texels.points, slow.map(channel), cell, depth);
+  if (lit && ao && BLUR === 1) {
+    const result = await filterMap(device, texels, traced, smooth);
+    if (result) return result;
+  }
+
+  const slowly = (k: number) => smooth[slow.indexOf(k)];
+  const stored: Float32Array[] = [];
+  if (lit)
+    for (let k = 0; k < 3; k++) {
+      // The direct light, of lamps and what glows, kept sharp.
+      const [direct, bounced] = [sharp(AT.direct + k), slowly(AT.bounced + k)];
+      stored.push(direct.map((v, i) => v + bounced[i]));
+    }
+  if (ao) {
+    // The sky's light from beyond the contact distance as its sharp open share times the light its open rays bring
+    // each, which varies slowly, as the ratio of the smoothed.
+    const [open, wide, far, near] = [sharp(AT.open), slowly(AT.open), slowly(AT.far), slowly(AT.near)];
+    const leaving = [0, 1, 2].map((k) => slowly(AT.leaving + k));
+    const pointwise = Array.from({ length: 4 }, () => new Float32Array(count));
+    for (let i = 0; i < count; i++) {
+      const occlusion = (wide[i] > 0 ? (open[i] * far[i]) / wide[i] : 0) + near[i];
+      [occlusion, ...bent([leaving[0][i], leaving[1][i], leaving[2][i]], far[i] + near[i])].forEach((v, k) => (pointwise[k][i] = v));
+    }
+    stored.push(...pointwise);
+  }
+  return mapOf(texels, stored);
 }
 
 /** The axes a lamp traces the hemispheres around, which together cover every way its light leaves. */

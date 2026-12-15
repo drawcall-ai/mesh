@@ -110,29 +110,29 @@ function stored({ light, ao, map }: BakeOutput, images: TextureImage[]): Baked {
     const sampler = { wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter, anisotropy: 1 };
     bent = images.push({ name: "baked bent directions", srgb: false, width, height, sampler, levels: fullChain(width, height), opaque: true, pixels }) - 1;
   }
-  return {
-    light,
-    ao,
-    maps: {
-      width,
-      height,
-      light: light
-        ? Uint32Array.from({ length: count }, (_, i) => sharedExponent(texels[channels * i], texels[channels * i + 1], texels[channels * i + 2]))
-        : null,
-      occlusion: ao ? Uint16Array.from({ length: count }, (_, i) => DataUtils.toHalfFloat(Math.min(1, Math.max(0, texels[channels * i + sky])))) : null,
-      bent,
-    },
-  };
+  const radiance = light ? new Uint32Array(count) : null;
+  const occlusion = ao ? new Uint16Array(count) : null;
+  for (let i = 0, at = 0; i < count; i++, at += channels) {
+    if (radiance) radiance[i] = sharedExponent(texels[at], texels[at + 1], texels[at + 2]);
+    if (occlusion) occlusion[i] = DataUtils.toHalfFloat(Math.min(1, Math.max(0, texels[at + sky])));
+  }
+  return { light, ao, maps: { width, height, light: radiance, occlusion, bent } };
 }
 
 /** Red, green and blue as RGB9E5, rounded: nine bits of mantissa each, by one exponent, as WebGPU's rgb9e5ufloat reads them. */
 function sharedExponent(r: number, g: number, b: number): number {
   const [BIAS, BITS] = [15, 9];
-  const rgb = [r, g, b].map((v) => Math.min(65408, Math.max(0, v)));
-  let exponent = Math.max(-BIAS - 1, Math.floor(Math.log2(Math.max(...rgb, 2 ** -24)))) + 1 + BIAS;
-  if (Math.round(Math.max(...rgb) / 2 ** (exponent - BIAS - BITS)) === 1 << BITS) exponent++;
-  const [mr, mg, mb] = rgb.map((v) => Math.round(v / 2 ** (exponent - BIAS - BITS)));
-  return (mr | (mg << 9) | (mb << 18) | (exponent << 27)) >>> 0;
+  r = Math.min(65408, Math.max(0, r));
+  g = Math.min(65408, Math.max(0, g));
+  b = Math.min(65408, Math.max(0, b));
+  const peak = Math.max(r, g, b);
+  let exponent = Math.max(-BIAS - 1, Math.floor(Math.log2(Math.max(peak, 2 ** -24)))) + 1 + BIAS;
+  let unit = 2 ** (exponent - BIAS - BITS);
+  if (Math.round(peak / unit) === 1 << BITS) {
+    exponent++;
+    unit *= 2;
+  }
+  return (Math.round(r / unit) | (Math.round(g / unit) << 9) | (Math.round(b / unit) << 18) | (exponent << 27)) >>> 0;
 }
 
 /** How many mip levels halving `width`×`height` down to 1×1 gives. */

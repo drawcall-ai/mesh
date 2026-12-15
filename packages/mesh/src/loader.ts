@@ -48,7 +48,7 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
     try {
       const { resolve, compute, decodeFile } = this.platform;
       const entry = new CacheEntry({
-        version: "@drawcall/mesh@30",
+        version: "@drawcall/mesh@31",
         inputs: { source, baking },
         resolve: ({ source }) => resolve(source),
         compute: ({ baking }, object) => compute(object, baking, lease.encoder),
