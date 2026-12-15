@@ -116,8 +116,8 @@ importers:
         specifier: ^0.15.0
         version: 0.15.0(@oxc-project/types@0.160.0)(rolldown@1.3.4)(typescript@5.9.3)(vite@8.4.0(@types/node@24.19.4))
       '@drawcall/lod':
-        specifier: ^0.15.1
-        version: 0.15.1(@drawcall/cache@0.15.0(@oxc-project/types@0.160.0)(rolldown@1.3.4)(typescript@5.9.3)(vite@8.4.0(@types/node@24.19.4)))(@types/node@24.19.4)(three@0.187.0)
+        specifier: ^0.16.0
+        version: 0.16.0(@drawcall/cache@0.15.0(@oxc-project/types@0.160.0)(rolldown@1.3.4)(typescript@5.9.3)(vite@8.4.0(@types/node@24.19.4)))(@types/node@24.19.4)(three@0.187.0)
       '@drawcall/mesh':
         specifier: workspace:*
         version: link:../../packages/mesh
@@ -343,10 +343,10 @@ packages:
       vite:
         optional: true
 
-  '@drawcall/lod@0.15.1':
-    resolution: {integrity: sha512-KAAsWLN2hCpQjj61VcBhUsWuqjAlzvgpPXqpk5R+Q12/2/W2oLm8VSc4Bzf73SMeijjRujtAIw/m8MswjAjTRQ==}
+  '@drawcall/lod@0.16.0':
+    resolution: {integrity: sha512-Rip4mqZR8tcTs8L4+OOx8bHgIkY0m5HI7FMcmK0I7aj3rZSEq0CmmvwiywriUZDdHdWQqy+TJ9ZqWQN6HpuU8g==}
     peerDependencies:
-      '@drawcall/cache': ^0.14.0
+      '@drawcall/cache': ^0.15.0
       '@drawcall/glts': ^7.2.0 || ^8.0.0
       three: '>=0.187.0 <0.188.0'
     peerDependenciesMeta:
@@ -1474,7 +1474,7 @@ snapshots:
       - rolldown
       - typescript
 
-  '@drawcall/lod@0.15.1(@drawcall/cache@0.15.0(@oxc-project/types@0.160.0)(rolldown@1.3.4)(typescript@5.9.3)(vite@8.4.0(@types/node@24.19.4)))(@types/node@24.19.4)(three@0.187.0)':
+  '@drawcall/lod@0.16.0(@drawcall/cache@0.15.0(@oxc-project/types@0.160.0)(rolldown@1.3.4)(typescript@5.9.3)(vite@8.4.0(@types/node@24.19.4)))(@types/node@24.19.4)(three@0.187.0)':
     dependencies:
       '@drawcall/cache': 0.15.0(@oxc-project/types@0.160.0)(rolldown@1.3.4)(typescript@5.9.3)(vite@8.4.0(@types/node@24.19.4))
       '@drawcall/webgpu': 0.3.0(@types/node@24.19.4)
