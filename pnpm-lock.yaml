@@ -18,35 +18,23 @@ importers:
         specifier: ^4.1.11
         version: 4.1.12(@types/node@24.19.4)(@vitest/browser-playwright@4.1.12)(vite@8.4.0(@types/node@24.19.4))
 
-  examples/headset:
-    devDependencies:
-      '@types/three':
-        specifier: ^0.187.0
-        version: 0.187.0
-      '@webgpu/types':
-        specifier: ^0.1.74
-        version: 0.1.74
-      three:
-        specifier: ^0.187.0
-        version: 0.187.0
-      typescript:
-        specifier: ^5.9.3
-        version: 5.9.3
-
   examples/house:
     dependencies:
       '@drawcall/cache':
         specifier: ^0.15.0
         version: 0.15.0(@oxc-project/types@0.160.0)(rolldown@1.3.4)(typescript@5.9.3)(vite@8.4.0(@types/node@24.19.4))
+      '@drawcall/glow':
+        specifier: ^0.1.1
+        version: 0.1.1(three@0.187.0)
+      '@drawcall/lod':
+        specifier: ^0.16.0
+        version: 0.16.0(@drawcall/cache@0.15.0(@oxc-project/types@0.160.0)(rolldown@1.3.4)(typescript@5.9.3)(vite@8.4.0(@types/node@24.19.4)))(@types/node@24.19.4)(three@0.187.0)
       '@drawcall/mesh':
         specifier: workspace:*
         version: link:../../packages/mesh
-      '@drawcall/mesh-example-headset':
-        specifier: workspace:*
-        version: link:../headset
-      '@drawcall/mesh-example-suburban-house':
-        specifier: workspace:*
-        version: link:../suburban-house
+      seedrandom:
+        specifier: ^3.0.5
+        version: 3.0.5
       three:
         specifier: ^0.187.0
         version: 0.187.0
@@ -57,6 +45,9 @@ importers:
       '@types/node':
         specifier: ^24.13.6
         version: 24.19.4
+      '@types/seedrandom':
+        specifier: ^3.0.8
+        version: 3.0.8
       '@types/three':
         specifier: ^0.187.0
         version: 0.187.0
@@ -78,12 +69,12 @@ importers:
       '@drawcall/cache':
         specifier: ^0.15.0
         version: 0.15.0(@oxc-project/types@0.160.0)(rolldown@1.3.4)(typescript@5.9.3)(vite@8.4.0(@types/node@24.19.4))
+      '@drawcall/glow':
+        specifier: ^0.1.1
+        version: 0.1.1(three@0.187.0)
       '@drawcall/mesh':
         specifier: workspace:*
         version: link:../../packages/mesh
-      '@drawcall/mesh-example-headset':
-        specifier: workspace:*
-        version: link:../headset
       three:
         specifier: ^0.187.0
         version: 0.187.0
@@ -109,71 +100,6 @@ importers:
       vite:
         specifier: ^8.3.5
         version: 8.4.0(@types/node@24.19.4)
-
-  examples/street:
-    dependencies:
-      '@drawcall/cache':
-        specifier: ^0.15.0
-        version: 0.15.0(@oxc-project/types@0.160.0)(rolldown@1.3.4)(typescript@5.9.3)(vite@8.4.0(@types/node@24.19.4))
-      '@drawcall/lod':
-        specifier: ^0.16.0
-        version: 0.16.0(@drawcall/cache@0.15.0(@oxc-project/types@0.160.0)(rolldown@1.3.4)(typescript@5.9.3)(vite@8.4.0(@types/node@24.19.4)))(@types/node@24.19.4)(three@0.187.0)
-      '@drawcall/mesh':
-        specifier: workspace:*
-        version: link:../../packages/mesh
-      '@drawcall/mesh-example-headset':
-        specifier: workspace:*
-        version: link:../headset
-      '@drawcall/mesh-example-suburban-house':
-        specifier: workspace:*
-        version: link:../suburban-house
-      three:
-        specifier: ^0.187.0
-        version: 0.187.0
-    devDependencies:
-      '@drawcall/webgpu':
-        specifier: ^0.3.0
-        version: 0.3.0(@types/node@24.19.4)
-      '@types/node':
-        specifier: ^24.13.6
-        version: 24.19.4
-      '@types/three':
-        specifier: ^0.187.0
-        version: 0.187.0
-      '@webgpu/types':
-        specifier: ^0.1.74
-        version: 0.1.74
-      sharp:
-        specifier: 0.35.5
-        version: 0.35.5(@types/node@24.19.4)
-      typescript:
-        specifier: ^5.9.3
-        version: 5.9.3
-      vite:
-        specifier: ^8.3.5
-        version: 8.4.0(@types/node@24.19.4)
-
-  examples/suburban-house:
-    dependencies:
-      seedrandom:
-        specifier: ^3.0.5
-        version: 3.0.5
-    devDependencies:
-      '@types/seedrandom':
-        specifier: ^3.0.8
-        version: 3.0.8
-      '@types/three':
-        specifier: ^0.187.0
-        version: 0.187.0
-      '@webgpu/types':
-        specifier: ^0.1.74
-        version: 0.1.74
-      three:
-        specifier: ^0.187.0
-        version: 0.187.0
-      typescript:
-        specifier: ^5.9.3
-        version: 5.9.3
 
   packages/bake:
     dependencies:
@@ -342,6 +268,11 @@ packages:
     peerDependenciesMeta:
       vite:
         optional: true
+
+  '@drawcall/glow@0.1.1':
+    resolution: {integrity: sha512-PI+HC5+h4h69OMQ1YwNcD/rtDlIkwphyGvYZQuSOBCCKSQpFWfoOXhyE+p66En77UCYiCIPnp6Yv1/Uk7SZ9eQ==}
+    peerDependencies:
+      three: '>=0.187.0 <0.188.0'
 
   '@drawcall/lod@0.16.0':
     resolution: {integrity: sha512-Rip4mqZR8tcTs8L4+OOx8bHgIkY0m5HI7FMcmK0I7aj3rZSEq0CmmvwiywriUZDdHdWQqy+TJ9ZqWQN6HpuU8g==}
@@ -1473,6 +1404,10 @@ snapshots:
       - oxc-parser
       - rolldown
       - typescript
+
+  '@drawcall/glow@0.1.1(three@0.187.0)':
+    dependencies:
+      three: 0.187.0
 
   '@drawcall/lod@0.16.0(@drawcall/cache@0.15.0(@oxc-project/types@0.160.0)(rolldown@1.3.4)(typescript@5.9.3)(vite@8.4.0(@types/node@24.19.4)))(@types/node@24.19.4)(three@0.187.0)':
     dependencies:

@@ -1,7 +1,8 @@
 import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice } from "@drawcall/mesh";
-import { Headset } from "@drawcall/mesh-example-headset";
-import { mix, pass, smoothstep, uniform, uv, vec3, vec4 } from "three/tsl";
+import { vec4 } from "three/tsl";
 import {
+  DirectRenderPipeline,
+  Group,
   HalfFloatType,
   MathUtils,
   Mesh,
@@ -9,7 +10,6 @@ import {
   NeutralToneMapping,
   PCFShadowMap,
   PerspectiveCamera,
-  RenderPipeline,
   RenderTarget,
   Scene,
   Texture,
@@ -18,8 +18,8 @@ import {
   type Object3D,
 } from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { bloom } from "three/addons/tsl/display/BloomNode.js";
 import { ROOMS } from "./cabin.ts";
+import { halos } from "./halos.ts";
 import { exhaust } from "./hull.ts";
 import { ship } from "./ship.ts";
 import { ENVIRONMENT, space } from "./space.ts";
@@ -62,7 +62,7 @@ const exposureAt = (at: Vector3) =>
   exposures.reduce((total, { box, exposure }) => total * (exposure / OUTSIDE) ** (1 - MathUtils.smoothstep(box.distanceToPoint(at), 0, 0.5)), OUTSIDE);
 
 try {
-  const renderer = new WebGPURenderer({ canvas, device: await bindlessDevice({ xrCompatible: true }) });
+  const renderer = new WebGPURenderer({ canvas, antialias: true, device: await bindlessDevice({ xrCompatible: true }) });
   renderer.xr.enabled = true;
   await renderer.init();
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -83,7 +83,8 @@ try {
   // The ship as it was, for comparison: its lamps live lights, without shadows.
   const original = ship({ merge: false });
   loaded.original = performance.now() - started;
-  scene.add(original, merged, exhaust());
+  // What glows, the engines, lights, windows, screens and strips, and the star, with halos in place of bloom.
+  scene.add(original, merged, exhaust(), halos(original));
   const sun = space(scene, renderer);
 
   // Each merged draw, with a material showing what was baked alone, as a light grey surface shows it: the light map's
@@ -100,14 +101,13 @@ try {
     draws.push({ mesh, material, baked });
   });
 
-  // A photograph of the scene, antialiased: exposed for where the camera is, its engines, screens and the star glowing
-  // into their surroundings, its corners darkened, then tone mapped. In a headset, exposed and tone mapped alone.
-  const exposure = uniform(OUTSIDE);
-  const pipeline = new RenderPipeline(renderer);
-  const exposed = pass(scene, camera, { samples: 4 }).getTextureNode().mul(exposure);
-  const vignette = mix(1, 0.65, smoothstep(0.3, 0.85, uv().sub(0.5).length()));
-  pipeline.outputNode = exposed.add(bloom(exposed.min(30), 0.14, 0.3, 0.9)).mul(vignette);
-  const headset = await Headset.find(renderer, vec3(exposure), fail("show the scene in VR"));
+  // A photograph of the scene in one pass, exposed for where the camera is and tone mapped in each material's shader,
+  // the halos screened over it.
+  const pipeline = new DirectRenderPipeline(renderer);
+  // In a headset, the wearer's eyes, which three moves with their head inside a rig standing where the page's camera was.
+  const eyes = new PerspectiveCamera();
+  const rig = new Group().add(eyes);
+  const vrSupported = "XRGPUBinding" in globalThis && ((await navigator.xr?.isSessionSupported("immersive-vr").catch(() => false)) ?? false);
 
   const show = (view: View) => {
     original.visible = view === "original";
@@ -133,7 +133,7 @@ try {
   resize();
 
   // Before and after, outside and on the bridge: draw calls, CPU time per frame, memory, and the time to load and draw
-  // the first frame. Each frame draws into a target without the post-processing both share.
+  // the first frame. Each frame draws into a target of its own.
   const target = new RenderTarget(canvas.width, canvas.height, { type: HalfFloatType, samples: 4 });
   const frames = (count: number) => {
     renderer.setRenderTarget(target);
@@ -166,9 +166,9 @@ try {
   };
   const calls = looks.map((next) => {
     look(next);
-    renderer.render(scene, camera);
+    frames(1);
     renderer.info.reset();
-    renderer.render(scene, camera);
+    frames(1);
     return renderer.info.render.drawCalls;
   });
   // Medians of 9 runs of 20 frames, the looks taking turns, as one timed alone, or first, would carry the warming of what it draws.
@@ -229,18 +229,25 @@ try {
   };
   choose("show", show, ["merged", "original", "baked"]);
   choose("camera", go, ["outside", "bridge", "corridor"]);
-  $("headset").hidden = !headset;
-  $("vr").addEventListener("click", () => headset?.enter(camera).catch(fail("enter VR")));
+  $("headset").hidden = !vrSupported;
+  /** Puts the wearer's head where the page's camera is, turned to its heading, until the session ends. */
+  const enterVR = async () => {
+    const session = await navigator.xr!.requestSession("immersive-vr", { requiredFeatures: ["webgpu"] });
+    renderer.xr.setReferenceSpaceType("local");
+    await renderer.xr.setSession(session);
+    rig.position.copy(camera.position);
+    rig.quaternion.setFromUnitVectors(new Vector3(0, 0, -1), camera.getWorldDirection(new Vector3()).setY(0).normalize());
+    rig.updateMatrixWorld();
+    // The edges of each eye's view, which the lenses blur anyway, shaded at a fraction of the rate.
+    renderer.xr.setFoveation(1);
+  };
+  $("vr").addEventListener("click", () => enterVR().catch(fail("enter VR")));
   const head = new Vector3();
   renderer.setAnimationLoop(() => {
-    if (headset?.presenting) {
-      exposure.value = exposureAt(headset.camera.getWorldPosition(head));
-      headset.render(scene);
-      return;
-    }
-    controls.update();
-    exposure.value = exposureAt(camera.position);
-    pipeline.render();
+    const viewer = renderer.xr.isPresenting ? eyes : camera;
+    if (viewer === camera) controls.update();
+    renderer.toneMappingExposure = exposureAt(viewer.getWorldPosition(head));
+    pipeline.render(scene, viewer);
   });
 } catch (error) {
   fail("load the ship")(error);

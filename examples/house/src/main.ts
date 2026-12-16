@@ -1,9 +1,11 @@
+import { Halos } from "@drawcall/glow";
+import { CachedLodLoader, Lod } from "@drawcall/lod";
 import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice, materialId } from "@drawcall/mesh";
-import { Headset } from "@drawcall/mesh-example-headset";
-import { Fn, If, mix, pass, smoothstep, uniform, uniformArray, uv, vec3, vec4 } from "three/tsl";
+import { Fn, If, uniform, uniformArray, vec3, vec4 } from "three/tsl";
 import {
   CircleGeometry,
   Color,
+  DirectRenderPipeline,
   Group,
   HalfFloatType,
   MathUtils,
@@ -13,7 +15,6 @@ import {
   NeutralToneMapping,
   PCFShadowMap,
   PerspectiveCamera,
-  RenderPipeline,
   RenderTarget,
   Scene,
   Texture,
@@ -22,12 +23,12 @@ import {
   type Object3D,
 } from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { bloom } from "three/addons/tsl/display/BloomNode.js";
-import { box3, floorPlan } from "@drawcall/mesh-example-suburban-house/floorplan.ts";
-import { LAMP } from "@drawcall/mesh-example-suburban-house/lighting.ts";
-import { houseParams } from "@drawcall/mesh-example-suburban-house/params.ts";
-import { LAWN, house, weather } from "./house.ts";
+import { box3, floorPlan } from "./model/floorplan.ts";
+import { LAMP, ceilingLamp } from "./model/lighting.ts";
+import { houseParams } from "./model/params.ts";
+import { LAWN, PORCH, house, weather } from "./house.ts";
 import { Daylight } from "./sky.ts";
+import { lots } from "./street.ts";
 
 const $ = (id: string) => {
   const element = document.getElementById(id);
@@ -47,18 +48,17 @@ const canvas = $("stage");
 if (!(canvas instanceof HTMLCanvasElement)) throw new Error("#stage is not a canvas");
 
 const scene = new Scene();
-const camera = new PerspectiveCamera(30, 1, 0.1, 380);
+const camera = new PerspectiveCamera(30, 1, 0.1, 420);
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
 // The rooms from the house's floor plan: the camera inside stands in the living room, looking at its front windows.
-const boxes = floorPlan(houseParams(0)).rooms.map(({ kind, box }) => ({
-  kind,
-  box: box3(box),
-}));
+const rooms = floorPlan(houseParams(0)).rooms;
+const boxes = rooms.map(({ kind, box }) => ({ kind, box: box3(box) }));
 const living = boxes.find(({ kind }) => kind === "living")?.box;
 if (!living) throw new Error("the house has no living room");
 const places = {
   outside: { position: [19, 4.5, 27], target: [-1, 3.6, 0], fov: 40 },
+  street: { position: [62, 9, 36], target: [-30, 2, 14], fov: 50 },
   inside: {
     position: [living.max.x - 0.35, living.min.y + 1.45, living.min.z + 0.35],
     target: [living.min.x + 0.8, living.min.y + 0.9, living.max.z],
@@ -69,14 +69,11 @@ type Place = keyof typeof places;
 type View = "merged" | "original" | "baked";
 
 /**
- * A photograph's exposure and white balance for `light`: brighter for dimmer light, short of fully, as an eye adapts,
- * so that dusk and night read darker than noon, and balanced part way to white.
+ * A photograph's exposure for `light`: brighter for dimmer light, short of fully, as an eye adapts, so that dusk and
+ * night read darker than noon.
  */
 const luma = ({ r, g, b }: Color) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
-const exposureFor = (light: Color) => {
-  const white = new Color(light.r ** -0.4, light.g ** -0.4, light.b ** -0.4);
-  return white.multiplyScalar(1.9 / luma(white) / luma(light) ** 0.7);
-};
+const exposureFor = (light: Color) => 1.9 / luma(light) ** 0.7;
 /**
  * The light in a room as a photograph meters it, a quarter of it, to expose a room brighter than the garden: of the
  * share of the sky its windows let in through its AO, 5 %, and of its lamps'. The original's rooms take the whole sky,
@@ -89,7 +86,7 @@ const roomLight = (sky: Color, view: View) =>
     .add(new Color(LAMP).multiplyScalar(0.0025));
 
 try {
-  const renderer = new WebGPURenderer({ canvas, device: await bindlessDevice({ xrCompatible: true }) });
+  const renderer = new WebGPURenderer({ canvas, antialias: true, device: await bindlessDevice({ xrCompatible: true }) });
   renderer.xr.enabled = true;
   await renderer.init();
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -102,13 +99,37 @@ try {
   const started = performance.now();
   const merged = await new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).house({ merge: true }), bake: { ao: true } });
   const loaded = { merged: performance.now() - started, original: 0 };
+  // The neighbours in one load of levels, whose source, the house without its garden merged with its lamps baked into its
+  // light map, draws up close; further away, the levels baked from it show its lamp-lit rooms through the windows.
+  const levels = await new CachedLodLoader().loadAsync({
+    source: () => new CachedMeshLoader().loadAsync({ source: async () => (await import("./street.ts")).house(), bake: { ao: true } }),
+    levels: [
+      // The merged house only for the nearest houses, taller than 320 pixels: drawn for more, it costs a headset's frame
+      // more than it has.
+      { type: "baked", low: async () => (await import("./street.ts")).shell(), maxPixels: 320 },
+      { type: "baked", low: async () => (await import("./street.ts")).shell(), textureSize: 128, maxPixels: 40 },
+      { type: "empty", maxPixels: 3 },
+    ],
+  });
+  const neighbours = lots();
+  const street = new Lod(levels, neighbours.length);
+  neighbours.forEach((lot, i) => street.setMatrixAt(i, lot));
+  // Shown by `show`, once the views are measured without it.
+  street.visible = false;
   // The scene as it was, for comparison, loaded when first shown: its lamps live lights, without shadows.
   const original = new Group();
   // The fields beyond the garden's lawn, fading into the haze, which the merged and the original views share.
   const fields = new Mesh(new CircleGeometry(400, 64).rotateX(-Math.PI / 2), new MeshStandardMaterial({ color: LAWN, roughness: 1 }));
   fields.position.y = -0.02;
   fields.receiveShadow = true;
-  scene.add(original, merged, fields);
+  // The lamps' halos, the porch light's and the ceiling lamps' seen through the windows, in place of bloom.
+  const bulbs = [PORCH, ...rooms.map(({ box }) => ceilingLamp(box).position)];
+  const halos = new Halos(bulbs.length);
+  bulbs.forEach((at, i) => {
+    halos.setPointAt(i, at, i === 0 ? 0.6 : 0.35, 0.04);
+    halos.setColorAt(i, new Color(LAMP).multiplyScalar(0.02));
+  });
+  scene.add(original, merged, fields, street, halos);
   const daylight = new Daylight(scene, renderer);
   /** The sky's irradiance, which the baked view lights its AO by. */
   const sky = uniform(0);
@@ -140,35 +161,36 @@ try {
     draws.push({ mesh, material, baked });
   });
 
-  // A photograph of the scene, antialiased: exposed for where the camera is, its brightest lamps and windows glowing
-  // into their surroundings, as much as a lamp seen up close at most, its corners darkened, then tone mapped. In a
-  // headset, exposed and tone mapped alone.
-  const exposure = uniform(new Color());
-  const pipeline = new RenderPipeline(renderer);
-  const exposed = pass(scene, camera, { samples: 4 }).getTextureNode().mul(exposure);
-  const vignette = mix(1, 0.75, smoothstep(0.3, 0.8, uv().sub(0.5).length()));
-  pipeline.outputNode = exposed.add(bloom(exposed.min(16), 0.07, 0, 1)).mul(vignette);
-  const headset = await Headset.find(renderer, exposure.rgb, fail("show the scene in VR"));
+  // A photograph of the scene in one pass, exposed for where the camera is and tone mapped in each material's shader,
+  // its lamps' halos screened over it.
+  const pipeline = new DirectRenderPipeline(renderer);
+  // In a headset, the wearer's eyes, which three moves with their head inside a rig standing where the page's camera was.
+  const eyes = new PerspectiveCamera();
+  const rig = new Group().add(eyes);
+  const vrSupported = "XRGPUBinding" in globalThis && ((await navigator.xr?.isSessionSupported("immersive-vr").catch(() => false)) ?? false);
 
   let view: View = "merged";
+  /** While the views are measured, the page draws nothing, as its frames would be timed with the measurements'. */
+  let measuring = true;
   /** The exposures for the garden's light and a room's, at the hour and for the view shown. */
-  const exposures = { outside: new Color(), inside: new Color() };
+  const exposures = { outside: 1, inside: 1 };
   const meter = () => {
-    exposures.outside.copy(exposureFor(daylight.sky.clone().add(daylight.sunlight)));
-    exposures.inside.copy(exposureFor(roomLight(daylight.sky, view)));
+    exposures.outside = exposureFor(daylight.sky.clone().add(daylight.sunlight));
+    exposures.inside = exposureFor(roomLight(daylight.sky, view));
   };
   /** Expose for the light at `at`: a room's inside it, the garden's outside, eased over the 40 cm of its walls. */
   const expose = (at: Vector3) => {
     let near = Infinity;
     for (const { box } of boxes) near = Math.min(near, box.distanceToPoint(at));
-    exposure.value.lerpColors(exposures.outside, exposures.inside, 1 - MathUtils.smoothstep(near, 0, 0.4));
+    renderer.toneMappingExposure = MathUtils.lerp(exposures.outside, exposures.inside, 1 - MathUtils.smoothstep(near, 0, 0.4));
   };
   const show = (next: View) => {
     // The merged scene stands in while the original loads.
     view = next === "original" && original.children.length === 0 ? "merged" : next;
     original.visible = view === "original";
     merged.visible = !original.visible;
-    fields.visible = view !== "baked";
+    // The measurements leave out the street, which both views share.
+    fields.visible = street.visible = view !== "baked" && !measuring;
     for (const { mesh, material, baked } of draws) mesh.material = view === "baked" ? baked : material;
     daylight.sun.shadow.needsUpdate = true;
     meter();
@@ -205,8 +227,8 @@ try {
   setHour(Number(hour.value));
 
   // Before and after, outside and in the living room: draw calls, CPU time per frame, memory, and the time to load and
-  // draw the first frame, the original's once it is shown. Each frame draws into a target without the post-processing
-  // both share, through a camera of the measurements' own.
+  // draw the first frame, the original's once it is shown. Each frame draws into a target of its own, without the
+  // street, through a camera of the measurements' own.
   const bench = camera.clone();
   const target = new RenderTarget(canvas.width, canvas.height, { type: HalfFloatType, samples: 4 });
   const frames = (count: number) => {
@@ -268,9 +290,9 @@ try {
     };
     const calls = looks.map((next) => {
       look(next);
-      renderer.render(scene, bench);
+      frames(1);
       renderer.info.reset();
-      renderer.render(scene, bench);
+      frames(1);
       return renderer.info.render.drawCalls;
     });
     // Medians of 9 runs of 20 frames, the looks taking turns, as one timed alone, or first, would carry the warming of what it draws.
@@ -310,11 +332,10 @@ try {
     report(views.length > 1 ? `${drawn("merged")} draw calls instead of ${drawn("original")}` : `${drawn("merged")} draw calls`);
   };
   await measure();
+  measuring = false;
 
   /** The view the controls show, which the measurements, while they run, leave for the views they measure. */
   let chosen: View = "merged";
-  /** While the original is measured, the page draws nothing, as its frames would be timed with the measurements'. */
-  let measuring = false;
   /** Whether the original is loading or loaded, which a failure to load or measure it clears for another try. */
   let requested = false;
   const vr = $("vr");
@@ -366,21 +387,33 @@ try {
     },
     ["merged", "original", "baked"],
   );
-  choose("camera", go, ["outside", "inside"]);
+  choose("camera", go, ["outside", "inside", "street"]);
   hour.addEventListener("input", () => setHour(Number(hour.value)));
-  $("headset").hidden = !headset;
-  vr.addEventListener("click", () => headset?.enter(camera).catch(fail("enter VR")));
+  $("headset").hidden = !vrSupported;
+  /** Puts the wearer's head where the page's camera is, turned to its heading, until the session ends. */
+  const enterVR = async () => {
+    const session = await navigator.xr!.requestSession("immersive-vr", { requiredFeatures: ["webgpu"] });
+    renderer.xr.setReferenceSpaceType("local");
+    await renderer.xr.setSession(session);
+    rig.position.copy(camera.position);
+    rig.quaternion.setFromUnitVectors(new Vector3(0, 0, -1), camera.getWorldDirection(new Vector3()).setY(0).normalize());
+    rig.updateMatrixWorld();
+    // The edges of each eye's view, which the lenses blur anyway, shaded at a fraction of the rate.
+    renderer.xr.setFoveation(1);
+  };
+  vr.addEventListener("click", () => enterVR().catch(fail("enter VR")));
   const head = new Vector3();
   renderer.setAnimationLoop(() => {
-    if (measuring) return;
-    if (headset?.presenting) {
-      expose(headset.camera.getWorldPosition(head));
-      headset.render(scene);
-      return;
+    if (street.error) {
+      renderer.setAnimationLoop(null);
+      fail("draw the street")(street.error);
+      throw street.error;
     }
-    controls.update();
-    expose(camera.position);
-    pipeline.render();
+    if (measuring) return;
+    const viewer = renderer.xr.isPresenting ? eyes : camera;
+    if (viewer === camera) controls.update();
+    expose(viewer.getWorldPosition(head));
+    pipeline.render(scene, viewer);
   });
 } catch (error) {
   fail("load the house")(error);

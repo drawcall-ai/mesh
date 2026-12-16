@@ -55,7 +55,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile && pnpm --filter @drawcall/mesh build
+      - run: pnpm install --frozen-lockfile
       # Decoding the downloaded meshes still needs WebGPU.
       - name: Install software GPU
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
@@ -64,7 +64,7 @@ jobs:
         env:
           DRAWCALL_CACHE_COMPUTE: "0"
         run: |
-          for example in house starship street; do
+          for example in house starship; do
             test ! -d "examples/$example/public/_cache"
             pnpm --filter @drawcall/mesh-example-$example exec vite build --base /mesh/$example/ --outDir "$RUNNER_TEMP/site/$example"
           done

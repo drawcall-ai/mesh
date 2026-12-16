@@ -1,14 +1,14 @@
 import { resolvePublicURL } from "@drawcall/cache";
 import { Fn, clamp, max, mix, mx_noise_float, positionWorld, smoothstep, vec3 } from "three/tsl";
-import { BoxGeometry, Group, LoadingManager, Mesh, MeshStandardMaterial, PlaneGeometry, type Node } from "three/webgpu";
+import { BoxGeometry, Group, LoadingManager, Mesh, MeshStandardMaterial, PlaneGeometry, Vector3, type Node } from "three/webgpu";
 import { ReflectionProbe } from "@drawcall/mesh";
-import { exterior } from "@drawcall/mesh-example-suburban-house/exterior.ts";
-import { interior } from "@drawcall/mesh-example-suburban-house/interior.ts";
-import { box3, floorPlan } from "@drawcall/mesh-example-suburban-house/floorplan.ts";
-import { Materials, TableMaterials, surface } from "@drawcall/mesh-example-suburban-house/materials.ts";
-import { houseParams } from "@drawcall/mesh-example-suburban-house/params.ts";
-import { SKY } from "@drawcall/mesh-example-suburban-house/finishes.ts";
-import { LAMP, bulb, ceilingLamp, probePosition } from "@drawcall/mesh-example-suburban-house/lighting.ts";
+import { exterior } from "./model/exterior.ts";
+import { interior } from "./model/interior.ts";
+import { box3, floorPlan } from "./model/floorplan.ts";
+import { Materials, TableMaterials, surface } from "./model/materials.ts";
+import { houseParams } from "./model/params.ts";
+import { SKY } from "./model/finishes.ts";
+import { LAMP, bulb, ceilingLamp, probePosition } from "./model/lighting.ts";
 import { picketFence } from "./fence.ts";
 import { garden } from "./garden.ts";
 
@@ -25,7 +25,7 @@ export async function house({ merge }: { merge: boolean }): Promise<Group> {
   const manager = new LoadingManager();
   // Public files load by their paths below public/.
   manager.setURLModifier(resolvePublicURL);
-  const materials = merge ? new TableMaterials(manager, "/suburban-house/") : new Materials(manager, "/suburban-house/");
+  const materials = merge ? new TableMaterials(manager) : new Materials(manager);
   const params = houseParams(0);
   const lawn = new Mesh(new PlaneGeometry(36, 36).rotateX(-Math.PI / 2), new MeshStandardMaterial({ name: "lawn", color: LAWN, roughness: 1 }));
   lawn.receiveShadow = true;
@@ -44,15 +44,18 @@ export async function house({ merge }: { merge: boolean }): Promise<Group> {
   return group;
 }
 
+/** Where the porch light's lamp is: on the front wall beside the door, just in front of its lantern. */
+export const PORCH = new Vector3(0.85, 2.45, 4.78);
+
 /** A lantern on the front wall beside the door, glowing, and its lamp just in front of it. */
 function porchLight(): Group {
   const lantern = new Mesh(
     new BoxGeometry(0.14, 0.24, 0.1),
     new MeshStandardMaterial({ name: "lantern", color: "#efe8d8", emissive: LAMP, emissiveIntensity: (850 * SKY) / 10_000 }),
   );
-  lantern.position.set(0.85, 2.45, 4.65);
+  lantern.position.set(PORCH.x, PORCH.y, PORCH.z - 0.13);
   const lamp = bulb();
-  lamp.position.set(0.85, 2.45, 4.78);
+  lamp.position.copy(PORCH);
   return new Group().add(lantern, lamp);
 }
 

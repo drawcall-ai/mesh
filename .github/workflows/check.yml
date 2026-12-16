@@ -28,4 +28,4 @@ jobs:
           sudo apt-get install -y mesa-vulkan-drivers
       - run: pnpm check
       - name: Verify the package artifact
-        run: sh scripts/verify-pack.sh "$RUNNER_TEMP/package"
+        run: pnpm --filter @drawcall/mesh build && sh scripts/verify-pack.sh "$RUNNER_TEMP/package"
