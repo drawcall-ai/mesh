@@ -1,10 +1,7 @@
 import { NO_PROBE, type Baked, type BakedMaps, type DrawnBatch, type MergedData, type TextureHeader } from "@drawcall/merge";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { DataUtils } from "three/webgpu";
-import { ATTRIBUTES, BAKED, EXTENSION, MESHOPT, type DecodeFile, type MergedGltf } from "./schema.ts";
-
-/** Loads the file a glTF names at `uri`, relative to it. */
-type LoadUri = (uri: string) => Promise<Uint8Array>;
+import { ATTRIBUTES, BAKED, EXTENSION, GLB, MESHOPT, type DecodeFile, type MergedGltf } from "./schema.ts";
 
 /** A stored table texture: its header, and the image file that holds its texels. */
 export interface StoredTexture {
@@ -13,27 +10,21 @@ export interface StoredTexture {
 }
 
 /**
- * The merged mesh of the glTF JSON `writeMerged` wrote, whose binary file, gzip-compressed, `gzipped` gives and whose
- * textures' image files `load` loads, every one at once: all but its textures, decoded as `merged` resolves, and each
- * texture as its image file arrives, left for its encode to decode.
+ * The merged mesh of the GLB `writeMerged` wrote: its textures' image files at once, left for their encodes to decode,
+ * and all else decoded as `merged` resolves.
  */
-export function readMerged(
-  file: Uint8Array,
-  decodeFile: DecodeFile,
-  gzipped: Uint8Array,
-  load: LoadUri,
-): { merged: Promise<Omit<MergedData, "format" | "textures">>; textures: Promise<StoredTexture>[] } {
-  // The entry's version names the layout `writeMerged` writes.
-  const json: MergedGltf = JSON.parse(new TextDecoder().decode(file));
+export function readMerged(file: Uint8Array, decodeFile: DecodeFile): { merged: Promise<Omit<MergedData, "format" | "textures">>; textures: StoredTexture[] } {
+  const { json, bin } = chunksOf(file);
+  const view = (index: number) => viewOf(json, bin, index);
+  const image = (index: number) => {
+    const found = json.images?.[index];
+    if (!found) throw new Error(`@drawcall/mesh: a stored merged mesh lacks its image ${index}`);
+    return view(found.bufferView);
+  };
   const materials = (json.materials ?? []).map((material) => material.extensions[EXTENSION]);
-  const textures = (json.textures ?? []).map(async (texture): Promise<StoredTexture> => {
-    const file = await load((json.images ?? [])[texture.extensions.EXT_texture_webp.source].uri);
-    return { header: texture.extensions[EXTENSION], file };
-  });
+  const textures = (json.textures ?? []).map((texture) => ({ header: texture.extensions[EXTENSION], file: image(texture.extensions.EXT_texture_webp.source) }));
   const merged = (async () => {
-    const bytes = await gunzip(gzipped);
     await MeshoptDecoder.ready;
-    const view = (index: number) => viewOf(json, bytes, index);
     const batches = json.meshes.map((mesh, index) => readBatch(json, view, mesh, json.nodes[index].translation));
     const { baked, probes } = json.extensions[EXTENSION];
     return {
@@ -46,7 +37,7 @@ export function readMerged(
           width: baked.maps.width,
           height: baked.maps.height,
           bent: baked.maps.bent,
-          ...(await decodeMaps(view(baked.maps.view), baked, decodeFile)),
+          ...(await decodeMaps(image(baked.maps.image), baked, decodeFile)),
         },
       },
       probes: probes && {
@@ -56,7 +47,7 @@ export function readMerged(
           size: probes.size,
           skip: probes.skip,
           lods: probes.lods,
-          levels: await Promise.all(probes.views.map((chain) => Promise.all(chain.map((index) => decodeHalves(view(index), decodeFile))))),
+          levels: await Promise.all(probes.images.map((chain) => Promise.all(chain.map((index) => decodeHalves(image(index), decodeFile))))),
         },
       },
     };
@@ -64,7 +55,22 @@ export function readMerged(
   return { merged, textures };
 }
 
-/** Buffer view `index` of `json`, in binary file `bin`, decoded where meshoptimizer compressed it. */
+/**
+ * The JSON and binary chunks of GLB `file`, as `GltfWriter` writes it: the JSON first. A file shorter than its header
+ * says, such as one cut off in storage, fails.
+ */
+function chunksOf(file: Uint8Array): { json: MergedGltf; bin: Uint8Array } {
+  const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
+  if (file.byteLength < 28 || view.getUint32(0, true) !== GLB.magic || view.getUint32(8, true) !== file.byteLength)
+    throw new Error("@drawcall/mesh: a stored merged mesh is not a whole GLB");
+  const jsonLength = view.getUint32(12, true);
+  // The entry's version names the layout `writeMerged` writes.
+  const json: MergedGltf = JSON.parse(new TextDecoder().decode(file.subarray(20, 20 + jsonLength)));
+  const binLength = view.getUint32(20 + jsonLength, true);
+  return { json, bin: file.subarray(28 + jsonLength, 28 + jsonLength + binLength) };
+}
+
+/** Buffer view `index` of `json`, in binary chunk `bin`, decoded where meshoptimizer compressed it. */
 function viewOf(json: MergedGltf, bin: Uint8Array, index: number): Uint8Array {
   const { byteOffset, byteLength, extensions } = json.bufferViews[index];
   const meshopt = extensions?.[MESHOPT];
@@ -128,12 +134,6 @@ function readBatch(json: MergedGltf, view: (index: number) => Uint8Array, mesh: 
     index,
     origin,
   };
-}
-
-async function gunzip(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
-  // Blob takes views of plain ArrayBuffers only.
-  const owned = bytes.buffer instanceof ArrayBuffer ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : bytes.slice();
-  return new Uint8Array(await new Response(new Blob([owned]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 }
 
 // The floats of what a merged mesh baked from the lossless image files `writeMerged` stores them in, as browsers decode

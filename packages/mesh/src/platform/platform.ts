@@ -6,7 +6,8 @@ import type { DecodeFile } from "../merged/schema.ts";
 export interface Platform {
   device(): Promise<GPUDevice>;
   resolve(source: () => Object3D | Promise<Object3D>): Promise<Object3D>;
-  compute(object: Object3D, baking: Baking, encoder: Promise<BlockEncoder>): Promise<Record<string, Uint8Array>>;
+  /** Merges and bakes `object` into the GLB `writeMerged` writes. */
+  compute(object: Object3D, baking: Baking, encoder: Promise<BlockEncoder>): Promise<Uint8Array>;
   decodeFile: DecodeFile;
 }
 

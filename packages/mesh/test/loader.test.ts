@@ -84,12 +84,12 @@ const shape = (merged: MergedMesh) => ({
   lit: merged.irradiance !== null,
 });
 
-test("stores a merged mesh as a glTF, its binary file and each texture's image file apart, and reads back the draws it built", async () => {
+test("stores a merged mesh as one file and reads back the draws it built", async () => {
   const before = (await saved()).length;
   const built = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "stored") });
   const entries = await saved();
-  // The JSON, the binary file and the brick's map; the plain ground and the textured brick draw apart.
-  expect(entries).toHaveLength(before + 3);
+  expect(entries).toHaveLength(before + 1);
+  // The plain ground and the textured brick draw apart.
   expect(built.children).toHaveLength(2);
   // Under the same identity, the cache key.
   const read = await new CachedMeshLoader().loadAsync({ source: unrun("stored") });
@@ -108,8 +108,7 @@ test("bakes AO into a map over the merged mesh, stored apart from the mesh witho
   const before = (await saved()).length;
   const baked = await new CachedMeshLoader().loadAsync({ source: inline(() => scene(), "ao"), bake: { ao: true } });
   const entries = await saved();
-  // The JSON, the binary file, which holds the occlusion map, the brick's map and the bent directions.
-  expect(entries).toHaveLength(before + 4);
+  expect(entries).toHaveLength(before + 1);
   // The same bake under its options spelled out reads what it stored.
   const read = await new CachedMeshLoader().loadAsync({
     source: unrun("ao"),
@@ -145,8 +144,7 @@ test("bakes the source's lights into a light map and its reflection probes into 
   expect(new Set(taken)).toEqual(new Set([0, 1]));
   expect(meshes.some((mesh) => !mesh.geometry.hasAttribute("probe"))).toBe(true);
   const entries = await saved();
-  // The JSON, the binary file, which holds the light map and the cubemaps, and the brick's map.
-  expect(entries).toHaveLength(before + 3);
+  expect(entries).toHaveLength(before + 1);
   const read = await new CachedMeshLoader().loadAsync({ source: unrun("lit"), bake: { resolution: 32 } });
   expect(await saved()).toEqual(entries);
   expect(shape(read)).toEqual(shape(baked));
@@ -186,6 +184,6 @@ test("stores byte-identical entries for the same source", async () => {
     );
   };
   const first = await entries();
-  expect(first).toHaveLength(4);
+  expect(first).toHaveLength(1);
   expect(await entries()).toEqual(first);
 });

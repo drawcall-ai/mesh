@@ -7,8 +7,5 @@ declare module "gltf-validator" {
     severity: number;
     pointer?: string;
   }
-  export function validateBytes(
-    data: Uint8Array,
-    options?: { maxIssues?: number; externalResourceFunction?: (uri: string) => Promise<Uint8Array> },
-  ): Promise<{ issues: { messages: Issue[] } }>;
+  export function validateBytes(data: Uint8Array, options?: { maxIssues?: number }): Promise<{ issues: { messages: Issue[] } }>;
 }

@@ -2,7 +2,6 @@ import { globSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gunzipSync } from "node:zlib";
 // Browser globals, which decode images, as importing @drawcall/webgpu installs them.
 import "@drawcall/webgpu";
 import { CachedMeshLoader, ReflectionProbe } from "@drawcall/mesh";
@@ -43,37 +42,21 @@ afterAll(async () => {
 /** The cache plugin tags each function a load passes inline with its identity; tests stand in for it. */
 const inline = <T extends object>(fn: T, id: string): T => Object.assign(fn, { [Symbol.for("@drawcall/cache.function")]: id });
 
-async function stored(): Promise<[string, Uint8Array][]> {
-  const cache = join(directory, "public/_cache");
-  const files = globSync("entries/*/*", { cwd: cache });
-  return Promise.all(files.map(async (name): Promise<[string, Uint8Array]> => [name, new Uint8Array(await readFile(join(cache, name)))]));
+/** The path of the one file stored, below the cache, and its bytes. */
+async function stored(): Promise<[string, Uint8Array]> {
+  const [name, ...others] = globSync("entries/*/*", { cwd: join(directory, "public/_cache") });
+  if (!name || others.length > 0) throw new Error(`expected one stored file, found ${others.length + (name ? 1 : 0)}`);
+  return [name, new Uint8Array(await readFile(join(directory, "public/_cache", name)))];
 }
 
-/** Whether `bytes` are gzip-compressed, as the stored binary file is. */
-const isGzip = (bytes: Uint8Array) => bytes[0] === 0x1f && bytes[1] === 0x8b;
-
-/** The files a glTF names: its binary file `bin`, and a small WebP for each image, which stands in for its own. */
-async function filesOf(bin: Uint8Array): Promise<(uri: string) => Uint8Array> {
-  const image = new Uint8Array(
-    await sharp({ create: { width: 4, height: 4, channels: 4, background: "#808080" } })
-      .webp()
-      .toBuffer(),
-  );
-  return (uri) => (uri.endsWith(".webp") ? image : bin);
-}
-
-/** Errors the Khronos validator finds in glTF `file`, which may not know a custom extension. */
-async function errors(file: Uint8Array, files: (uri: string) => Uint8Array): Promise<string[]> {
-  const report = await validateBytes(file, { maxIssues: 0, externalResourceFunction: async (uri) => files(uri) });
+/** Errors the Khronos validator finds in GLB `file`, which may not know an extension. */
+async function errors(file: Uint8Array): Promise<string[]> {
+  const report = await validateBytes(file, { maxIssues: 0 });
   return report.issues.messages.filter((issue) => issue.severity === 0).map((issue) => `${issue.code} ${issue.pointer ?? ""}: ${issue.message}`);
 }
 
-/** glTF `file` as three's GLTFLoader opens it, the files it names `files`. */
-async function opened(file: Uint8Array, files: (uri: string) => Uint8Array) {
-  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  loader.manager.setURLModifier((url) => (url.startsWith("http://localhost/") ? URL.createObjectURL(new Blob([files(url.slice(17)).slice()])) : url));
-  return loader.parseAsync(file.slice().buffer, "http://localhost/");
-}
+/** GLB `file` as three's GLTFLoader opens it. */
+const opened = (file: Uint8Array) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(file.slice().buffer, "");
 
 /** `texture`'s uv transform as three draws it, `Matrix3.elements` 0, 3, 6 and 1, 4, 7. */
 function transformOf(texture: Texture): number[] {
@@ -117,21 +100,17 @@ function scene(): Group {
 
 test("stores a merged mesh as a valid glTF that three's GLTFLoader opens with its materials", async () => {
   const merged = await new CachedMeshLoader().loadAsync({ source: inline(scene, "gltf"), bake: { ao: true, resolution: 16 } });
-  const entries = (await stored()).map(([, bytes]) => bytes);
-  // The JSON, and the binary file, gzip-compressed, beside the textures' WebP files.
-  const [json] = entries.filter((bytes) => bytes[0] === "{".charCodeAt(0));
-  const [gzipped] = entries.filter(isGzip);
-  const files = await filesOf(new Uint8Array(gunzipSync(gzipped)));
-  expect(await errors(json, files)).toEqual([]);
+  const [, glb] = await stored();
+  expect(await errors(glb)).toEqual([]);
   // The reader takes rows and texture data from DRAWCALL_merged rather than from the glTF materials and samplers viewers
   // draw: the box's roughness beyond glTF's range, and its colour texture's anisotropy, which glTF samplers lack.
   const decodeFile = async (file: Uint8Array) => new Uint8Array(await sharp(file).ensureAlpha().raw().toBuffer());
-  const read = readMerged(json, decodeFile, gzipped, async (uri) => files(uri));
-  const [mesh, textures] = await Promise.all([read.merged, Promise.all(read.textures)]);
-  expect(mesh?.batches.some(({ material }) => "kept" in material && material.kept.type === "MeshPhysicalMaterial")).toBe(true);
-  expect(mesh?.materials.find((row) => row.name === "brick")?.roughness).toBe(1.5);
-  expect(textures.some((texture) => texture?.header.sampler.anisotropy === 4)).toBe(true);
-  const gltf = await opened(json, files);
+  const read = readMerged(glb, decodeFile);
+  const mesh = await read.merged;
+  expect(mesh.batches.some(({ material }) => "kept" in material && material.kept.type === "MeshPhysicalMaterial")).toBe(true);
+  expect(mesh.materials.find((row) => row.name === "brick")?.roughness).toBe(1.5);
+  expect(read.textures.some((texture) => texture.header.sampler.anisotropy === 4)).toBe(true);
+  const gltf = await opened(glb);
   // Each draw where the merged mesh places it.
   const [box, built] = [new Box3().setFromObject(gltf.scene), new Box3().setFromObject(merged)];
   expect([...box.min.toArray(), ...box.max.toArray()].every((v, i) => Math.abs(v - [...built.min.toArray(), ...built.max.toArray()][i]) < 1e-3)).toBe(true);
@@ -147,19 +126,16 @@ test("stores a merged mesh as a valid glTF that three's GLTFLoader opens with it
   expect(named.brick.emissiveIntensity).toBeCloseTo(2.7);
 });
 
-test("fails once, without an unhandled rejection, where a stored binary file is damaged, and merges again where it is missing", async () => {
+test("fails once, without an unhandled rejection, where the stored file is damaged, and merges again where it is missing", async () => {
   const cache = join(directory, "public/_cache");
-  // The gzip-compressed binary file cut in half.
-  const entry = (await stored()).find(([, bytes]) => isGzip(bytes));
-  if (!entry) throw new Error("no binary file was stored");
-  const [binary, bytes] = entry;
-  const file = await readFile(join(cache, binary));
-  await writeFile(join(cache, binary), file.subarray(0, file.length - bytes.length / 2));
+  // The stored file cut in half.
+  const [name, glb] = await stored();
+  await writeFile(join(cache, name), glb.subarray(0, glb.length / 2));
   const unrun = inline(() => {
     throw new Error("the stored mesh was built again");
   }, "gltf");
   const load = () => new CachedMeshLoader().loadAsync({ source: unrun, bake: { ao: true, resolution: 16 } });
   await expect(load()).rejects.not.toThrow(/built again/);
-  await rm(join(cache, binary));
+  await rm(join(cache, name));
   await expect(load()).rejects.toThrow(/built again/);
 });

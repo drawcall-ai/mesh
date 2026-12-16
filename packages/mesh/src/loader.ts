@@ -4,9 +4,11 @@ import { MergedMesh } from "@drawcall/merge";
 import { BlockEncoder } from "./blocks.ts";
 import { Loader, type Object3D } from "three/webgpu";
 import { readMerged } from "./merged/read.ts";
-import { BIN } from "./merged/schema.ts";
 import { browser } from "./platform/browser.ts";
 import type { Platform } from "./platform/platform.ts";
+
+/** The output a merged mesh is stored as, the GLB `writeMerged` writes. */
+const OUTPUT = "merged.glb";
 
 export interface MeshRequest {
   /**
@@ -23,10 +25,10 @@ export interface MeshRequest {
 
 /**
  * Merges a static scene into as few draws as its materials allow, with what it bakes, light, AO and reflection probes,
- * stored in @drawcall/cache keyed by the source function and the bake options: its geometry and what was baked, and its
- * textures as image files, which each page block-compresses on its GPU, BC7 or ASTC 4x4. The cache plugin warms each
- * literal `new CachedMeshLoader().loadAsync({ ... })` in Node, so browsers read the merged mesh without running the
- * source. Deploy the warmed files with the page.
+ * stored in @drawcall/cache keyed by the source function and the bake options as one GLB: its geometry, what was baked,
+ * and its textures as WebP images, which each page block-compresses on its GPU, BC7 or ASTC 4x4. The cache plugin warms
+ * each literal `new CachedMeshLoader().loadAsync({ ... })` in Node, so browsers read the merged mesh without running
+ * the source. Deploy the warmed files with the page.
  */
 export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** Where the loader runs. */
@@ -43,24 +45,18 @@ export class CachedMeshLoader extends Loader<MergedMesh, MeshRequest> {
   /** The merged mesh. It draws with WebGPURenderer on WebGPU only. */
   override async loadAsync({ source, bake }: MeshRequest): Promise<MergedMesh> {
     const baking = bakingOf(bake);
-    // The encoder that compresses the textures gets ready while the entries download.
+    // The encoder that compresses the textures gets ready while the entry downloads.
     const lease = leaseEncoder(this.platform);
     try {
       const { resolve, compute, decodeFile } = this.platform;
       const entry = new CacheEntry({
-        version: "@drawcall/mesh@31",
+        version: "@drawcall/mesh@32",
         inputs: { source, baking },
         resolve: ({ source }) => resolve(source),
-        compute: ({ baking }, object) => compute(object, baking, lease.encoder),
+        compute: async ({ baking }, object) => ({ [OUTPUT]: await compute(object, baking, lease.encoder) }),
       });
-      const [json, bin] = await settled([entry.load("merged.gltf"), entry.load(BIN)]);
-      const read = readMerged(json, decodeFile, bin, (uri) => entry.load(uri));
-      const textures = settled(
-        read.textures.map(async (pending) => {
-          const { header, file } = await pending;
-          return (await lease.encoder).encode(header, () => decodeFile(file));
-        }),
-      );
+      const read = readMerged(await entry.load(OUTPUT), decodeFile);
+      const textures = settled(read.textures.map(async ({ header, file }) => (await lease.encoder).encode(header, () => decodeFile(file))));
       const [merged, encoded] = await settled([read.merged, textures]);
       return new MergedMesh({ ...merged, format: (await lease.encoder).format, textures: encoded });
     } finally {
@@ -120,7 +116,7 @@ function share(platform: Platform): SharedEncoder {
     }),
     loads: 0,
   };
-  // Handled here until a load awaits it, after the JSON or the whole build: a failure fails each load there.
+  // Handled here until a load awaits it, after the GLB or the whole build: a failure fails each load there.
   shared.encoder.catch(() => forget(platform, shared));
   encoders.set(platform, shared);
   return shared;

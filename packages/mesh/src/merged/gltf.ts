@@ -3,9 +3,9 @@ import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { MeshoptEncoder } from "meshoptimizer/encoder";
 import { gltfMaterialOf, gltfSamplerOf } from "./material.ts";
 import {
-  BIN,
   COMPONENT,
   EXTENSION,
+  GLB,
   MESHOPT,
   type RootExtension,
   type Encoding,
@@ -18,13 +18,12 @@ import {
 const WIDTH = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 } as const;
 
 /**
- * Builds a merged mesh's glTF by hand rather than through a glTF library, which picks meshoptimizer's filters and bit
- * depths for itself, writes no interleaved views, and writes EXT_meshopt_compression rather than KHR_meshopt_compression:
- * it stores vertex arrays at bit depths of its own choosing (see `Encoding`), a vertex's baked values in one view, and
- * the image files of what was baked in buffer views that DRAWCALL_merged names. Its binary file holds the compressed
- * buffer views and those image files; the uncompressed views live in a fallback buffer of no bytes, as
- * KHR_meshopt_compression lays them out. Every index it returns is that of the object it added. meshoptimizer's encoder
- * and decoder must be ready.
+ * Builds a merged mesh's GLB by hand rather than through a glTF library, which writes a GLB only of a document it
+ * compresses itself, picking meshoptimizer's filters and bit depths, writing no interleaved views, and writing
+ * EXT_meshopt_compression rather than KHR_meshopt_compression: it stores vertex arrays at bit depths of its own choosing
+ * (see `Encoding`), and a vertex's baked values in one view. Its binary chunk holds the compressed buffer views and the
+ * images; the uncompressed views live in a fallback buffer of no bytes, as KHR_meshopt_compression lays them out. Every
+ * index it returns is that of the object it added. meshoptimizer's encoder and decoder must be ready.
  */
 export class GltfWriter {
   private readonly bufferViews: MergedGltf["bufferViews"] = [];
@@ -93,15 +92,10 @@ export class GltfWriter {
     return { view: this.compressed(data, count, stride, "ATTRIBUTES", filter), data };
   }
 
-  /** A WebP image at `uri`, relative to the glTF. */
-  image(uri: string): number {
-    this.use("EXT_texture_webp", true);
-    return this.images.push({ uri }) - 1;
-  }
-
-  /** A buffer view of `file` as it is, in the binary file. */
-  embed(file: Uint8Array): number {
-    return this.bufferViews.push({ buffer: 0, byteOffset: this.append(file), byteLength: file.byteLength }) - 1;
+  /** An image of WebP `file`, in the binary chunk. */
+  image(file: Uint8Array): number {
+    const bufferView = this.bufferViews.push({ buffer: 0, byteOffset: this.append(file), byteLength: file.byteLength }) - 1;
+    return this.images.push({ bufferView, mimeType: "image/webp" }) - 1;
   }
 
   /**
@@ -109,6 +103,7 @@ export class GltfWriter {
    * DRAWCALL_merged.
    */
   texture(image: number, extension: TextureHeader): number {
+    this.use("EXT_texture_webp", true);
     const sampler = this.samplers.push(gltfSamplerOf(extension.sampler)) - 1;
     return this.textures.push({ sampler, extensions: { EXT_texture_webp: { source: image }, [EXTENSION]: extension } }) - 1;
   }
@@ -126,11 +121,8 @@ export class GltfWriter {
     this.nodes.push({ mesh: this.meshes.push(mesh) - 1, translation });
   }
 
-  /**
-   * The glTF as separate files: its JSON, with the root's extension `root`, which names the binary file at `BIN`,
-   * relative to it, and that file.
-   */
-  gltf(root: RootExtension): { json: Uint8Array; bin: Uint8Array } {
+  /** The glTF as a GLB, with the root's extension `root`. */
+  glb(root: RootExtension): Uint8Array {
     this.use(EXTENSION);
     const json: MergedGltf = {
       asset: { version: "2.0", generator: "@drawcall/mesh" },
@@ -147,20 +139,30 @@ export class GltfWriter {
       images: this.images,
       accessors: this.accessors,
       bufferViews: this.bufferViews,
-      buffers: [
-        { uri: BIN, byteLength: this.length },
-        { byteLength: this.fallback, extensions: { [MESHOPT]: { fallback: true } } },
-      ],
+      buffers: [{ byteLength: this.length }, { byteLength: this.fallback, extensions: { [MESHOPT]: { fallback: true } } }],
     };
     // Empty top-level arrays are invalid glTF; empty values within, such as in userData, stay.
     const fields = Object.entries(json).filter(([, value]) => !Array.isArray(value) || value.length > 0);
-    const bin = new Uint8Array(this.length);
-    let offset = 0;
+    const text = new TextEncoder().encode(JSON.stringify(Object.fromEntries(fields)));
+    // A header, then each chunk's length and type before it, every chunk padded to a multiple of 4: the JSON with spaces.
+    const [jsonLength, binLength] = [align(text.byteLength), align(this.length)];
+    const glb = new Uint8Array(12 + 8 + jsonLength + 8 + binLength);
+    const view = new DataView(glb.buffer);
+    view.setUint32(0, GLB.magic, true);
+    view.setUint32(4, 2, true);
+    view.setUint32(8, glb.byteLength, true);
+    view.setUint32(12, jsonLength, true);
+    view.setUint32(16, GLB.json, true);
+    glb.set(text, 20);
+    glb.fill(0x20, 20 + text.byteLength, 20 + jsonLength);
+    view.setUint32(20 + jsonLength, binLength, true);
+    view.setUint32(24 + jsonLength, GLB.bin, true);
+    let offset = 28 + jsonLength;
     for (const chunk of this.chunks) {
-      bin.set(chunk, offset);
+      glb.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    return { json: new TextEncoder().encode(JSON.stringify(Object.fromEntries(fields))), bin };
+    return glb;
   }
 
   /** Declares extension `name`, which a reader that lacks it must refuse where it is `required`. */
@@ -169,7 +171,7 @@ export class GltfWriter {
     if (required) this.required.add(name);
   }
 
-  /** Appends `bytes` to the binary file at a multiple of 4, returning its offset. */
+  /** Appends `bytes` to the binary chunk at a multiple of 4, returning its offset. */
   private append(bytes: Uint8Array): number {
     const start = align(this.length);
     if (start > this.length) this.chunks.push(new Uint8Array(start - this.length));

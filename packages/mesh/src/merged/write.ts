@@ -1,16 +1,12 @@
 import { NO_PROBE, rebatch, type BakedMaps, type BatchData, type BuiltData } from "@drawcall/merge";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { MeshoptEncoder } from "meshoptimizer/encoder";
-import { gzipSync } from "node:zlib";
 import { DataUtils, DoubleSide } from "three/webgpu";
 import { GltfWriter } from "./gltf.ts";
-import { ATTRIBUTES, BAKED, BAKED_VALUES, BIN, COMPONENT, EXTENSION, type EncodeFile, type GltfMaterial, type RootExtension } from "./schema.ts";
+import { ATTRIBUTES, BAKED, BAKED_VALUES, COMPONENT, EXTENSION, type EncodeFile, type GltfMaterial, type RootExtension } from "./schema.ts";
 
-/**
- * `merged` as a glTF's JSON and the files it names: its binary file and its textures' image files, each of which a
- * page compresses as it arrives.
- */
-export async function writeMerged(merged: BuiltData, encodeFile: EncodeFile): Promise<Record<string, Uint8Array>> {
+/** `merged` as a GLB, its textures and what was baked as WebP images in it. */
+export async function writeMerged(merged: BuiltData, encodeFile: EncodeFile): Promise<Uint8Array> {
   const { materials, batches, baked, probes, images } = merged;
   await Promise.all([MeshoptEncoder.ready, MeshoptDecoder.ready]);
   const writer = new GltfWriter();
@@ -21,12 +17,7 @@ export async function writeMerged(merged: BuiltData, encodeFile: EncodeFile): Pr
     bakedMaps && encodeMaps(bakedMaps, encodeFile).then((file) => ({ ...bakedMaps, file })),
     probes && encodeProbes(probes, encodeFile),
   ]);
-  const files: Record<string, Uint8Array> = {};
-  images.forEach(({ pixels, ...image }, index) => {
-    const uri = `${index}.webp`;
-    writer.texture(writer.image(uri), image);
-    files[uri] = textureFiles[index];
-  });
+  images.forEach(({ pixels, ...header }, index) => writer.texture(writer.image(textureFiles[index]), header));
   const looks = looksOf(batches);
   // A row's glTF material index is its material ID.
   materials.forEach((row, id) => writer.material(row, looks.get(id) ?? {}));
@@ -35,17 +26,15 @@ export async function writeMerged(merged: BuiltData, encodeFile: EncodeFile): Pr
     baked: baked && {
       light: baked.light,
       ao: baked.ao,
-      maps: maps ? { width: maps.width, height: maps.height, view: writer.embed(maps.file), bent: maps.bent } : null,
+      maps: maps ? { width: maps.width, height: maps.height, image: writer.image(maps.file), bent: maps.bent } : null,
     },
-    probes: probeFiles && { ...probeFiles.probes, views: probeFiles.levels.map((chain) => chain.map((file) => writer.embed(file))) },
+    probes: probeFiles && { ...probeFiles.probes, images: probeFiles.levels.map((chain) => chain.map((file) => writer.image(file))) },
   };
-  const { json, bin } = writer.gltf(root);
-  // gzip-compressed, as meshoptimizer's codecs expect their output to be, whose trailer browsers check as they inflate.
-  return { "merged.gltf": json, [BIN]: gzipSync(bin), ...files };
+  return writer.glb(root);
 }
 
 /**
- * The reflection probes as their extension lays them out but the views, and each level of their cubemaps as an image
+ * The reflection probes as their extension lays them out but the images, and each level of their cubemaps as an image
  * file `encodeHalves` wrote.
  */
 async function encodeProbes({ boxes, positions, faces }: NonNullable<BuiltData["probes"]>, encodeFile: EncodeFile) {

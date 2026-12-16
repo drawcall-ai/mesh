@@ -1,15 +1,16 @@
 import type { BatchMaterial, MaterialData, Probes, TextureHeader } from "@drawcall/merge";
 
-// A merged mesh as a glTF of separate files: its JSON, the binary file `BIN` of its geometry and what was baked,
-// gzip-compressed, and a WebP file per texture. Its batches are glTF meshes, its table's rows glTF materials and its
-// textures WebP glTF textures, which viewers draw; what a merged mesh reads back is in the DRAWCALL_merged extension,
-// which these types lay out:
+// A merged mesh as one GLB: its JSON, and a binary chunk of its geometry and of every image as a WebP file. One file
+// loads as fast as separate ones would, since the download takes the time, not decoding. Its batches are glTF meshes,
+// its table's rows glTF materials and its textures WebP glTF textures, which viewers that support
+// KHR_meshopt_compression draw; what a merged mesh reads back is in the DRAWCALL_merged extension, which these types
+// lay out:
 //
-// - on the root, what was baked, its maps' light and occlusion an image file, and the reflection probes, each level of
-//   their cubemaps an image file, each in a buffer view;
+// - on the root, what was baked, its maps' light and occlusion an image, and the reflection probes, each level of their
+//   cubemaps an image;
 // - on each mesh, the batch's pipeline state, or the material it keeps as three's JSON;
 // - on each material, its table row whole, which glTF materials hold only approximately;
-// - on each texture, its image's data but the texels, which the WebP file holds.
+// - on each texture, its image's data but the texels, which the image holds.
 //
 // A batch is one node and mesh, its positions relative to the node's translation, with a primitive per material of the
 // table, each drawing a range of the batch's triangles, so that a viewer draws every material, and a material ID is
@@ -19,11 +20,8 @@ import type { BatchMaterial, MaterialData, Probes, TextureHeader } from "@drawca
 
 export const EXTENSION = "DRAWCALL_merged";
 
-/**
- * The URI of a merged mesh's binary file. The JSON is stored apart from it, so that the textures it names start
- * downloading, decoding and compressing as soon as the small JSON arrives, beside the geometry rather than after it.
- */
-export const BIN = "merged.bin";
+/** The GLB header's magic, "glTF", and its chunks' types, "JSON" and "BIN", as little-endian words. */
+export const GLB = { magic: 0x46546c67, json: 0x4e4f534a, bin: 0x004e4942 } as const;
 
 /** How an image file is written: lossy, as textures are, or exactly, as values packed into texels must be. */
 type ImageKind = "lossy" | "exact";
@@ -35,10 +33,10 @@ export type DecodeFile = (file: Uint8Array) => Promise<Uint8Array<ArrayBuffer> |
 
 /** The root's DRAWCALL_merged. */
 export interface RootExtension {
-  /** What was baked, its maps' light and occlusion as an image file in a buffer view, and its bent directions as a texture. */
-  baked: { light: boolean; ao: boolean; maps: { width: number; height: number; view: number; bent: number | null } | null } | null;
-  /** The reflection probes, their cubemaps' levels as image files in buffer views, per probe and level. */
-  probes: (Omit<Probes, "faces"> & { size: number; skip: number; lods: number; views: number[][] }) | null;
+  /** What was baked, its maps' light and occlusion as an image, and its bent directions as a texture. */
+  baked: { light: boolean; ao: boolean; maps: { width: number; height: number; image: number; bent: number | null } | null } | null;
+  /** The reflection probes, their cubemaps' levels as images, per probe and level. */
+  probes: (Omit<Probes, "faces"> & { size: number; skip: number; lods: number; images: number[][] }) | null;
 }
 
 /** A uv transform as KHR_texture_transform gives it. */
@@ -125,12 +123,12 @@ export interface MergedGltf {
   materials?: (GltfMaterial & { extensions: NonNullable<GltfMaterial["extensions"]> & { [EXTENSION]: MaterialData } })[];
   textures?: { sampler: number; extensions: { EXT_texture_webp: { source: number }; [EXTENSION]: TextureHeader } }[];
   samplers?: GltfSampler[];
-  images?: { uri: string }[];
+  images?: { bufferView: number; mimeType: "image/webp" }[];
   accessors: GltfAccessor[];
   bufferViews: ({ buffer: number; byteOffset: number; byteLength: number; byteStride?: number; target?: number } & {
     extensions?: { [MESHOPT]: Meshopt };
   })[];
-  buffers: [{ uri: string; byteLength: number }, { byteLength: number; extensions: { [MESHOPT]: { fallback: true } } }];
+  buffers: [{ byteLength: number }, { byteLength: number; extensions: { [MESHOPT]: { fallback: true } } }];
 }
 
 /** The meshopt extension geometry is compressed with. */
