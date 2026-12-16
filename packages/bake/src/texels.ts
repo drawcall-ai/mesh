@@ -153,7 +153,7 @@ function toEdge(k: number, x: number, y: number, ux: number, uy: number, vx: num
 }
 
 /** Passes of filling unknown texels from known ones of their chart, each reaching a texel further. */
-const FILL = 8;
+export const FILL = 8;
 
 /**
  * The map's texels from the traced ones, per texel each of `channels`, a value per traced texel, NaN inside a solid,
@@ -178,7 +178,7 @@ export function mapOf({ width, height, indices, charts }: Texels, channels: Floa
   });
   fill(level, FILL);
   const out = new Float32Array(width * height * channels.length);
-  level.values.forEach((channel, c) => channel.forEach((value, i) => (out[channels.length * i + c] = value)));
+  for (let i = 0; i < width * height; i++) for (let c = 0; c < channels.length; c++) out[channels.length * i + c] = level.values[c][i];
   return out;
 }
 
@@ -257,7 +257,7 @@ function fill({ width, height, values, known, charts }: Level, passes: number): 
  */
 export function blurred({ width, height, indices, charts }: Texels, traced: Float32Array, radius: number): Float32Array {
   const grid = new Float32Array(width * height).fill(NaN);
-  indices.forEach((texel, i) => (grid[texel] = traced[i]));
+  for (let i = 0; i < indices.length; i++) grid[indices[i]] = traced[i];
   // Along each line of `count` texels `step` apart from `first`, the box mean within each run of known texels of one chart.
   const line = (first: number, count: number, step: number) => {
     const sums = new Float64Array(count + 1);
@@ -281,5 +281,7 @@ export function blurred({ width, height, indices, charts }: Texels, traced: Floa
     for (let y = 0; y < height; y++) line(y * width, width, 1);
     for (let x = 0; x < width; x++) line(x, height, width);
   }
-  return Float32Array.from(indices, (texel, i) => (Number.isNaN(traced[i]) ? NaN : grid[texel]));
+  const result = new Float32Array(indices.length);
+  for (let i = 0; i < indices.length; i++) result[i] = Number.isNaN(traced[i]) ? NaN : grid[indices[i]];
+  return result;
 }

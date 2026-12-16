@@ -24,6 +24,8 @@ scene.add(merged);
 
 Add the `cache()` plugin from `@drawcall/cache/vite` to the app's Vite config: it merges and bakes each load in Node during development and builds, which needs the optional peer dependencies `@drawcall/webgpu` and `sharp` installed, and pages read the result without running `source`. Write each load literally, with `source` inline and importing what it uses dynamically, as the cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` explains; editing the source's modules or the `bake` option bakes again. Deploy the warmed `_cache` directory with the page. A missing output fails the load in browsers.
 
+When sharing an immutable cache, bake each scene on one machine and let the others download the result. Different GPUs can produce slightly different lighting values and therefore different bytes for the same key.
+
 ## Build the source
 
 Return the scene with its textures loaded: await the loaders, since the merge reads every texture once. In Node the source runs with the browser globals three's loaders need, but relative URLs resolve against no page; load public files by their paths below `public/`, such as `/models/tree.gltf`, through a `LoadingManager` inside the source so edits invalidate the merged mesh, whose URL modifier is `resolvePublicURL` from `@drawcall/cache`:
