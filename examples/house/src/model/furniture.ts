@@ -250,7 +250,7 @@ function stairwell(materials: Materials, parts: Parts, room: Room, plan: FloorPl
   const white = new THREE.Color("#f2efe8");
   skirting(materials, parts, b, r);
   for (const f of plan.flights) flight(materials, parts, b, f, wood, white);
-  for (const { y, opening: o } of plan.landings) {
+  for (const [i, { y, opening: o }] of plan.landings.entries()) {
     // the slab around the opening: the hall's other band, and the band's ends beyond the opening
     const other = o.x0 > (b.x0 + b.x1) / 2 ? { x0: b.x0, x1: o.x0 } : { x0: o.x1, x1: b.x1 };
     const pieces = [
@@ -261,9 +261,12 @@ function stairwell(materials: Materials, parts: Parts, room: Room, plan: FloorPl
     for (const p of pieces)
       if (p.x1 - p.x0 > 0.01 && p.z1 - p.z0 > 0.01)
         parts.add(M.floorboards(materials), box(p.x1 - p.x0, SLAB, p.z1 - p.z0).translate((p.x0 + p.x1) / 2, y - SLAB / 2, (p.z0 + p.z1) / 2));
-    // guard the opening's open long side
+    // guard the opening's open long side, and its end over the foot of the flight that arrives at it
     const edge = o.x0 > (b.x0 + b.x1) / 2 ? o.x0 : o.x1;
     balustrade(materials, parts, new THREE.Vector3(edge, y, o.z0), new THREE.Vector3(edge, y, o.z1), wood, white);
+    const foot = plan.flights[i]?.zStart;
+    if (foot === undefined) throw new Error("stairwell: a landing without its flight");
+    balustrade(materials, parts, new THREE.Vector3(o.x0, y, foot), new THREE.Vector3(o.x1, y, foot), wood, white);
   }
   const door = room.windows.find((w) => w.side === "front" && w.y <= b.y0 + 1e-6);
   if (door) parts.add(M.fabric(materials), tint(box(1.0, 0.012, 0.6).translate(door.along, b.y0 + 0.006, b.z1 - 0.45), new THREE.Color("#5a4a3a")));
@@ -307,7 +310,8 @@ function flight(materials: Materials, parts: Parts, b: Box, f: Flight, wood: THR
   const length = Math.hypot(f.y1 - f.y0, f.zEnd - f.zStart);
   const slope = Math.atan2(f.y1 - f.y0, Math.abs(f.zEnd - f.zStart));
   const along = (x: number, lift: number) =>
-    new THREE.Matrix4().makeTranslation(x, (f.y0 + f.y1) / 2 + lift, (f.zStart + f.zEnd) / 2).multiply(new THREE.Matrix4().makeRotationX(dir * slope));
+    // turned about x, a box's +z end drops, so a flight rising toward +z turns the other way
+    new THREE.Matrix4().makeTranslation(x, (f.y0 + f.y1) / 2 + lift, (f.zStart + f.zEnd) / 2).multiply(new THREE.Matrix4().makeRotationX(-dir * slope));
   for (const x of [f.x0 + 0.02, f.x1 - 0.02]) parts.add(M.gloss(materials), tint(box(0.04, 0.28, length).applyMatrix4(along(x, -0.1)), white));
   const open = f.x0 > (b.x0 + b.x1) / 2 ? f.x0 : f.x1;
   parts.add(M.wood(materials), tint(box(0.06, 0.05, length).applyMatrix4(along(open, 0.9)), wood));

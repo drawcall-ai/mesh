@@ -193,21 +193,19 @@
   <body>
     <div class="app">
       <div class="view">
-        <canvas id="stage" aria-label="3D view of the house and its street. Drag to orbit, scroll or pinch to zoom."></canvas>
+        <canvas id="stage" aria-label="3D view of the house and its garden. Drag to orbit, scroll or pinch to zoom."></canvas>
         <div class="status" id="status">Loading…</div>
       </div>
       <aside class="panel">
         <header>
-          <h1>Merged house, garden and street</h1>
+          <h1>Merged house and garden</h1>
           <p class="lede">
             The Drawcall Market's suburban house, a mesh per material with Poly Haven PBR textures, in a garden of scanned models: a tree and shrubs with
             alpha-tested leaves, a car, furniture, a gnome and plants, and a picket fence. The house, its rooms and its garden merge in one load into a draw per
             pipeline state, with the share of the sky's light that reaches each surface baked as ambient occlusion, which the scene's sky, at whatever hour,
             lights them by, its ceiling lamps and porch light baked into a light map, and a reflection probe baked in each room. Everything is baked when the
-            page is built. Along its street and three behind it stand 127 copies of the house without its garden, drawn as levels of detail with
-            <a href="https://github.com/drawcall-ai/lod">@drawcall/lod</a>: the merged house up close, and further away the levels baked from it, each in one
-            draw for all the houses that show it. The lamps glow with halos from <a href="https://github.com/drawcall-ai/glow">@drawcall/glow</a>
-            instead of bloom, in the scene's one pass. Drag to orbit.
+            page is built. The lamps glow with halos from <a href="https://github.com/drawcall-ai/glow">@drawcall/glow</a> instead of bloom, in the scene's one
+            pass. Drag to orbit.
           </p>
         </header>
         <div class="group">
@@ -223,7 +221,6 @@
           <div class="seg" role="group" aria-labelledby="camera-label" id="camera">
             <button data-value="outside">Outside</button>
             <button data-value="inside">Living room</button>
-            <button data-value="street">Street</button>
           </div>
         </div>
         <div class="group" id="headset" hidden>

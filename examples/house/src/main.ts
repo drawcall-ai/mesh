@@ -1,5 +1,4 @@
 import { Halos } from "@drawcall/glow";
-import { CachedLodLoader, Lod } from "@drawcall/lod";
 import { CachedMeshLoader, MergedMaterial, bindless, bindlessDevice, materialId } from "@drawcall/mesh";
 import { Fn, If, uniform, uniformArray, vec3, vec4 } from "three/tsl";
 import {
@@ -28,7 +27,6 @@ import { LAMP, ceilingLamp } from "./model/lighting.ts";
 import { houseParams } from "./model/params.ts";
 import { LAWN, PORCH, house, weather } from "./house.ts";
 import { Daylight } from "./sky.ts";
-import { lots } from "./street.ts";
 
 const $ = (id: string) => {
   const element = document.getElementById(id);
@@ -58,7 +56,6 @@ const living = boxes.find(({ kind }) => kind === "living")?.box;
 if (!living) throw new Error("the house has no living room");
 const places = {
   outside: { position: [19, 4.5, 27], target: [-1, 3.6, 0], fov: 40 },
-  street: { position: [62, 9, 36], target: [-30, 2, 14], fov: 50 },
   inside: {
     position: [living.max.x - 0.35, living.min.y + 1.45, living.min.z + 0.35],
     target: [living.min.x + 0.8, living.min.y + 0.9, living.max.z],
@@ -99,23 +96,6 @@ try {
   const started = performance.now();
   const merged = await new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).house({ merge: true }), bake: { ao: true } });
   const loaded = { merged: performance.now() - started, original: 0 };
-  // The neighbours in one load of levels, whose source, the house without its garden merged with its lamps baked into its
-  // light map, draws up close; further away, the levels baked from it show its lamp-lit rooms through the windows.
-  const levels = await new CachedLodLoader().loadAsync({
-    source: () => new CachedMeshLoader().loadAsync({ source: async () => (await import("./street.ts")).house(), bake: { ao: true } }),
-    levels: [
-      // The merged house only for the nearest houses, taller than 320 pixels: drawn for more, it costs a headset's frame
-      // more than it has.
-      { type: "baked", low: async () => (await import("./street.ts")).shell(), maxPixels: 320 },
-      { type: "baked", low: async () => (await import("./street.ts")).shell(), textureSize: 128, maxPixels: 40 },
-      { type: "empty", maxPixels: 3 },
-    ],
-  });
-  const neighbours = lots();
-  const street = new Lod(levels, neighbours.length);
-  neighbours.forEach((lot, i) => street.setMatrixAt(i, lot));
-  // Shown by `show`, once the views are measured without it.
-  street.visible = false;
   // The scene as it was, for comparison, loaded when first shown: its lamps live lights, without shadows.
   const original = new Group();
   // The fields beyond the garden's lawn, fading into the haze, which the merged and the original views share.
@@ -129,7 +109,7 @@ try {
     halos.setPointAt(i, at, i === 0 ? 0.6 : 0.35, 0.04);
     halos.setColorAt(i, new Color(LAMP).multiplyScalar(0.02));
   });
-  scene.add(original, merged, fields, street, halos);
+  scene.add(original, merged, fields, halos);
   const daylight = new Daylight(scene, renderer);
   /** The sky's irradiance, which the baked view lights its AO by. */
   const sky = uniform(0);
@@ -189,8 +169,8 @@ try {
     view = next === "original" && original.children.length === 0 ? "merged" : next;
     original.visible = view === "original";
     merged.visible = !original.visible;
-    // The measurements leave out the street, which both views share.
-    fields.visible = street.visible = view !== "baked" && !measuring;
+    // The measurements leave out the fields, which both views share.
+    fields.visible = view !== "baked" && !measuring;
     for (const { mesh, material, baked } of draws) mesh.material = view === "baked" ? baked : material;
     daylight.sun.shadow.needsUpdate = true;
     meter();
@@ -228,7 +208,7 @@ try {
 
   // Before and after, outside and in the living room: draw calls, CPU time per frame, memory, and the time to load and
   // draw the first frame, the original's once it is shown. Each frame draws into a target of its own, without the
-  // street, through a camera of the measurements' own.
+  // fields, through a camera of the measurements' own.
   const bench = camera.clone();
   const target = new RenderTarget(canvas.width, canvas.height, { type: HalfFloatType, samples: 4 });
   const frames = (count: number) => {
@@ -387,7 +367,7 @@ try {
     },
     ["merged", "original", "baked"],
   );
-  choose("camera", go, ["outside", "inside", "street"]);
+  choose("camera", go, ["outside", "inside"]);
   hour.addEventListener("input", () => setHour(Number(hour.value)));
   $("headset").hidden = !vrSupported;
   /** Puts the wearer's head where the page's camera is, turned to its heading, until the session ends. */
@@ -404,11 +384,6 @@ try {
   vr.addEventListener("click", () => enterVR().catch(fail("enter VR")));
   const head = new Vector3();
   renderer.setAnimationLoop(() => {
-    if (street.error) {
-      renderer.setAnimationLoop(null);
-      fail("draw the street")(street.error);
-      throw street.error;
-    }
     if (measuring) return;
     const viewer = renderer.xr.isPresenting ? eyes : camera;
     if (viewer === camera) controls.update();
