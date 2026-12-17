@@ -1,6 +1,7 @@
 export { MergedMesh, type MaterialInfo } from "./mesh.ts";
 export { MergedMaterial, materialId } from "./material.ts";
 export { ReflectionProbe } from "./probes.ts";
+export { SkyPortal } from "./portals.ts";
 export { unstorable } from "./unstorable.ts";
 export {
   blockFormatOf,
@@ -15,6 +16,7 @@ export {
   type BatchMaterial,
   type DrawnBatch,
   type LightData,
+  type PortalData,
   type BakedMaps,
   type Probes,
   type BlockFormat,

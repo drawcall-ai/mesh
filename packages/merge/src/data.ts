@@ -73,7 +73,7 @@ export interface Probes {
  * What a bake reads: the batches; per batch the share of each triangle that alpha testing keeps, or null for
  * one of whole triangles; per material ID its mean diffuse colour, linear, which light bounces off, by a triangle's
  * vertex colours where it has them, and its mean emitted radiance, linear, in three's units of an emissive colour times
- * its intensity, which lights the others; and the lamps.
+ * its intensity, which lights the others; the lamps; and the sky's portals.
  */
 export interface BakeInput {
   batches: BatchData[];
@@ -81,6 +81,14 @@ export interface BakeInput {
   albedo: [number, number, number][];
   emission: [number, number, number][];
   lights: LightData[];
+  portals: PortalData[];
+}
+
+/** A sky portal in world space: its centre, and the half sides of its rectangle, from the centre to the edges. */
+export interface PortalData {
+  center: number[];
+  u: number[];
+  v: number[];
 }
 
 /** A point or spot light in world space, as a bake traces it: three's colour times intensity, distance and decay. */

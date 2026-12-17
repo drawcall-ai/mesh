@@ -9,7 +9,6 @@
     "test": "pnpm -r --if-present test",
     "check": "pnpm typecheck && pnpm test",
     "dev": "pnpm --filter @drawcall/mesh-example-house dev",
-    "dev:starship": "pnpm --filter @drawcall/mesh-example-starship dev",
     "format": "prettier --write ."
   },
   "devDependencies": {

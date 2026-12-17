@@ -46,12 +46,12 @@ export interface UnwrappedBatch {
 
 /**
  * `batches` unwrapped into one baked map of `density` texels per unit, or less where the map would outgrow LARGEST a
- * side, but for the triangles `atVertices` gives: xatlas cuts their surfaces into charts and packs them into a map as
- * small as they fit, its sides multiples of 4, as block compression needs, splitting vertices on chart seams; the
- * batches `twoSided` gives are unwrapped a second time, for their backs. Each batch with charts comes back with its
- * arrays following its new vertices, their place in the map as `bakedUv`, and as `bakedBackUv` for backs, and the map
- * with the density it holds, 0×0 without charts. A `mipmapped` map is block-compressed, whose charts start on blocks of
- * 4×4 texels.
+ * side, but for the triangles `atVertices` gives: xatlas cuts their surfaces into charts, each turned level, and packs
+ * them into a map as small as they fit, its sides multiples of 4, as block compression needs, splitting vertices on
+ * chart seams; the batches `twoSided` gives are unwrapped a second time, for their backs. Each batch with charts comes
+ * back with its arrays following its new vertices, their place in the map as `bakedUv`, and as `bakedBackUv` for backs,
+ * and the map with the density it holds, 0×0 without charts. A `mipmapped` map is block-compressed, whose charts start
+ * on blocks of 4×4 texels.
  */
 export async function unwrap(
   batches: BatchData[],
@@ -82,18 +82,188 @@ export async function unwrap(
   return { batches: unwrapped, width, height, density: atlas.density };
 }
 
+type Mesh = { positions: Float32Array; normals: Float32Array; index: Uint32Array };
+
 /**
  * `meshes` cut into charts and packed into one atlas, as far apart as a `mipmapped` map needs, of `density` texels per
  * unit, scaled by what `shrink` gives the size packed until it gives 1: its size in texels and each mesh as xatlas
- * splits it on chart seams.
+ * splits it on chart seams, each chart turned level (see `level`).
  */
 function pack(
-  { memory, call }: XAtlas,
-  meshes: readonly { positions: Float32Array; normals: Float32Array; index: Uint32Array }[],
+  xatlas: XAtlas,
+  meshes: readonly Mesh[],
   density: number,
   mipmapped: boolean,
   shrink: (size: { width: number; height: number }) => number,
 ): { width: number; height: number; density: number; meshes: Unwrapped[] } {
+  const charts = cut(xatlas, meshes, density).map((unwrapped, m) => level(unwrapped, meshes[m].positions));
+  return using(xatlas, (atlas, allocate, copy) => {
+    const { memory, call } = xatlas;
+    for (const { uv, chart, index } of charts) {
+      const [u, i, c] = [copy(uv), copy(index), copy(faceCharts(chart, index))];
+      const decl = allocate(call("xatlasUvMeshDecl_size"));
+      call("xatlasUvMeshDeclInit", decl);
+      // xatlas::UvMeshDecl, 4 bytes per field: uvs, indices, faceMaterial, vertexCount, vertexStride, indexCount,
+      // indexOffset, indexFormat (1: 32-bit). Each chart its own material keeps charts apart that overlap once turned.
+      new Int32Array(memory.buffer, decl, 8).set([u, i, c, uv.length / 2, 8, index.length, 0, 1]);
+      const error = call("xatlasAddUvMesh", atlas, decl);
+      if (error !== 0) throw new Error(`@drawcall/mesh: xatlas could not pack a merged batch's charts (error ${error})`);
+    }
+    call("xatlasComputeCharts", atlas, 0);
+    // The charts are in texels at `density` already; packed again at a lower density while the map comes out too large,
+    // which stops working once the padding between them is most of the map.
+    let scale = 1;
+    for (let previous = Infinity; ;) {
+      packCharts(xatlas, atlas, allocate, { padding: mipmapped ? PADDING : 1, texelsPerUnit: scale, blockAlign: mipmapped });
+      const size = { width: call("xatlasAtlas_getWidth", atlas), height: call("xatlasAtlas_getHeight", atlas) };
+      const smaller = shrink(size);
+      if (smaller === 1) break;
+      const side = Math.max(size.width, size.height);
+      if (side > 0.98 * previous)
+        throw new Error(
+          `@drawcall/mesh: the baked map's ${call("xatlasAtlas_getChartCount", atlas)} charts and their padding outgrow its largest size at any density`,
+        );
+      previous = side;
+      scale *= smaller;
+    }
+    const packed = read(xatlas, atlas, charts.length);
+    return {
+      width: call("xatlasAtlas_getWidth", atlas),
+      height: call("xatlasAtlas_getHeight", atlas),
+      density: density * scale,
+      // xatlas keeps a UV mesh's vertices and triangles as given, placing them anew.
+      meshes: packed.map(({ uv, chart }, m) => ({ ...charts[m], uv, chart })),
+    };
+  });
+}
+
+/** `meshes` cut into charts by xatlas, each mesh split on chart seams, its charts in texels at `density` as xatlas lays them out. */
+function cut(xatlas: XAtlas, meshes: readonly Mesh[], density: number): Unwrapped[] {
+  return using(xatlas, (atlas, allocate, copy) => {
+    const { memory, call } = xatlas;
+    for (const { positions, normals, index } of meshes) {
+      const [p, n, i] = [copy(positions), copy(normals), copy(index)];
+      const decl = allocate(call("xatlasMeshDecl_size"));
+      call("xatlasMeshDeclInit", decl);
+      // xatlas::MeshDecl, 4 bytes per field: positions, normals, uvs, indices, faceIgnore, faceMaterial,
+      // faceVertexCount, vertexCount, three strides in bytes, indexCount, indexOffset, faceCount, indexFormat
+      // (1: 32-bit).
+      new Int32Array(memory.buffer, decl, 15).set([p, n, 0, i, 0, 0, 0, positions.length / 3, 12, 12, 0, index.length, 0, 0, 1]);
+      const error = call("xatlasAddMesh", atlas, decl, meshes.length);
+      if (error !== 0) throw new Error(`@drawcall/mesh: xatlas could not unwrap a merged batch (error ${error})`);
+    }
+    call("xatlasComputeCharts", atlas, 0);
+    // Charts are only laid out in texels once packed.
+    packCharts(xatlas, atlas, allocate, { padding: 0, texelsPerUnit: density, blockAlign: false });
+    return read(xatlas, atlas, meshes.length);
+  });
+}
+
+/**
+ * `unwrapped` with each chart turned, by less than a quarter turn, so that the texel rows run level along its largest
+ * triangle, as most edges of architecture run: xatlas lays charts out at any angle, a wall's as askew as its shape makes
+ * the fallback it took, and an edge askew to the texels staircases.
+ */
+function level(unwrapped: Unwrapped, positions: Float32Array): Unwrapped {
+  const { from, uv, chart, index } = unwrapped;
+  const at = (v: number): Vec3 => [positions[3 * from[v]], positions[3 * from[v] + 1], positions[3 * from[v] + 2]];
+  /** Triangle `t`'s corners' vertices and its two edges from the first. */
+  const triangle = (t: number) => {
+    const [a, b, c] = [index[t], index[t + 1], index[t + 2]];
+    return { a, b, c, edges: [minus(at(b), at(a)), minus(at(c), at(a))] as const };
+  };
+  // Per chart its largest triangle.
+  const largest = new Map<number, { t: number; area: number }>();
+  for (let t = 0; t < index.length; t += 3) {
+    const area = length(cross(...triangle(t).edges));
+    const c = chart[index[t]];
+    if (area > (largest.get(c)?.area ?? 0)) largest.set(c, { t, area });
+  }
+  const turns = new Map<number, number>();
+  for (const [id, { t }] of largest) {
+    const { a, b, c, edges } = triangle(t);
+    const n = cross(...edges);
+    // Level on the triangle: across the up axis, or along x on a level one.
+    const flat: Vec3 = Math.abs(n[1]) < 0.99 * length(n) ? [n[2], 0, -n[0]] : [0, -n[2], n[1]];
+    // The level direction as a mix of the triangle's two edges, and the same mix of their texels.
+    const [e1, e2] = edges;
+    const [g11, g12, g22, h1, h2] = [dot(e1, e1), dot(e1, e2), dot(e2, e2), dot(e1, flat), dot(e2, flat)];
+    const det = g11 * g22 - g12 * g12;
+    const [s, r] = [(h1 * g22 - h2 * g12) / det, (h2 * g11 - h1 * g12) / det];
+    const across = s * (uv[2 * b] - uv[2 * a]) + r * (uv[2 * c] - uv[2 * a]);
+    const along = s * (uv[2 * b + 1] - uv[2 * a + 1]) + r * (uv[2 * c + 1] - uv[2 * a + 1]);
+    const angle = Math.atan2(along, across);
+    turns.set(id, angle - Math.round(angle / (Math.PI / 2)) * (Math.PI / 2));
+  }
+  const turned = new Float32Array(uv.length);
+  for (let v = 0; v < uv.length / 2; v++) {
+    const angle = turns.get(chart[v]) ?? 0;
+    const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+    turned[2 * v] = cos * uv[2 * v] + sin * uv[2 * v + 1];
+    turned[2 * v + 1] = cos * uv[2 * v + 1] - sin * uv[2 * v];
+  }
+  return { ...unwrapped, uv: turned };
+}
+
+type Vec3 = [number, number, number];
+const minus = (p: Vec3, q: Vec3): Vec3 => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+const dot = (p: Vec3, q: Vec3) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+const cross = (p: Vec3, q: Vec3): Vec3 => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+const length = (p: Vec3) => Math.hypot(...p);
+
+/** Per triangle of `index` its chart, as `chart` gives it per vertex. */
+function faceCharts(chart: Uint32Array, index: Uint32Array): Uint32Array {
+  return Uint32Array.from({ length: index.length / 3 }, (_, t) => chart[index[3 * t]]);
+}
+
+/** `atlas`'s charts packed with xatlas::PackOptions as given, rotateChartsToAxis off, as `level` turns them. */
+function packCharts(
+  { memory, call }: XAtlas,
+  atlas: number,
+  allocate: (bytes: number) => number,
+  { padding, texelsPerUnit, blockAlign }: { padding: number; texelsPerUnit: number; blockAlign: boolean },
+): void {
+  const options = allocate(call("xatlasPackOptions_size"));
+  call("xatlasPackOptionsInit", options);
+  // xatlas::PackOptions: padding in texels, texelsPerUnit, a resolution of 0, for one atlas as large as the charts need,
+  // blockAlign, to start charts on the 4x4 blocks block compression divides the map into, and rotateChartsToAxis.
+  const view = new DataView(memory.buffer, options);
+  view.setInt32(4, padding, true);
+  view.setFloat32(8, texelsPerUnit, true);
+  view.setInt32(12, 0, true);
+  view.setUint8(17, blockAlign ? 1 : 0);
+  view.setUint8(20, 0);
+  call("xatlasPackCharts", atlas, options);
+  if (call("xatlasAtlas_getAtlasCount", atlas) !== 1) throw new Error("@drawcall/mesh: xatlas packed the merged mesh into more than one atlas");
+}
+
+/** The `count` output meshes of a packed `atlas`. */
+function read({ memory, call }: XAtlas, atlas: number, count: number): Unwrapped[] {
+  let charts = 0;
+  return Array.from({ length: count }, (_, m): Unwrapped => {
+    const mesh = call("xatlasAtlas_getMesh", atlas, m);
+    const vertexCount = call("xatlasMesh_getVertexCount", mesh);
+    const vertices = call("xatlasMesh_getVertexArray", mesh);
+    const from = new Uint32Array(vertexCount),
+      uv = new Float32Array(vertexCount * 2),
+      chart = new Uint32Array(vertexCount);
+    for (let v = 0; v < vertexCount; v++) {
+      from[v] = call("xatlasVertex_getXref", vertices, v);
+      uv[2 * v] = call("xatlasVertex_getUV0", vertices, v);
+      uv[2 * v + 1] = call("xatlasVertex_getUV1", vertices, v);
+      chart[v] = charts + call("xatlasVertex_getChartIndex", vertices, v);
+    }
+    charts += call("xatlasMesh_getChartCount", mesh);
+    const index = new Uint32Array(memory.buffer, call("xatlasMesh_getIndexArray", mesh), call("xatlasMesh_getIndexCount", mesh)).slice();
+    return { from, uv, chart, index };
+  });
+}
+
+/** `use` given a new atlas and ways to allocate in xatlas's memory, all freed once it returns. */
+function using<T>(
+  { memory, call }: XAtlas,
+  use: (atlas: number, allocate: (bytes: number) => number, copy: (array: Float32Array | Uint32Array) => number) => T,
+): T {
   const atlas = call("xatlasCreate");
   if (!atlas) throw new Error("@drawcall/mesh: xatlas could not create an atlas");
   const freed: number[] = [];
@@ -103,75 +273,14 @@ function pack(
     freed.push(pointer);
     return pointer;
   };
+  // Allocations can grow the memory, which detaches earlier views of it.
   const copy = (array: Float32Array | Uint32Array) => {
     const pointer = allocate(array.byteLength);
     new Uint8Array(memory.buffer, pointer, array.byteLength).set(new Uint8Array(array.buffer, array.byteOffset, array.byteLength));
     return pointer;
   };
   try {
-    for (const { positions, normals, index } of meshes) {
-      const [p, n, i] = [copy(positions), copy(normals), copy(index)];
-      const decl = allocate(call("xatlasMeshDecl_size"));
-      call("xatlasMeshDeclInit", decl);
-      // xatlas::MeshDecl, 4 bytes per field: positions, normals, uvs, indices, faceIgnore, faceMaterial,
-      // faceVertexCount, vertexCount, three strides in bytes, indexCount, indexOffset, faceCount, indexFormat
-      // (1: 32-bit).
-      // Allocations can grow the memory, which detaches earlier views of it.
-      new Int32Array(memory.buffer, decl, 15).set([p, n, 0, i, 0, 0, 0, positions.length / 3, 12, 12, 0, index.length, 0, 0, 1]);
-      const error = call("xatlasAddMesh", atlas, decl, meshes.length);
-      if (error !== 0) throw new Error(`@drawcall/mesh: xatlas could not unwrap a merged batch (error ${error})`);
-    }
-    call("xatlasComputeCharts", atlas, 0);
-    const options = allocate(call("xatlasPackOptions_size"));
-    call("xatlasPackOptionsInit", options);
-    // xatlas::PackOptions: padding in texels, texelsPerUnit, and a resolution of 0, for one atlas as large as the
-    // charts need at that density.
-    const view = new DataView(memory.buffer, options);
-    view.setInt32(4, mipmapped ? PADDING : 1, true);
-    view.setInt32(12, 0, true);
-    // blockAlign: charts start on 4x4 blocks, as block compression divides the map.
-    view.setUint8(17, mipmapped ? 1 : 0);
-    // rotateChartsToAxis off: a chart turned to its hull's axis, such as a wall's under a gable, puts the straight
-    // contact shadows along its bands askew to the texels, which staircases them.
-    view.setUint8(20, 0);
-    // The charts are cut once and packed again at a lower density while the map comes out too large, which stops
-    // working once the padding between them is most of the map.
-    let texelsPerUnit = density;
-    for (let previous = Infinity; ;) {
-      // Packing can grow the memory, which detaches earlier views of it.
-      new DataView(memory.buffer, options).setFloat32(8, texelsPerUnit, true);
-      call("xatlasPackCharts", atlas, options);
-      const size = { width: call("xatlasAtlas_getWidth", atlas), height: call("xatlasAtlas_getHeight", atlas) };
-      const scale = shrink(size);
-      if (scale === 1) break;
-      const side = Math.max(size.width, size.height);
-      if (side > 0.98 * previous)
-        throw new Error(
-          `@drawcall/mesh: the baked map's ${call("xatlasAtlas_getChartCount", atlas)} charts and their padding outgrow its largest size at any density`,
-        );
-      previous = side;
-      texelsPerUnit *= scale;
-    }
-    if (call("xatlasAtlas_getAtlasCount", atlas) !== 1) throw new Error("@drawcall/mesh: xatlas packed the merged mesh into more than one atlas");
-    let charts = 0;
-    const unwrapped = meshes.map((_, m): Unwrapped => {
-      const mesh = call("xatlasAtlas_getMesh", atlas, m);
-      const count = call("xatlasMesh_getVertexCount", mesh);
-      const vertices = call("xatlasMesh_getVertexArray", mesh);
-      const from = new Uint32Array(count),
-        uv = new Float32Array(count * 2),
-        chart = new Uint32Array(count);
-      for (let v = 0; v < count; v++) {
-        from[v] = call("xatlasVertex_getXref", vertices, v);
-        uv[2 * v] = call("xatlasVertex_getUV0", vertices, v);
-        uv[2 * v + 1] = call("xatlasVertex_getUV1", vertices, v);
-        chart[v] = charts + call("xatlasVertex_getChartIndex", vertices, v);
-      }
-      charts += call("xatlasMesh_getChartCount", mesh);
-      const index = new Uint32Array(memory.buffer, call("xatlasMesh_getIndexArray", mesh), call("xatlasMesh_getIndexCount", mesh)).slice();
-      return { from, uv, chart, index };
-    });
-    return { width: call("xatlasAtlas_getWidth", atlas), height: call("xatlasAtlas_getHeight", atlas), density: texelsPerUnit, meshes: unwrapped };
+    return use(atlas, allocate, copy);
   } finally {
     for (const pointer of freed) call("free", pointer);
     call("xatlasDestroy", atlas);

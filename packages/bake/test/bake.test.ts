@@ -57,7 +57,7 @@ if (!adapter) throw new Error("no WebGPU adapter");
 const device = await adapter.requestDevice();
 device.addEventListener("uncapturederror", (event) => console.log("GPUERR", event.error.message));
 /** AO at the default 25 texels a metre, in a scene in metres. */
-const AO: Baking = { unit: 1, density: 25, ao: true, emissive: false, resolution: 128 };
+const AO: Baking = { unit: 1, density: 25, ao: true, ground: null, emissive: false, resolution: 128 };
 /**
  * `batches` baked as `baking` says, with the lamps given, of materials `grey`, black by default, which bounce nothing,
  * so that AO is the share of the sky the geometry leaves open, and glowing as `emission` gives per material, by default
@@ -70,11 +70,12 @@ const bake = async (
     grey = 0,
     coverage = batches.map((): Float32Array | null => null),
     lights = [] as BakeInput["lights"],
+    portals = [] as BakeInput["portals"],
     emission = [0, 1, 2].map((): [number, number, number] => [0, 0, 0]),
   } = {},
 ) => {
   const albedo = [0, 1, 2].map((): [number, number, number] => [grey, grey, grey]);
-  const baked = await bakeWith({ batches, coverage, albedo, emission, lights }, device, baking);
+  const baked = await bakeWith({ batches, coverage, albedo, emission, lights, portals }, device, baking);
   if (!baked) throw new Error("nothing was baked");
   return baked;
 };
@@ -235,7 +236,7 @@ const room = (...inside: BatchData[]) => [
   ...inside,
 ];
 /** Light alone, at the default density. */
-const LIGHT: Baking = { unit: 1, density: 25, ao: false, emissive: false, resolution: 128 };
+const LIGHT: Baking = { unit: 1, density: 25, ao: false, ground: null, emissive: false, resolution: 128 };
 
 test("bakes AO as the share of a uniform sky's light reaching a room through its openings, directly and off its surfaces, and the way it leaves", async () => {
   /** AO's occlusion and bent direction at the floor's points (x, z) of `batches` of `grey` materials, 10 cm a texel. */
@@ -273,6 +274,38 @@ test("bakes AO as the share of a uniform sky's light reaching a room through its
   expect(leaving[1]).toBeCloseTo(2 / 3, 1);
 });
 
+test("bakes AO over an endless ground, which blocks the sky below the horizon and reflects the sky's light", async () => {
+  // A wall standing alone and a canopy over nothing, both 2 m, over a ground reflecting half the light.
+  const wall = batchOf(new PlaneGeometry(2, 2).translate(0, 1, 0), 0);
+  const canopy = batchOf(new PlaneGeometry(2, 2).rotateX(Math.PI / 2).translate(4, 3, 0), 1);
+  const baked = await bake([wall, canopy], { ...AO, ground: 0.5 });
+  const [standing, under] = baked.batches.map((batch) => [0, 1, 2, 3].map((channel) => valueAt(baked, batch, batch.index[0], 0, channel)));
+  // The wall sees the sky above the horizon, half its light, and the ground below, which reflects half of the whole
+  // sky's: 0.75 in all, leaving upward. The canopy sees the ground alone, its light leaving straight up.
+  expect(standing[0]).toBeCloseTo(0.75, 1);
+  expect(standing[2]).toBeGreaterThan(0.3);
+  expect(under[0]).toBeCloseTo(0.5, 1);
+  expect(under[2]).toBeCloseTo(2 / 3, 1);
+});
+
+test("bakes the same AO with rays aimed through sky portals, wherever they are", async () => {
+  /** AO's occlusion and bent direction at three of the floor's points of a room of `grey` materials, with `portals`. */
+  const ao = async (portals: BakeInput["portals"], grey: number) => {
+    const baked = await bake(room(), { ...AO, density: 10 }, { grey, portals });
+    return [
+      [0, 0],
+      [1.5, -1],
+      [2.7, 2.7],
+    ].flatMap(([x, z]) => [0, 1, 2, 3].map((channel) => valueAtPoint(baked, baked.batches[0], x, z, 0, channel)));
+  };
+  const skylight = { center: [0, 3, 0], u: [1, 0, 0], v: [0, 0, 1] };
+  // Over the skylight, a portal too large, and one over a wall, where no light comes in.
+  const portals = [[skylight], [{ ...skylight, u: [2, 0, 0], v: [0, 0, 2] }], [{ center: [0, 1.5, -3], u: [1, 0, 0], v: [0, 1, 0] }]];
+  // In a grey room, whose light comes in directly and off its surfaces.
+  const plain = await ao([], 0.5);
+  for (const aimed of portals) (await ao(aimed, 0.5)).forEach((value, k) => expect(Math.abs(value - plain[k])).toBeLessThan(k % 4 ? 0.05 : 0.008));
+});
+
 /** A 2 W/sr point light 1 m over the origin. */
 const lamp = { name: "lamp", position: [0, 1, 0], color: [2, 2, 2], distance: 0, decay: 2, direction: [0, 0, 0], cone: [-2, -1], size: null };
 
@@ -303,7 +336,11 @@ test("bakes what glows as area lights where asked, lighting what faces it", asyn
   ];
   // Not asked, it glows but bakes nothing.
   expect(
-    await bakeWith({ batches: [floor, panel], coverage: [null, null], albedo: emission.map(() => [0, 0, 0]), emission, lights: [] }, device, LIGHT),
+    await bakeWith(
+      { batches: [floor, panel], coverage: [null, null], albedo: emission.map(() => [0, 0, 0]), emission, lights: [], portals: [] },
+      device,
+      LIGHT,
+    ),
   ).toBeNull();
   const baked = await bake([floor, panel], { ...LIGHT, emissive: true }, { emission });
   const { batches } = baked;

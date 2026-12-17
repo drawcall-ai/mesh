@@ -17,6 +17,14 @@ export interface BakeOptions {
    */
   ao?: boolean;
   /**
+   * With `ao`, the reflectance, from 0 to 1, of an endless ground under the scene, which the sky's light that would
+   * leave below the horizon meets instead: a scene standing on the ground, such as a building, darkens toward it as
+   * the ground blocks the sky and is lit by what the ground reflects, however far the source's own ground reaches. The
+   * mean of the ground's linear colour channels, such as 0.15 for grass. Defaults to null, the sky all round, as for a
+   * ship in space.
+   */
+  ground?: number | null;
+  /**
    * Bake what glows as area lights: the opaque surfaces' emission lights the others, direct and bounced, into the light
    * map, such as screens and light strips without a lamp of their own. Leave it off where a lamp already gives what
    * glows its light, as a bulb in a glowing shade does. Defaults to false.
@@ -31,15 +39,17 @@ export type Baking = Required<BakeOptions>;
 
 /** A load's `bake` option, checked, as untyped callers may get it wrong, every default filled in. */
 export function bakingOf(bake: unknown = {}): Baking {
-  checked(bake, ["unit", "density", "ao", "emissive", "resolution"]);
-  const { unit = 1, density = 25, ao = false, emissive = false, resolution = 128 } = bake;
+  checked(bake, ["unit", "density", "ao", "ground", "emissive", "resolution"]);
+  const { unit = 1, density = 25, ao = false, ground = null, emissive = false, resolution = 128 } = bake;
   positive("bake.unit", unit, "metres per scene unit");
   positive("bake.density", density, "texels per metre");
   if (!(typeof resolution === "number" && Number.isInteger(Math.log2(resolution)) && resolution >= 16 && resolution <= 256))
     throw new Error(`@drawcall/mesh: bake.resolution must be a power of two from 16 to 256, got ${JSON.stringify(resolution)}`);
   flag("bake.ao", ao);
+  if (!(ground === null || (typeof ground === "number" && ground >= 0 && ground <= 1)))
+    throw new Error(`@drawcall/mesh: bake.ground must be a reflectance from 0 to 1 or null, got ${JSON.stringify(ground)}`);
   flag("bake.emissive", emissive);
-  return { unit, density, ao, emissive, resolution };
+  return { unit, density, ao, ground, emissive, resolution };
 }
 
 /** Fails on a `bake` option that is not an object of the options `names`. */

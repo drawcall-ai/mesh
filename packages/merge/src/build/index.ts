@@ -33,7 +33,7 @@ export type Bake = (input: BakeInput) => Promise<BakeOutput | null>;
  * which a `BlockEncoder` then compresses for the GPU that draws them.
  */
 export async function build(object: Object3D, renderer: WebGPURenderer, bake?: Bake): Promise<BuiltData> {
-  const { pieces, lights, probes } = sourceOf(object);
+  const { pieces, lights, portals, probes } = sourceOf(object);
   if (lights.length && !bake) throw new Error("@drawcall/mesh: the source has lights, which only a bake takes");
   if (!pieces.length) throw new Error("@drawcall/mesh: the source has no visible meshes");
   const table = new TableBuilder();
@@ -81,6 +81,7 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
         albedo: albedoOf(table.materials, images),
         emission: emissionOf(table.materials, images),
         lights,
+        portals,
       })
     : null;
   return {

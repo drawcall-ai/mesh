@@ -1,7 +1,7 @@
 name: Release
 
 # Every push to main is checked, then publishes @drawcall/mesh when its version is not on npm yet, and deploys the
-# examples to GitHub Pages. npm trusts this file by name: drawcall-ai/mesh, publish-package.yml, no environment.
+# house example to GitHub Pages. npm trusts this file by name: drawcall-ai/mesh, publish-package.yml, no environment.
 on:
   push:
     branches: [main]
@@ -60,15 +60,12 @@ jobs:
       - name: Install software GPU
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
       # Resolve from source on a clean runner, then download the prewarmed outputs anonymously.
-      - name: Build the examples
+      - name: Build the example
         env:
           DRAWCALL_CACHE_COMPUTE: "0"
         run: |
-          for example in house starship; do
-            test ! -d "examples/$example/public/_cache"
-            pnpm --filter @drawcall/mesh-example-$example exec vite build --base /mesh/$example/ --outDir "$RUNNER_TEMP/site/$example"
-          done
-          cp examples/index.html "$RUNNER_TEMP/site/"
+          test ! -d examples/house/public/_cache
+          pnpm --filter @drawcall/mesh-example-house exec vite build --base /mesh/ --outDir "$RUNNER_TEMP/site"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/site

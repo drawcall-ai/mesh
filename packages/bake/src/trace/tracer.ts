@@ -1,5 +1,5 @@
 import { bvhOf, DEPTH, type BVH } from "./bvh.ts";
-import type { LightData } from "@drawcall/merge";
+import type { LightData, PortalData } from "@drawcall/merge";
 import type { Occluders } from "./occluders.ts";
 
 /**
@@ -14,9 +14,9 @@ const PASS = 32;
  * on an Apple M2 Pro, so that a slower GPU's stay well within the seconds Windows lets one run.
  */
 const CHUNK = 1 << 16;
-/** Points per set of GPU buffers, which bounds the memory a trace takes. */
+/** Points per set of GPU buffers at most, which bounds the memory a trace takes; fewer as each point's sums fill a buffer. */
 const CALL = 1 << 20;
-/** The share of a point's rays meeting a back face first past which it lies inside a solid, hidden. */
+/** The share of the rays a point casts meeting a back face first past which it lies inside a solid, hidden. */
 const HIDDEN = 0.5;
 const WORKGROUP = 64;
 /**
@@ -26,12 +26,25 @@ const WORKGROUP = 64;
 const STRIDE = 16;
 /** Shadow rays per point toward the brightest light reaching it, in the lamp's ball; fainter lights cast fewer. */
 const SHADOWS = 16;
+/** The share of each point's rays that aim at the sky's portals, where it sees any. */
+const AIMED = 0.25;
+/** Shadow rays per portal by which a point tells how much of it it sees, toward the centres of its quarters. */
+const PROBES = 4;
+/**
+ * How much a point aims at a portal none of whose probes reach it, as a share of its aim at one it sees whole: rays
+ * still aim at every portal in view, so that the probes, missing a window seen through a gap, bias nothing.
+ */
+const HIDDEN_AIM = 1 / 16;
 
 const SHADER = /* wgsl */ `
 struct Params {
-  first: u32, count: u32, reach: f32, offset: f32, lights: u32, near: f32, rays: u32, contact: f32,
+  first: u32, count: u32, reach: f32, offset: f32, lights: u32, near: f32, rays: u32, enclosing: f32,
   // The pass's rays over the hemisphere and lights, each from the first to before the second, and whether it is the last.
   hemisphere: vec2u, lamps: vec2u, last: u32,
+  // The sky's portals, and how many of each point's rays, its last, aim through them; the endless ground's reflectance,
+  // negative without one; and the portals the pass probes, from the first to before the second, which a pass before
+  // the rays' does.
+  portals: u32, aimed: u32, ground: f32, probed: vec2u,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -39,20 +52,31 @@ struct Params {
 @group(0) @binding(1) var<storage, read> nodes: array<u32>;
 @group(0) @binding(2) var<storage, read> triangles: array<f32>;
 @group(0) @binding(3) var<storage, read> points: array<f32>;
-// Per point three vec4s, as AT describes, -1 in place of the open share inside a solid.
+// Per point four vec4s, as AT describes, -1 in place of the open share inside a solid.
 @group(0) @binding(4) var<storage, read_write> traced: array<vec4f>;
 // Per triangle in leaf order two vec4s: its diffuse colour and its coverage, and the radiance it emits; per light four
 // vec4s: position and distance, colour and decay, the way a spot light points and its outer cone's cosine (-2 for a
-// point light), its inner cone's and its size.
+// point light), its inner cone's and its size; then per sky portal three: its centre and area, and its half sides.
 @group(0) @binding(5) var<storage, read> shades: array<vec4f>;
 @group(0) @binding(6) var<storage, read> lights: array<vec4f>;
 // Per triangle in leaf order and side, front then back, two vec4s: the lamps' irradiance it gathered and its sky's;
 // and the directions its sky's light leaves for the sky, each weighted by the light.
 @group(0) @binding(7) var<storage, read> gathered: array<vec4f>;
-// Per point four vec4s of what its passes have traced so far: what it met glowing and its open rays, the lamps' light
-// bounced and the sky's from afar, the directions the sky's light left by and the sky's from near, and the lamps' direct
-// light and its rays that met a back face.
+// Per point six vec4s of what its passes have traced so far, each ray by its share: what it met glowing and its open
+// rays, the lamps' light bounced and the sky's direct, the directions that left by and the rays that met a back face,
+// uncounted, the lamps' direct light and the shares, the sky's light reflected and the directions it left by, and the
+// rays cast, uncounted; then per portal, four to a vec4, how much the point aims at it (see aim).
 @group(0) @binding(8) var<storage, read_write> sums: array<vec4f>;
+
+// Where point i's sums start.
+fn sumsOf(i: u32) -> u32 {
+  return i * (6u + (params.portals + 3u) / 4u);
+}
+
+// How much point i aims at portal k.
+fn aimOf(i: u32, k: u32) -> f32 {
+  return sums[sumsOf(i) + 6u + k / 4u][k % 4u];
+}
 
 fn vertex(t: u32, c: u32) -> vec3f {
   let i = 9u * t + 3u * c;
@@ -190,11 +214,68 @@ fn direct(p: vec3f, n: vec3f, ray: vec2u, near: f32, sum: vec3f) -> vec3f {
   return irradiance;
 }
 
-// Ray r of params.rays over the hemisphere around +z, cosine-weighted: stratified in radius, by a radical inverse in angle.
+// Ray r of the cosine-weighted rays, the first of params.rays, over the hemisphere around +z: stratified in radius, by
+// a radical inverse in angle.
 fn ray(r: u32) -> vec3f {
-  let u = (f32(r) + 0.5) / f32(params.rays);
+  let u = (f32(r) + 0.5) / f32(params.rays - params.aimed);
   let angle = f32(reverseBits(r)) * (6.283185307 / 4294967296.0);
   return vec3f(sqrt(u) * cos(angle), sqrt(u) * sin(angle), sqrt(1.0 - u));
+}
+
+// Sky portal k: its centre and area, and its half sides, which are square to each other.
+fn portal(k: u32) -> array<vec4f, 3> {
+  let at = 4u * params.lights + 3u * k;
+  return array<vec4f, 3>(lights[at], lights[at + 1u], lights[at + 2u]);
+}
+
+// How much a point at p of normal n aims at portal k: its solid angle, as its centre sees it, by the cosine there; by
+// the share of its quarters' centres the point sees, at least HIDDEN_AIM, so that it aims at the windows of its own room
+// rather than at those behind its walls.
+fn aim(k: u32, p: vec3f, n: vec3f, key: u32) -> f32 {
+  let q = portal(k);
+  let to = q[0].xyz - p;
+  let d2 = max(dot(to, to), 1e-8);
+  let toward = to * inverseSqrt(d2);
+  let solid = q[0].w * abs(dot(toward, normalize(cross(q[1].xyz, q[2].xyz)))) * max(dot(n, toward), 0.0) / d2;
+  if (solid <= 0.0) { return 0.0; }
+  var seen = 0.0;
+  for (var j = 0u; j < ${PROBES}u; j++) {
+    let corner = vec2f(f32(j & 1u), f32(j >> 1u)) - 0.5;
+    let at = q[0].xyz + corner.x * q[1].xyz + corner.y * q[2].xyz - p;
+    let far = length(at);
+    if (dot(at, n) <= 0.0) { continue; }
+    seen += select(0.0, 1.0, nearest(p, at / far, far * 0.999, vec2u(key, ${PROBES}u * k + j)).x > far * 0.999);
+  }
+  return solid * mix(${HIDDEN_AIM}, 1.0, seen / ${PROBES}.0);
+}
+
+// The density over directions from origin of the rays point i aims through the portals, of each by its aim out of
+// total: of the portals the line along direction crosses, the area each sees, by its distance.
+fn aimedDensity(origin: vec3f, direction: vec3f, i: u32, total: f32) -> f32 {
+  var density = 0.0;
+  for (var k = 0u; k < params.portals; k++) {
+    let q = portal(k);
+    let face = cross(q[1].xyz, q[2].xyz);
+    let facing = dot(direction, face);
+    if (abs(facing) < 1e-12) { continue; }
+    let t = dot(q[0].xyz - origin, face) / facing;
+    let h = origin + t * direction - q[0].xyz;
+    if (t <= 0.0 || abs(dot(h, q[1].xyz)) > dot(q[1].xyz, q[1].xyz) || abs(dot(h, q[2].xyz)) > dot(q[2].xyz, q[2].xyz)) { continue; }
+    density += aimOf(i, k) / total * t * t * length(face) / (q[0].w * abs(facing));
+  }
+  return density;
+}
+
+// The direction from origin to a point of a portal, picked by point i's aim out of total, at random by the hash bits.
+fn aimed(origin: vec3f, i: u32, total: f32, bits: vec3f) -> vec3f {
+  var left = bits.x * total;
+  var k = 0u;
+  for (; k + 1u < params.portals; k++) {
+    left -= aimOf(i, k);
+    if (left < 0.0) { break; }
+  }
+  let q = portal(k);
+  return normalize(q[0].xyz + (2.0 * bits.y - 1.0) * q[1].xyz + (2.0 * bits.z - 1.0) * q[2].xyz - origin);
 }
 
 // What the ray along direction from origin meets within its reach: nothing (0), a surface (1), with what it emits, the
@@ -223,9 +304,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // A point without a normal, such as a degenerate triangle's, which no ray meets, traces nothing: its rays' directions
   // would be NaN, which some GPUs let into every box of the BVH.
   if (dot(normal, normal) < 0.25) {
-    traced[3u * i] = vec4f(0.0, 0.0, 0.0, -1.0);
-    traced[3u * i + 1u] = vec4f(0.0);
-    traced[3u * i + 2u] = vec4f(0.0);
+    traced[4u * i] = vec4f(0.0, 0.0, 0.0, -1.0);
+    traced[4u * i + 1u] = vec4f(0.0);
+    traced[4u * i + 2u] = vec4f(0.0);
+    traced[4u * i + 3u] = vec4f(0.0);
     return;
   }
   let origin = vec3f(points[6u * i], points[6u * i + 1u], points[6u * i + 2u]) + params.offset * normal;
@@ -238,66 +320,106 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let y = cross(normal, x);
   let tangent = cos(angle) * x + sin(angle) * y;
   let frame = mat3x3f(tangent, cross(normal, tangent), normal);
-  // The sky's radiance is 1 / pi all round, so that each cosine-weighted ray leaving brings 1 / rays of its
-  // irradiance, and each meeting a surface what that surface reflects of the sky's light it gathered; and the
-  // directions the light finally leaves by, the ray's own or those the surface's light left by.
-  // Carried from the pass before, so that every sum adds its rays in the order one pass would.
-  var open = sums[4u * i].w;
-  var far = sums[4u * i + 1u].w;
-  var near = sums[4u * i + 2u].w;
-  var back = sums[4u * i + 3u].w;
-  var glow = sums[4u * i].xyz;
-  var bounced = sums[4u * i + 1u].xyz;
-  var leaving = sums[4u * i + 2u].xyz;
-  for (var r = params.hemisphere.x; r < params.hemisphere.y; r++) {
-    let direction = normalize(frame * ray(r));
-    let m = met(origin, direction, vec2u(i, r));
-    let sky = select(m.sky, 1.0, m.kind == 0u);
-    leaving += select(m.leaving, direction, m.kind == 0u);
-    let past = m.kind != 2u && m.distance > params.contact;
-    open += select(0.0, 1.0, past);
-    far += select(0.0, sky, past);
-    near += select(sky, 0.0, past);
-    back += select(0.0, 1.0, m.kind == 2u);
-    glow += m.glow;
-    bounced += m.light;
+  if (params.probed.y > params.probed.x) {
+    for (var k = params.probed.x; k < params.probed.y; k++) { sums[sumsOf(i) + 6u + k / 4u][k % 4u] = aim(k, origin, normal, i); }
+    return;
   }
-  let lit = direct(origin, normal, vec2u(i, 0u), params.near, sums[4u * i + 3u].xyz);
-  sums[4u * i] = vec4f(glow, open);
-  sums[4u * i + 1u] = vec4f(bounced, far);
-  sums[4u * i + 2u] = vec4f(leaving, near);
-  sums[4u * i + 3u] = vec4f(lit, back);
+  // The sky's radiance is 1 / pi all round, so that each ray leaving brings its share of the sky's irradiance, directly,
+  // and each meeting a surface its share of what that surface reflects of the sky's light it gathered; and the
+  // directions each light finally leaves by, the ray's own or those the surface's light left by. Carried from the pass
+  // before, so that every sum adds its rays in the order one pass would.
+  var glow = sums[sumsOf(i)].xyz;
+  var open = sums[sumsOf(i)].w;
+  var bounced = sums[sumsOf(i) + 1u].xyz;
+  var sky = sums[sumsOf(i) + 1u].w;
+  var leaving = sums[sumsOf(i) + 2u].xyz;
+  var back = sums[sumsOf(i) + 2u].w;
+  var casts = sums[sumsOf(i) + 5u].x;
+  var shares = sums[sumsOf(i) + 3u].w;
+  var reflected = sums[sumsOf(i) + 4u].w;
+  var reflectedLeaving = sums[sumsOf(i) + 4u].xyz;
+  // The sky through the portals is light as a lamp's is: the last params.aimed rays aim at it, each portal by how much
+  // of it the point sees, so that the few rays that would find a room's windows at random leave no noise. Every ray
+  // counts by its cosine over the density of both ways it could have been cast, cosine-weighted or aimed, as multiple
+  // importance sampling's balance heuristic has it: no ray outweighs a cosine-weighted one, however little the point
+  // aims at the portal it crosses, such as one its probes missed. Each ray's share, w, sums to 1 over the hemisphere.
+  var total = 0.0;
+  for (var k = 0u; k < params.portals; k++) { total += aimOf(i, k); }
+  let aiming = select(0.0, f32(params.aimed), total > 0.0);
+  let cosine = f32(params.rays - params.aimed);
+  // The aimed rays' portals and places on them spread evenly, along the R3 sequence, shifted at random per point.
+  let shift = vec3f(vec3u(hash(vec3u(i, 0u, 5u)), hash(vec3u(i, 0u, 6u)), hash(vec3u(i, 0u, 7u))) >> vec3u(8u)) / 16777216.0;
+  for (var r = params.hemisphere.x; r < params.hemisphere.y; r++) {
+    let toPortal = r >= params.rays - params.aimed;
+    if (toPortal && aiming == 0.0) { continue; }
+    let bits = fract(shift + f32(r - (params.rays - params.aimed)) * vec3f(0.8191725134, 0.6710436067, 0.5497004779));
+    let direction = select(normalize(frame * ray(r)), aimed(origin, i, total, bits), toPortal);
+    let facing = dot(direction, normal);
+    let density = select(0.0, aimedDensity(origin, direction, i, total), aiming > 0.0);
+    // An aimed ray that rounding puts just past its portal's edge counts as none.
+    if (facing <= 0.0 || (toPortal && density <= 0.0)) { continue; }
+    let w = facing / (cosine * facing + 3.141592654 * aiming * density);
+    let m = met(origin, direction, vec2u(i, r));
+    casts += 1.0;
+    back += select(0.0, 1.0, m.kind == 2u);
+    if (m.kind == 2u) { continue; }
+    // A ray leaving below the horizon meets the endless ground, where there is one, which reflects the whole open sky's
+    // light, its directions the cosine-weighted mean over open ground, straight up at 2/3.
+    let grounded = m.kind == 0u && params.ground >= 0.0 && direction.y < 0.0;
+    let leaves = m.kind == 0u && !grounded;
+    glow += w * m.glow;
+    open += select(0.0, w, m.distance > params.enclosing);
+    bounced += w * m.light;
+    sky += select(0.0, w, leaves);
+    leaving += select(vec3f(0.0), w * direction, leaves);
+    reflected += w * select(m.sky, params.ground, grounded);
+    reflectedLeaving += w * select(m.leaving, vec3f(0.0, params.ground * 2.0 / 3.0, 0.0), grounded);
+    shares += w;
+  }
+  let lit = direct(origin, normal, vec2u(i, 0u), params.near, sums[sumsOf(i) + 3u].xyz);
+  sums[sumsOf(i)] = vec4f(glow, open);
+  sums[sumsOf(i) + 1u] = vec4f(bounced, sky);
+  sums[sumsOf(i) + 2u] = vec4f(leaving, back);
+  sums[sumsOf(i) + 3u] = vec4f(lit, shares);
+  sums[sumsOf(i) + 4u] = vec4f(reflectedLeaving, reflected);
+  sums[sumsOf(i) + 5u] = vec4f(casts, 0.0, 0.0, 0.0);
   if (params.last == 0u) { return; }
-  let rays = f32(params.rays);
-  traced[3u * i] = vec4f(lit + glow / rays, select(open / rays, -1.0, back / rays >= ${HIDDEN}));
-  traced[3u * i + 1u] = vec4f(bounced / rays, far / rays);
-  traced[3u * i + 2u] = vec4f(near / rays, leaving / rays);
+  // Averaged over the rays that met no back face, by their shares.
+  let weight = max(shares, 1e-12);
+  traced[4u * i] = vec4f(lit + glow / weight, select(open / weight, -1.0, back >= ${HIDDEN} * max(casts, 1.0)));
+  traced[4u * i + 1u] = vec4f(bounced / weight, sky / weight);
+  traced[4u * i + 2u] = vec4f(leaving / weight, reflected / weight);
+  traced[4u * i + 3u] = vec4f(reflectedLeaving / weight, 0.0);
 }
 `;
 
 /**
  * Per point of a trace, what reaches it, at these offsets of its TRACED values: the direct irradiance of the lamps and
- * of what the occluders emit, red, green and blue, in three's units of a light's colour times its intensity, then the
- * share of its cosine-weighted rays that meet nothing nearer than the contact distance, NaN for a side inside a solid,
- * as most of its rays meet back faces first; the irradiance of that light bounced off the occluders' diffuse colours,
- * as many times as `gather` gathered it, then the irradiance of a uniform sky of
- * irradiance 1 those open rays bring, leaving or bounced off what they meet; the sky's irradiance the other rays
- * bring, bounced off what they meet nearer; and the sum of the directions the sky's light reaching the point left the
- * scene by, x, y and z, each weighted by its share of that irradiance.
+ * of what the occluders emit, red, green and blue, in three's units of a light's colour times its intensity; the share
+ * of its rays that meet nothing nearer than the enclosing distance, NaN for a side inside a solid, as most of its rays
+ * meet back faces first; the irradiance of that light bounced off the occluders' diffuse colours, as many times as
+ * `gather` gathered it; the irradiance of a uniform sky of irradiance 1 directly, and the sum of the directions it
+ * comes from, x, y and z, each weighted by its share of it; and the same of the sky's light bounced off what the rays
+ * meet, or the ground below the horizon (see `Tracing.ground`), the directions being those it left the scene by.
+ * Direct light varies sharply and bounced light slowly, as the lamps' does.
  */
-export const AT = { direct: 0, open: 3, bounced: 4, far: 7, near: 8, leaving: 9 } as const;
+export const AT = { direct: 0, open: 3, bounced: 4, sky: 7, leaving: 8, reflected: 11, reflectedLeaving: 12 } as const;
 /** Values per point of a trace (see AT). */
-export const TRACED = 12;
+export const TRACED = 16;
 
 /** How a `Tracer` traces, its distances in the scene's units. */
 export interface Tracing {
-  /** How far rays reach, as far as the occluders span, past which they leave for the sky. */
+  /** How far rays reach, as far as the occluders span, past which they leave for the sky, or the ground (see `ground`). */
   reach: number;
-  /** How near occluders cast contact shadows, which trace apart from farther light (see AT). */
-  contact: number;
+  /** The reflectance of an endless ground that rays leaving below the horizon meet, or null for the sky all round. */
+  ground: number | null;
+  /** How near surfaces around a lamp enclose it, which `open` counts its rays past (see AT). */
+  enclosing: number;
   /** How far off its surface a point traces, so as not to meet its own surface. */
   offset: number;
   lights: LightData[];
+  /** The sky's portals, which a share of each point's rays aim at, as at a lamp (see `AIMED`). */
+  portals: PortalData[];
   /** How far across a lamp is that has no size of its own, which softens its shadows. */
   lamp: number;
   /** Rays per point, by default. */
@@ -323,7 +445,7 @@ export class Tracer {
     { triangles, coverage, albedo, emission }: Occluders,
     private readonly tracing: Tracing,
   ) {
-    const { lights, lamp } = tracing;
+    const { lights, portals, lamp } = tracing;
     const { maxBufferSize, maxStorageBufferBindingSize } = device.limits;
     const [count, most] = [triangles.length / 9, Math.floor(Math.min(maxBufferSize, maxStorageBufferBindingSize) / (4 * STRIDE))];
     if (count > most)
@@ -339,7 +461,11 @@ export class Tracer {
       ...[...position, distance, ...color, decay],
       ...[...direction, cone[0], cone[1], size ?? lamp, 0, 0],
     ]);
-    const buffers = [bvh.nodes, bvh.triangles, shades, Float32Array.from(lit), new Float32Array(bvh.order.length * STRIDE)];
+    const portalled = portals.flatMap(({ center, u, v }) => {
+      const face = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      return [...center, 4 * Math.hypot(...face), ...u, 0, ...v, 0];
+    });
+    const buffers = [bvh.nodes, bvh.triangles, shades, Float32Array.from([...lit, ...portalled]), new Float32Array(bvh.order.length * STRIDE)];
     this.scene = buffers.map((data) => {
       // A binding of vec4s takes at least 16 bytes, so a scene without occluders or lights binds zeros.
       const buffer = device.createBuffer({ size: Math.max(16, data.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -392,8 +518,8 @@ export class Tracer {
         // The lamps' light, the sky's, and the directions it leaves by.
         const values = [
           ...[0, 1, 2].map((k) => traced[t + AT.direct + k] + traced[t + AT.bounced + k]),
-          traced[t + AT.far] + traced[t + AT.near],
-          ...[0, 1, 2].map((k) => traced[t + AT.leaving + k]),
+          traced[t + AT.sky] + traced[t + AT.reflected],
+          ...[0, 1, 2].map((k) => traced[t + AT.leaving + k] + traced[t + AT.reflectedLeaving + k]),
         ];
         values.forEach((value, k) => (gathered[8 * i + k] = value + (last ? (value - gathered[8 * i + k]) * rest[k] : 0)));
       });
@@ -408,10 +534,16 @@ export class Tracer {
   async trace(points: Float32Array, near = 0, rays = this.tracing.rays): Promise<Float32Array> {
     const count = points.length / 6;
     const out = new Float32Array(count * TRACED);
-    for (let first = 0; first < count; first += CALL)
-      out.set(await this.traceCall(points.slice(first * 6, Math.min(count, first + CALL) * 6), near, rays), first * TRACED);
+    const call = Math.min(CALL, Math.floor(this.device.limits.maxStorageBufferBindingSize / this.sumsBytes));
+    for (let first = 0; first < count; first += call)
+      out.set(await this.traceCall(points.slice(first * 6, Math.min(count, first + call) * 6), near, rays), first * TRACED);
     for (let i = AT.open; i < out.length; i += TRACED) if (out[i] < 0) out[i] = NaN;
     return out;
+  }
+
+  /** Bytes per point of the sums its passes carry (see the shader's sums). */
+  private get sumsBytes(): number {
+    return (6 + Math.ceil(this.tracing.portals.length / 4)) * 16;
   }
 
   /** What reaches each point of `points`, in one set of GPU buffers. */
@@ -423,9 +555,10 @@ export class Tracer {
     const input = device.createBuffer({ size: points.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const output = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     const read = device.createBuffer({ size: bytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-    const params = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const params = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     // Zeros, as WebGPU creates buffers, for the first pass to start from.
-    const sums = device.createBuffer({ size: count * 64, usage: GPUBufferUsage.STORAGE });
+    const portals = this.tracing.portals.length;
+    const sums = device.createBuffer({ size: count * this.sumsBytes, usage: GPUBufferUsage.STORAGE });
     try {
       device.queue.writeBuffer(input, 0, points);
       const [nodes, triangles, shades, lights, gathered] = this.scene;
@@ -438,19 +571,24 @@ export class Tracer {
       });
       const lamps = this.tracing.lights.length;
       const passes = Math.max(1, Math.ceil(rays / PASS), Math.ceil((lamps * SHADOWS) / PASS));
+      // Passes probing the portals first, as many shadow rays each as a pass of rays traces.
+      const probing = Math.ceil((portals * PROBES) / PASS);
       // A submission per pass of each chunk, each after its parameters, which the queue writes in order.
       for (let first = 0; first < count; first += CHUNK) {
         const chunk = Math.min(CHUNK, count - first);
-        const values = new ArrayBuffer(64);
+        const values = new ArrayBuffer(80);
         new Uint32Array(values, 0, 2).set([first, chunk]);
         new Float32Array(values, 8, 2).set([this.tracing.reach, this.tracing.offset]);
         new Uint32Array(values, 16, 1).set([lamps]);
         new Float32Array(values, 20, 1).set([near]);
         new Uint32Array(values, 24, 1).set([rays]);
-        new Float32Array(values, 28, 1).set([this.tracing.contact]);
-        for (let p = 0; p < passes; p++) {
-          const span = (total: number, each: number) => [Math.min(total, p * each), Math.min(total, (p + 1) * each)];
+        new Float32Array(values, 28, 1).set([this.tracing.enclosing]);
+        new Uint32Array(values, 52, 2).set([portals, portals ? Math.floor(rays * AIMED) : 0]);
+        new Float32Array(values, 60, 1).set([this.tracing.ground ?? -1]);
+        for (let p = -probing; p < passes; p++) {
+          const span = (total: number, each: number, at = p) => [Math.min(total, Math.max(at, 0) * each), Math.min(total, Math.max(at + 1, 0) * each)];
           new Uint32Array(values, 32, 5).set([...span(rays, PASS), ...span(lamps, PASS / SHADOWS), p === passes - 1 ? 1 : 0]);
+          new Uint32Array(values, 64, 2).set(p < 0 ? span(portals, PASS / PROBES, p + probing) : [0, 0]);
           device.queue.writeBuffer(params, 0, values);
           const encoder = device.createCommandEncoder();
           const pass = encoder.beginComputePass();

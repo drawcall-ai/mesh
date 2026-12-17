@@ -5,6 +5,7 @@ import type seedrandom from "seedrandom";
 import { pick } from "./params.ts";
 import { type Box, type FloorPlan, type Flight, type Room, SLAB, type Side } from "./floorplan.ts";
 import * as M from "./finishes.ts";
+import { SHADE } from "./lighting.ts";
 
 /**
  * Skirting, a ceiling lamp, curtains at every window and the furniture of the room's
@@ -14,9 +15,10 @@ import * as M from "./finishes.ts";
  */
 export function furnish(materials: Materials, parts: Parts, room: Room, plan: FloorPlan, r: seedrandom.PRNG): void {
   const b = room.box;
+  // Every room's ceiling light, the stairwell's under its top ceiling, as every room has its bulb (see ceilingLamp).
+  lamp(materials, parts, b);
   if (room.kind === "stairwell") return stairwell(materials, parts, room, plan, r);
   skirting(materials, parts, b, r);
-  lamp(materials, parts, b);
   if (room.kind !== "bath" && room.kind !== "attic") for (const w of room.windows) curtains(materials, parts, b, w, r);
   const wall = backWall(room);
   const place = (along: number, out: number) => wall.at(along, out);
@@ -145,7 +147,7 @@ function lamp(materials: Materials, parts: Parts, b: Box) {
   const x = (b.x0 + b.x1) / 2;
   const z = (b.z0 + b.z1) / 2;
   parts.add(M.gloss(materials), tint(new THREE.CylinderGeometry(0.004, 0.004, 0.5, 4).translate(x, b.y1 - 0.25, z), new THREE.Color("#222222")));
-  parts.add(M.shade(materials), new THREE.CylinderGeometry(0.06, 0.2, 0.18, 16, 1, true).translate(x, b.y1 - 0.58, z));
+  parts.add(M.shade(materials), new THREE.CylinderGeometry(SHADE.top, SHADE.bottom, SHADE.height, 16, 1, true).translate(x, b.y1 - SHADE.drop, z));
 }
 
 /** Two gathered panels beside a window, hung from a rail above it. */
