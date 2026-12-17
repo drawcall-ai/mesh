@@ -95,7 +95,10 @@ try {
   // The house and its garden in one load, lit by the scene's sky through its AO, its lamps baked into a light map, and a
   // reflection probe in each room.
   const started = performance.now();
-  const merged = await new CachedMeshLoader().loadAsync({ source: async () => (await import("./house.ts")).house({ merge: true }), bake: { ao: true } });
+  const merged = await new CachedMeshLoader().loadAsync({
+    source: async () => (await import("./house.ts")).house({ merge: true }),
+    bake: { ao: true, ground: 0.15 },
+  });
   const loaded = { merged: performance.now() - started, original: 0 };
   // The scene as it was, for comparison, loaded when first shown: its lamps live lights, without shadows.
   const original = new Group();

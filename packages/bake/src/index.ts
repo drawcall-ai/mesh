@@ -84,6 +84,7 @@ export async function bake({ batches, coverage, albedo, emission, lights, portal
   const glow = glowing ? emission : emission.map((): [number, number, number] => [0, 0, 0]);
   const tracer = new Tracer(device, occluders(opaque, opaqueCoverage, albedo, glow, span(GATHERED)), {
     reach: extent,
+    ground: baking.ground,
     enclosing: span(ENCLOSING),
     offset: OFFSET / baking.unit,
     lights,

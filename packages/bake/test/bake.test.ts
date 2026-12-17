@@ -57,7 +57,7 @@ if (!adapter) throw new Error("no WebGPU adapter");
 const device = await adapter.requestDevice();
 device.addEventListener("uncapturederror", (event) => console.log("GPUERR", event.error.message));
 /** AO at the default 25 texels a metre, in a scene in metres. */
-const AO: Baking = { unit: 1, density: 25, ao: true, emissive: false, resolution: 128 };
+const AO: Baking = { unit: 1, density: 25, ao: true, ground: null, emissive: false, resolution: 128 };
 /**
  * `batches` baked as `baking` says, with the lamps given, of materials `grey`, black by default, which bounce nothing,
  * so that AO is the share of the sky the geometry leaves open, and glowing as `emission` gives per material, by default
@@ -236,7 +236,7 @@ const room = (...inside: BatchData[]) => [
   ...inside,
 ];
 /** Light alone, at the default density. */
-const LIGHT: Baking = { unit: 1, density: 25, ao: false, emissive: false, resolution: 128 };
+const LIGHT: Baking = { unit: 1, density: 25, ao: false, ground: null, emissive: false, resolution: 128 };
 
 test("bakes AO as the share of a uniform sky's light reaching a room through its openings, directly and off its surfaces, and the way it leaves", async () => {
   /** AO's occlusion and bent direction at the floor's points (x, z) of `batches` of `grey` materials, 10 cm a texel. */
@@ -272,6 +272,20 @@ test("bakes AO as the share of a uniform sky's light reaching a room through its
   const [[open, ...leaving]] = await ao([batchOf(new PlaneGeometry(4, 4).rotateX(-Math.PI / 2), 0)], [[0, 0]]);
   expect(open).toBeCloseTo(1, 5);
   expect(leaving[1]).toBeCloseTo(2 / 3, 1);
+});
+
+test("bakes AO over an endless ground, which blocks the sky below the horizon and reflects the sky's light", async () => {
+  // A wall standing alone and a canopy over nothing, both 2 m, over a ground reflecting half the light.
+  const wall = batchOf(new PlaneGeometry(2, 2).translate(0, 1, 0), 0);
+  const canopy = batchOf(new PlaneGeometry(2, 2).rotateX(Math.PI / 2).translate(4, 3, 0), 1);
+  const baked = await bake([wall, canopy], { ...AO, ground: 0.5 });
+  const [standing, under] = baked.batches.map((batch) => [0, 1, 2, 3].map((channel) => valueAt(baked, batch, batch.index[0], 0, channel)));
+  // The wall sees the sky above the horizon, half its light, and the ground below, which reflects half of the whole
+  // sky's: 0.75 in all, leaving upward. The canopy sees the ground alone, its light leaving straight up.
+  expect(standing[0]).toBeCloseTo(0.75, 1);
+  expect(standing[2]).toBeGreaterThan(0.3);
+  expect(under[0]).toBeCloseTo(0.5, 1);
+  expect(under[2]).toBeCloseTo(2 / 3, 1);
 });
 
 test("bakes the same AO with rays aimed through sky portals, wherever they are", async () => {

@@ -41,9 +41,10 @@ struct Params {
   first: u32, count: u32, reach: f32, offset: f32, lights: u32, near: f32, rays: u32, enclosing: f32,
   // The pass's rays over the hemisphere and lights, each from the first to before the second, and whether it is the last.
   hemisphere: vec2u, lamps: vec2u, last: u32,
-  // The sky's portals, and how many of each point's rays, its last, aim through them; and the portals the pass probes,
-  // from the first to before the second, which a pass before the rays' does.
-  portals: u32, aimed: u32, probed: vec2u,
+  // The sky's portals, and how many of each point's rays, its last, aim through them; the endless ground's reflectance,
+  // negative without one; and the portals the pass probes, from the first to before the second, which a pass before
+  // the rays' does.
+  portals: u32, aimed: u32, ground: f32, probed: vec2u,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -362,14 +363,17 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     casts += 1.0;
     back += select(0.0, 1.0, m.kind == 2u);
     if (m.kind == 2u) { continue; }
-    let leaves = m.kind == 0u;
+    // A ray leaving below the horizon meets the endless ground, where there is one, which reflects the whole open sky's
+    // light, its directions the cosine-weighted mean over open ground, straight up at 2/3.
+    let grounded = m.kind == 0u && params.ground >= 0.0 && direction.y < 0.0;
+    let leaves = m.kind == 0u && !grounded;
     glow += w * m.glow;
     open += select(0.0, w, m.distance > params.enclosing);
     bounced += w * m.light;
     sky += select(0.0, w, leaves);
     leaving += select(vec3f(0.0), w * direction, leaves);
-    reflected += w * m.sky;
-    reflectedLeaving += w * m.leaving;
+    reflected += w * select(m.sky, params.ground, grounded);
+    reflectedLeaving += w * select(m.leaving, vec3f(0.0, params.ground * 2.0 / 3.0, 0.0), grounded);
     shares += w;
   }
   let lit = direct(origin, normal, vec2u(i, 0u), params.near, sums[sumsOf(i) + 3u].xyz);
@@ -396,8 +400,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
  * meet back faces first; the irradiance of that light bounced off the occluders' diffuse colours, as many times as
  * `gather` gathered it; the irradiance of a uniform sky of irradiance 1 directly, and the sum of the directions it
  * comes from, x, y and z, each weighted by its share of it; and the same of the sky's light bounced off what the rays
- * meet, the directions being those it left the scene by. Direct light varies sharply and bounced light slowly, as the
- * lamps' does.
+ * meet, or the ground below the horizon (see `Tracing.ground`), the directions being those it left the scene by.
+ * Direct light varies sharply and bounced light slowly, as the lamps' does.
  */
 export const AT = { direct: 0, open: 3, bounced: 4, sky: 7, leaving: 8, reflected: 11, reflectedLeaving: 12 } as const;
 /** Values per point of a trace (see AT). */
@@ -405,8 +409,10 @@ export const TRACED = 16;
 
 /** How a `Tracer` traces, its distances in the scene's units. */
 export interface Tracing {
-  /** How far rays reach, as far as the occluders span, past which they leave for the sky. */
+  /** How far rays reach, as far as the occluders span, past which they leave for the sky, or the ground (see `ground`). */
   reach: number;
+  /** The reflectance of an endless ground that rays leaving below the horizon meet, or null for the sky all round. */
+  ground: number | null;
   /** How near surfaces around a lamp enclose it, which `open` counts its rays past (see AT). */
   enclosing: number;
   /** How far off its surface a point traces, so as not to meet its own surface. */
@@ -578,6 +584,7 @@ export class Tracer {
         new Uint32Array(values, 24, 1).set([rays]);
         new Float32Array(values, 28, 1).set([this.tracing.enclosing]);
         new Uint32Array(values, 52, 2).set([portals, portals ? Math.floor(rays * AIMED) : 0]);
+        new Float32Array(values, 60, 1).set([this.tracing.ground ?? -1]);
         for (let p = -probing; p < passes; p++) {
           const span = (total: number, each: number, at = p) => [Math.min(total, Math.max(at, 0) * each), Math.min(total, Math.max(at + 1, 0) * each)];
           new Uint32Array(values, 32, 5).set([...span(rays, PASS), ...span(lamps, PASS / SHADOWS), p === passes - 1 ? 1 : 0]);
