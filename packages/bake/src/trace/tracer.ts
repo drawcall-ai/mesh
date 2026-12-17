@@ -2,8 +2,18 @@ import { bvhOf, DEPTH, type BVH } from "./bvh.ts";
 import type { LightData } from "@drawcall/merge";
 import type { Occluders } from "./occluders.ts";
 
-/** Points per dispatch, so that no single dispatch runs long enough for a GPU watchdog to reset the device. */
-const CHUNK = 1 << 13;
+/**
+ * Rays per point a pass traces over the hemisphere, and as many again toward lamps: a point's rays, hundreds, take
+ * passes enough that no workgroup runs for long. macOS resets the device once workgroups that run for about a tenth of a
+ * second fill the GPU, keeping the display from it, however briefly each dispatch or command buffer runs; workgroups
+ * that end soon let it in between them.
+ */
+const PASS = 32;
+/**
+ * Points per dispatch: enough workgroups to fill a large GPU, whose passes each run a few hundred milliseconds at most
+ * on an Apple M2 Pro, so that a slower GPU's stay well within the seconds Windows lets one run.
+ */
+const CHUNK = 1 << 16;
 /** Points per set of GPU buffers, which bounds the memory a trace takes. */
 const CALL = 1 << 20;
 /** The share of a point's rays meeting a back face first past which it lies inside a solid, hidden. */
@@ -18,7 +28,11 @@ const STRIDE = 16;
 const SHADOWS = 16;
 
 const SHADER = /* wgsl */ `
-struct Params { first: u32, count: u32, reach: f32, offset: f32, lights: u32, near: f32, rays: u32, contact: f32 }
+struct Params {
+  first: u32, count: u32, reach: f32, offset: f32, lights: u32, near: f32, rays: u32, contact: f32,
+  // The pass's rays over the hemisphere and lights, each from the first to before the second, and whether it is the last.
+  hemisphere: vec2u, lamps: vec2u, last: u32,
+}
 
 @group(0) @binding(0) var<uniform> params: Params;
 // Per node of the BVH eight words, as BVH describes.
@@ -35,6 +49,10 @@ struct Params { first: u32, count: u32, reach: f32, offset: f32, lights: u32, ne
 // Per triangle in leaf order and side, front then back, two vec4s: the lamps' irradiance it gathered and its sky's;
 // and the directions its sky's light leaves for the sky, each weighted by the light.
 @group(0) @binding(7) var<storage, read> gathered: array<vec4f>;
+// Per point four vec4s of what its passes have traced so far: what it met glowing and its open rays, the lamps' light
+// bounced and the sky's from afar, the directions the sky's light left by and the sky's from near, and the lamps' direct
+// light and its rays that met a back face.
+@group(0) @binding(8) var<storage, read_write> sums: array<vec4f>;
 
 fn vertex(t: u32, c: u32) -> vec3f {
   let i = 9u * t + 3u * c;
@@ -138,8 +156,9 @@ fn reaching(l: u32, p: vec3f, n: vec3f, near: f32) -> vec3f {
   return color.rgb * falloff;
 }
 
-// The irradiance of the lights at point p of normal n where nothing comes between, none counted nearer than near.
-fn direct(p: vec3f, n: vec3f, ray: vec2u, near: f32) -> vec3f {
+// The irradiance of the pass's lights at point p of normal n where nothing comes between, none counted nearer than
+// near, added to sum.
+fn direct(p: vec3f, n: vec3f, ray: vec2u, near: f32, sum: vec3f) -> vec3f {
   // Each light casts shadow rays by how much of the brightest's light it gives, as the square root, of SHADOWS for
   // the brightest down to one: so few rays leave a faint light's shadows noisy by a share of the point's light too
   // small to see, and every light still casts its shadows, at no distance cut off.
@@ -148,8 +167,8 @@ fn direct(p: vec3f, n: vec3f, ray: vec2u, near: f32) -> vec3f {
     let light = reaching(l, p, n, near);
     brightest = max(brightest, max(light.r, max(light.g, light.b)));
   }
-  var irradiance = vec3f(0.0);
-  for (var l = 0u; l < params.lights; l++) {
+  var irradiance = sum;
+  for (var l = params.lamps.x; l < params.lamps.y; l++) {
     let light = reaching(l, p, n, near);
     let strength = max(light.r, max(light.g, light.b));
     if (strength <= 0.0) { continue; }
@@ -222,14 +241,15 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // The sky's radiance is 1 / pi all round, so that each cosine-weighted ray leaving brings 1 / rays of its
   // irradiance, and each meeting a surface what that surface reflects of the sky's light it gathered; and the
   // directions the light finally leaves by, the ray's own or those the surface's light left by.
-  var open = 0.0;
-  var far = 0.0;
-  var near = 0.0;
-  var back = 0.0;
-  var glow = vec3f(0.0);
-  var bounced = vec3f(0.0);
-  var leaving = vec3f(0.0);
-  for (var r = 0u; r < params.rays; r++) {
+  // Carried from the pass before, so that every sum adds its rays in the order one pass would.
+  var open = sums[4u * i].w;
+  var far = sums[4u * i + 1u].w;
+  var near = sums[4u * i + 2u].w;
+  var back = sums[4u * i + 3u].w;
+  var glow = sums[4u * i].xyz;
+  var bounced = sums[4u * i + 1u].xyz;
+  var leaving = sums[4u * i + 2u].xyz;
+  for (var r = params.hemisphere.x; r < params.hemisphere.y; r++) {
     let direction = normalize(frame * ray(r));
     let m = met(origin, direction, vec2u(i, r));
     let sky = select(m.sky, 1.0, m.kind == 0u);
@@ -242,8 +262,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     glow += m.glow;
     bounced += m.light;
   }
+  let lit = direct(origin, normal, vec2u(i, 0u), params.near, sums[4u * i + 3u].xyz);
+  sums[4u * i] = vec4f(glow, open);
+  sums[4u * i + 1u] = vec4f(bounced, far);
+  sums[4u * i + 2u] = vec4f(leaving, near);
+  sums[4u * i + 3u] = vec4f(lit, back);
+  if (params.last == 0u) { return; }
   let rays = f32(params.rays);
-  traced[3u * i] = vec4f(direct(origin, normal, vec2u(i, 0u), params.near) + glow / rays, select(open / rays, -1.0, back / rays >= ${HIDDEN}));
+  traced[3u * i] = vec4f(lit + glow / rays, select(open / rays, -1.0, back / rays >= ${HIDDEN}));
   traced[3u * i + 1u] = vec4f(bounced / rays, far / rays);
   traced[3u * i + 2u] = vec4f(near / rays, leaving / rays);
 }
@@ -398,42 +424,50 @@ export class Tracer {
     const output = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     const read = device.createBuffer({ size: bytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     const params = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    // Zeros, as WebGPU creates buffers, for the first pass to start from.
+    const sums = device.createBuffer({ size: count * 64, usage: GPUBufferUsage.STORAGE });
     try {
       device.queue.writeBuffer(input, 0, points);
       const [nodes, triangles, shades, lights, gathered] = this.scene;
       const group = device.createBindGroup({
         layout: this.pipeline.getBindGroupLayout(0),
-        entries: [params, nodes, triangles, input, output, shades, lights, gathered].map((buffer, binding) => ({
+        entries: [params, nodes, triangles, input, output, shades, lights, gathered, sums].map((buffer, binding) => ({
           binding,
           resource: { buffer },
         })),
       });
-      // A submission per chunk, each after its parameters, which the queue writes in order.
+      const lamps = this.tracing.lights.length;
+      const passes = Math.max(1, Math.ceil(rays / PASS), Math.ceil((lamps * SHADOWS) / PASS));
+      // A submission per pass of each chunk, each after its parameters, which the queue writes in order.
       for (let first = 0; first < count; first += CHUNK) {
         const chunk = Math.min(CHUNK, count - first);
         const values = new ArrayBuffer(64);
         new Uint32Array(values, 0, 2).set([first, chunk]);
         new Float32Array(values, 8, 2).set([this.tracing.reach, this.tracing.offset]);
-        new Uint32Array(values, 16, 1).set([this.tracing.lights.length]);
+        new Uint32Array(values, 16, 1).set([lamps]);
         new Float32Array(values, 20, 1).set([near]);
         new Uint32Array(values, 24, 1).set([rays]);
         new Float32Array(values, 28, 1).set([this.tracing.contact]);
-        device.queue.writeBuffer(params, 0, values);
-        const encoder = device.createCommandEncoder();
-        const pass = encoder.beginComputePass();
-        pass.setPipeline(this.pipeline);
-        pass.setBindGroup(0, group);
-        pass.dispatchWorkgroups(Math.ceil(chunk / WORKGROUP));
-        pass.end();
-        if (first + chunk >= count) encoder.copyBufferToBuffer(output, 0, read, 0, bytes);
-        device.queue.submit([encoder.finish()]);
-        // Metal can coalesce queued submissions into a single command buffer and trip its watchdog.
-        await device.queue.onSubmittedWorkDone();
+        for (let p = 0; p < passes; p++) {
+          const span = (total: number, each: number) => [Math.min(total, p * each), Math.min(total, (p + 1) * each)];
+          new Uint32Array(values, 32, 5).set([...span(rays, PASS), ...span(lamps, PASS / SHADOWS), p === passes - 1 ? 1 : 0]);
+          device.queue.writeBuffer(params, 0, values);
+          const encoder = device.createCommandEncoder();
+          const pass = encoder.beginComputePass();
+          pass.setPipeline(this.pipeline);
+          pass.setBindGroup(0, group);
+          pass.dispatchWorkgroups(Math.ceil(chunk / WORKGROUP));
+          pass.end();
+          device.queue.submit([encoder.finish()]);
+        }
       }
+      const encoder = device.createCommandEncoder();
+      encoder.copyBufferToBuffer(output, 0, read, 0, bytes);
+      device.queue.submit([encoder.finish()]);
       await read.mapAsync(GPUMapMode.READ);
       return new Float32Array(read.getMappedRange().slice(0));
     } finally {
-      for (const buffer of [input, output, read, params]) buffer.destroy();
+      for (const buffer of [input, output, read, params, sums]) buffer.destroy();
     }
   }
 
