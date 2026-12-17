@@ -3,6 +3,7 @@ import {
   InstancedMesh,
   LOD,
   Line,
+  Matrix3,
   Matrix4,
   Mesh,
   Points,
@@ -15,7 +16,8 @@ import {
   Vector3,
   type Object3D,
 } from "three/webgpu";
-import type { LightData, Probes } from "../data.ts";
+import type { LightData, PortalData, Probes } from "../data.ts";
+import type { SkyPortal } from "../portals.ts";
 import type { ReflectionProbe } from "../probes.ts";
 
 /** One drawn range of a source mesh: a geometry group, or the whole geometry, with its material and placement. */
@@ -37,21 +39,23 @@ export interface Piece {
  */
 const INSTANCED = 1_000_000;
 
-/** What a source holds: its visible meshes as pieces, and what bakes, its lamps and its reflection probes. */
+/** What a source holds: its visible meshes as pieces, and what bakes, its lamps, its sky portals and its reflection probes. */
 export interface Source {
   pieces: Piece[];
   lights: LightData[];
+  portals: PortalData[];
   probes: Omit<Probes, "faces">;
 }
 
 /**
  * The visible meshes of `object` as pieces in world space, instanced meshes giving a piece per instance and range; its
- * point and spot lights and its reflection probes, to bake.
+ * point and spot lights, its sky portals and its reflection probes, to bake.
  */
 export function sourceOf(object: Object3D): Source {
   object.updateWorldMatrix(true, true);
   const pieces: Piece[] = [];
   const lights: LightData[] = [];
+  const portals: PortalData[] = [];
   const probes: Omit<Probes, "faces"> = { boxes: [], positions: [] };
   let instanced = 0;
   object.traverseVisible((node) => {
@@ -60,6 +64,7 @@ export function sourceOf(object: Object3D): Source {
       throw new Error(`@drawcall/mesh: "${name}" is a ${node.type}; only meshes merge`);
     if (node instanceof LOD) throw new Error(`@drawcall/mesh: "${name}" is a LOD, whose levels would all merge; add the level to draw`);
     if (node instanceof PointLight || node instanceof SpotLight) return void lights.push(lightOf(node));
+    if (isPortal(node)) return void portals.push(portalOf(node));
     if (isProbe(node)) {
       if (node.box.isEmpty()) throw new Error(`@drawcall/mesh: reflection probe "${name}" has an empty box`);
       const parent = node.parent?.matrixWorld ?? new Matrix4();
@@ -115,7 +120,18 @@ export function sourceOf(object: Object3D): Source {
     console.warn(
       `@drawcall/mesh: instanced meshes expand to ${Math.round(instanced).toLocaleString("en-US")} triangles in the merged mesh; keep large sets of instances as instanced meshes beside it`,
     );
-  return { pieces, lights, probes };
+  return { pieces, lights, portals, probes };
+}
+
+/** `portal`'s rectangle in world space, which fails on one without area. */
+function portalOf(portal: SkyPortal): PortalData {
+  const center = new Vector3().setFromMatrixPosition(portal.matrixWorld);
+  const linear = new Matrix3().setFromMatrix4(portal.matrixWorld);
+  const u = new Vector3(portal.width / 2, 0, 0).applyMatrix3(linear);
+  const v = new Vector3(0, portal.height / 2, 0).applyMatrix3(linear);
+  if (!(u.clone().cross(v).lengthSq() > 0))
+    throw new Error(`@drawcall/mesh: sky portal "${portal.name || portal.uuid}" has no area; give it a width and height`);
+  return { center: center.toArray(), u: u.toArray(), v: v.toArray() };
 }
 
 /** `light` in world space, as a bake traces it, its size, if any, its `userData.size`. */
@@ -142,6 +158,9 @@ function lightOf(light: PointLight | SpotLight): LightData {
 
 /** The first index (or vertex) of each of `piece`'s triangles. */
 export const trianglesOf = ({ start, count }: Piece): number[] => Array.from({ length: Math.floor(count / 3) }, (_, t) => start + 3 * t);
+
+/** Whether `node` is a sky portal, of whichever copy of this package the source imported it from. */
+const isPortal = (node: Object3D): node is SkyPortal => Reflect.get(node, "isSkyPortal") === true;
 
 /** Whether `node` is a reflection probe, of whichever copy of this package the source imported it from. */
 const isProbe = (node: Object3D): node is ReflectionProbe => Reflect.get(node, "isReflectionProbe") === true;

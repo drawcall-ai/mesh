@@ -1,4 +1,5 @@
 import type { BatchData } from "@drawcall/merge";
+import { surfacesOf } from "./surfaces.ts";
 
 /** Rings of hidden vertices around known ones that take the mean of their known neighbours, each an edge further. */
 const REACH = 4;
@@ -7,8 +8,8 @@ const REACH = 4;
  * Per batch with triangles `valued` gives, `channels` values per vertex of its front, and of its back where `twoSided`
  * gives, -1 for the vertices of other triangles: alike on every vertex of one position, normal and side across the
  * batches, as models split them on their uv seams, what `sample` gives that point and normal, as x, y, z, nx, ny, nz
- * each, or turned around for a back, then averaged with its neighbours, which evens out the noise of rays pointing
- * different ways. Vertices `sample` gives NaN, as inside a solid, take the mean of their known neighbours instead,
+ * each, or turned around for a back, on its surface (see `surfacesOf`), then averaged with its neighbours, which evens
+ * out the noise of rays pointing different ways. Vertices `sample` gives NaN, as inside a solid, take the mean of their known neighbours instead,
  * spreading a few edges, so that a model sunk into the ground carries the values of its visible part down to the
  * ground; those no known neighbour reaches, wholly inside, are 1.
  */
@@ -17,25 +18,35 @@ export async function vertexValues(
   valued: Uint8Array[],
   twoSided: boolean[],
   channels: number,
-  sample: (points: Float32Array) => Promise<Float32Array>,
+  sample: (points: Float32Array, surfaces: Uint32Array) => Promise<Float32Array>,
 ): Promise<{ front: Float32Array | null; back: Float32Array | null }[]> {
   const { of, first } = weldOf(batches, valued);
   const graph = graphOf(batches, valued, of, first.length);
+  const surface = new Uint32Array(first.length);
+  surfacesOf(batches).forEach((surfaces, b) => {
+    const { index } = batches[b];
+    for (let t = 0; t < index.length / 3; t++) {
+      if (!valued[b][t]) continue;
+      for (let c = 0; c < 3; c++) surface[of[b][index[3 * t + c]]] = surfaces[t];
+    }
+  });
   // Per side, a point per weld, the back's for the welds of a double-sided batch.
   const backed = new Uint8Array(first.length);
   batches.forEach((_, b) => twoSided[b] && of[b].forEach((w) => w >= 0 && (backed[w] = 1)));
   const sides = [0, 1].map((side) => {
     const points: number[] = [];
+    const surfaces: number[] = [];
     const slots = Array.from(first, ([b, v], w) => {
       if (side && !backed[w]) return -1;
+      surfaces.push(surface[w]);
       const { position: p, normal: n } = batches[b];
       const length = (side ? -1 : 1) * (Math.hypot(n[3 * v], n[3 * v + 1], n[3 * v + 2]) || 1);
       points.push(p[3 * v], p[3 * v + 1], p[3 * v + 2], n[3 * v] / length, n[3 * v + 1] / length, n[3 * v + 2] / length);
       return points.length / 6 - 1;
     });
-    return { points, slots };
+    return { points, surfaces, slots };
   });
-  const values = await sample(Float32Array.from([...sides[0].points, ...sides[1].points]));
+  const values = await sample(Float32Array.from([...sides[0].points, ...sides[1].points]), Uint32Array.from([...sides[0].surfaces, ...sides[1].surfaces]));
   const [front, back] = sides.map(({ slots }, side) => {
     const offset = side ? sides[0].points.length / 6 : 0;
     const out = new Float32Array(first.length * channels);

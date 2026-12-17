@@ -47,13 +47,16 @@ export async function house({ merge }: { merge: boolean }): Promise<Group> {
 /** Where the porch light's lamp is: on the front wall beside the door, just in front of its lantern. */
 export const PORCH = new Vector3(0.85, 2.45, 4.78);
 
+/** The porch light's lantern, a glowing box on the front wall: its middle and its size. */
+export const LANTERN = { center: new Vector3(PORCH.x, PORCH.y, PORCH.z - 0.13), size: new Vector3(0.14, 0.24, 0.1) };
+
 /** A lantern on the front wall beside the door, glowing, and its lamp just in front of it. */
 function porchLight(): Group {
   const lantern = new Mesh(
-    new BoxGeometry(0.14, 0.24, 0.1),
+    new BoxGeometry(LANTERN.size.x, LANTERN.size.y, LANTERN.size.z),
     new MeshStandardMaterial({ name: "lantern", color: "#efe8d8", emissive: LAMP, emissiveIntensity: (850 * SKY) / 10_000 }),
   );
-  lantern.position.set(PORCH.x, PORCH.y, PORCH.z - 0.13);
+  lantern.position.copy(LANTERN.center);
   const lamp = bulb();
   lamp.position.copy(PORCH);
   return new Group().add(lantern, lamp);

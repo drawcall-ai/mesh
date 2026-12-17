@@ -1,4 +1,5 @@
 import * as THREE from "three/webgpu";
+import { SkyPortal } from "@drawcall/mesh";
 import { box, Parts } from "./geometry.ts";
 import seedrandom from "seedrandom";
 import * as M from "./materials.ts";
@@ -24,6 +25,13 @@ export function exterior(materials: M.Materials, p: HouseParams): THREE.Group {
   const house = parts.build("house");
   // sunlight falls through the windows into the rooms
   for (const mesh of house.children) if (mesh instanceof THREE.Mesh && mesh.material === M.glass(materials)) mesh.castShadow = false;
+  // the rooms' daylight comes in by the windows and the door, which the bake aims its AO's rays through
+  for (const f of facades(p))
+    for (const o of f.door ? [...f.windows, f.door] : f.windows) {
+      const portal = new SkyPortal(o.w, o.h);
+      portal.applyMatrix4(new THREE.Matrix4().makeTranslation(o.x, o.y + o.h / 2, 0).premultiply(f.frame));
+      house.add(portal);
+    }
   return house;
 }
 

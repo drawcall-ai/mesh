@@ -5,6 +5,7 @@ import {
   CircleGeometry,
   Color,
   DirectRenderPipeline,
+  FrontSide,
   Group,
   HalfFloatType,
   MathUtils,
@@ -23,9 +24,9 @@ import {
 } from "three/webgpu";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { box3, floorPlan } from "./model/floorplan.ts";
-import { LAMP, ceilingLamp } from "./model/lighting.ts";
+import { LAMP, SHADE, shadeOpening } from "./model/lighting.ts";
 import { houseParams } from "./model/params.ts";
-import { LAWN, PORCH, house, weather } from "./house.ts";
+import { LANTERN, LAWN, house, weather } from "./house.ts";
 import { Daylight } from "./sky.ts";
 
 const $ = (id: string) => {
@@ -63,7 +64,7 @@ const places = {
   },
 };
 type Place = keyof typeof places;
-type View = "merged" | "original" | "baked";
+type View = "merged" | "original" | "baked" | "ao";
 
 /**
  * A photograph's exposure for `light`: brighter for dimmer light, short of fully, as an eye adapts, so that dusk and
@@ -73,14 +74,14 @@ const luma = ({ r, g, b }: Color) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 const exposureFor = (light: Color) => 1.9 / luma(light) ** 0.7;
 /**
  * The light in a room as a photograph meters it, a quarter of it, to expose a room brighter than the garden: of the
- * share of the sky its windows let in through its AO, 5 %, and of its lamps'. The original's rooms take the whole sky,
- * as nothing shades them.
+ * share of the sky its windows let in through its AO, 5 %, and of its lamps', which the AO alone leaves out. The
+ * original's rooms take the whole sky, as nothing shades them.
  */
 const roomLight = (sky: Color, view: View) =>
   sky
     .clone()
     .multiplyScalar(view === "original" ? 1 : 0.0125)
-    .add(new Color(LAMP).multiplyScalar(0.0025));
+    .add(new Color(LAMP).multiplyScalar(view === "ao" ? 0 : 0.0025));
 
 try {
   const renderer = new WebGPURenderer({ canvas, antialias: true, device: await bindlessDevice({ xrCompatible: true }) });
@@ -102,13 +103,22 @@ try {
   const fields = new Mesh(new CircleGeometry(400, 64).rotateX(-Math.PI / 2), new MeshStandardMaterial({ color: LAWN, roughness: 1 }));
   fields.position.y = -0.02;
   fields.receiveShadow = true;
-  // The lamps' halos, the porch light's and the ceiling lamps' seen through the windows, in place of bloom.
-  const bulbs = [PORCH, ...rooms.map(({ box }) => ceilingLamp(box).position)];
-  const halos = new Halos(bulbs.length);
-  bulbs.forEach((at, i) => {
-    halos.setPointAt(i, at, i === 0 ? 0.6 : 0.35, 0.04);
+  // The halos of what the lamps light, in place of bloom: the open bottom of each ceiling light's shade, which glows
+  // where the bulb inside is seen through it and thins away edge on, so the shade hides its bulb, and the porch
+  // lantern's front.
+  const halos = new Halos(rooms.length + 1);
+  // Each halo here lies in an opening that glows to one side, the side its width and height turn toward: seen from
+  // behind, through the shade above an opening, it would show, as halos are pulled toward the camera past what is
+  // nearer than their radius.
+  for (const material of [halos.material].flat()) material.side = FrontSide;
+  const across = Math.SQRT2 * SHADE.bottom;
+  rooms.forEach(({ box }, i) => {
+    halos.setRectAt(i, shadeOpening(box), new Vector3(across, 0, 0), new Vector3(0, 0, across), 0.25);
     halos.setColorAt(i, new Color(LAMP).multiplyScalar(0.02));
   });
+  const front = LANTERN.center.clone().setZ(LANTERN.center.z + LANTERN.size.z / 2);
+  halos.setRectAt(rooms.length, front, new Vector3(LANTERN.size.x, 0, 0), new Vector3(0, LANTERN.size.y, 0), 0.4);
+  halos.setColorAt(rooms.length, new Color(LAMP).multiplyScalar(0.02));
   scene.add(original, merged, fields, halos);
   const daylight = new Daylight(scene, renderer);
   /** The sky's irradiance, which the baked view lights its AO by. */
@@ -126,9 +136,9 @@ try {
     });
     return vec4(tint, 1);
   })();
-  // Each merged draw, with a material showing what was baked alone, as a light grey surface shows it: the lamps' light
-  // and the sky's through the AO.
-  const draws: { mesh: Mesh; material: MergedMaterial; baked: MeshBasicNodeMaterial }[] = [];
+  // Each merged draw, with materials showing what was baked alone, as a light grey surface shows it: the lamps' light
+  // and the sky's through the AO, and the sky's through the AO alone.
+  const draws: { mesh: Mesh; material: MergedMaterial; baked: MeshBasicNodeMaterial; ao: MeshBasicNodeMaterial }[] = [];
   const { occlusion, irradiance: lamps } = merged;
   if (!occlusion || !lamps) throw new Error("the house loaded without baking");
   merged.traverse((mesh) => {
@@ -138,7 +148,10 @@ try {
     const baked = new MeshBasicNodeMaterial({ side: material.side });
     baked.colorNode = vec4(lamps.add(occlusion.mul(sky)).mul(0.6 / Math.PI), material.colorNode.w);
     baked.alphaTestNode = material.alphaTestNode;
-    draws.push({ mesh, material, baked });
+    const ao = new MeshBasicNodeMaterial({ side: material.side });
+    ao.colorNode = vec4(vec3(occlusion.mul(sky).mul(0.6 / Math.PI)), material.colorNode.w);
+    ao.alphaTestNode = material.alphaTestNode;
+    draws.push({ mesh, material, baked, ao });
   });
 
   // A photograph of the scene in one pass, exposed for where the camera is and tone mapped in each material's shader,
@@ -155,7 +168,8 @@ try {
   /** The exposures for the garden's light and a room's, at the hour and for the view shown. */
   const exposures = { outside: 1, inside: 1 };
   const meter = () => {
-    exposures.outside = exposureFor(daylight.sky.clone().add(daylight.sunlight));
+    // The AO alone shows the sky's light without the sun's.
+    exposures.outside = exposureFor(view === "ao" ? daylight.sky : daylight.sky.clone().add(daylight.sunlight));
     exposures.inside = exposureFor(roomLight(daylight.sky, view));
   };
   /** Expose for the light at `at`: a room's inside it, the garden's outside, eased over the 40 cm of its walls. */
@@ -170,8 +184,8 @@ try {
     original.visible = view === "original";
     merged.visible = !original.visible;
     // The measurements leave out the fields, which both views share.
-    fields.visible = view !== "baked" && !measuring;
-    for (const { mesh, material, baked } of draws) mesh.material = view === "baked" ? baked : material;
+    fields.visible = (view === "merged" || view === "original") && !measuring;
+    for (const draw of draws) draw.mesh.material = view === "baked" || view === "ao" ? draw[view] : draw.material;
     daylight.sun.shadow.needsUpdate = true;
     meter();
   };
@@ -365,7 +379,7 @@ try {
       if (!measuring) show(next);
       if (next === "original" && !requested) loadOriginal().catch(fail("load the original"));
     },
-    ["merged", "original", "baked"],
+    ["merged", "original", "baked", "ao"],
   );
   choose("camera", go, ["outside", "inside"]);
   hour.addEventListener("input", () => setHour(Number(hour.value)));

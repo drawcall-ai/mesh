@@ -1,3 +1,4 @@
+import { surfacesOf } from "./surfaces.ts";
 import type { UnwrappedBatch } from "./unwrap.ts";
 
 /** The texels of a `width`×`height` baked map that bilinear filtering reads on charts, and where on their surfaces each lies. */
@@ -8,6 +9,8 @@ export interface Texels {
   indices: Uint32Array;
   /** Per traced texel the point of the surface it is traced at, x, y, z, then its unit normal. */
   points: Float32Array<ArrayBuffer>;
+  /** Per traced texel the surface it lies on (see `surfacesOf`). */
+  surfaces: Uint32Array;
   /** Per texel of the map the chart it belongs to, or -1. */
   charts: Int32Array;
 }
@@ -24,13 +27,15 @@ export function texelsOf(batches: UnwrappedBatch[], width: number, height: numbe
   const slot = new Int32Array(width * height).fill(-1);
   const charts = new Int32Array(width * height).fill(-1);
   const indices: number[] = [];
+  const surfaces: number[] = [];
   let points = new Float32Array(1 << 16);
   const weights = new Float64Array(3);
-  const sides = batches.flatMap(({ batch, charts, backCharts }) => [
-    { batch, uvs: batch.bakedUv, triangleCharts: charts, facing: 1 },
-    { batch, uvs: batch.bakedBackUv, triangleCharts: backCharts, facing: -1 },
+  const triangleSurfaces = surfacesOf(batches.map(({ batch }) => batch));
+  const sides = batches.flatMap(({ batch, charts, backCharts }, b) => [
+    { batch, uvs: batch.bakedUv, triangleCharts: charts, facing: 1, onSurfaces: triangleSurfaces[b] },
+    { batch, uvs: batch.bakedBackUv, triangleCharts: backCharts, facing: -1, onSurfaces: triangleSurfaces[b] },
   ]);
-  for (const { batch, uvs: bakedUv, triangleCharts, facing } of sides) {
+  for (const { batch, uvs: bakedUv, triangleCharts, facing, onSurfaces } of sides) {
     const { position: p, normal: n, index } = batch;
     if (!bakedUv || !triangleCharts) continue;
     for (let t = 0; t < index.length / 3; t++) {
@@ -59,6 +64,7 @@ export function texelsOf(batches: UnwrappedBatch[], width: number, height: numbe
           if (slot[texel] < 0) {
             slot[texel] = indices.length;
             indices.push(texel);
+            surfaces.push(0);
             if (indices.length * 6 > points.length) {
               const grown = new Float32Array(points.length * 2);
               grown.set(points);
@@ -68,6 +74,7 @@ export function texelsOf(batches: UnwrappedBatch[], width: number, height: numbe
           // A texel past the triangle is traced half a texel inside it rather than on its edge, which at an inner corner
           // lies in the other surface's plane, from which rays leave the room.
           if (d > 0) pullInside(ax, ay, bx, by, cx, cy, area, weights);
+          surfaces[slot[texel]] = onSurfaces[t];
           const [wa, wb, wc] = weights;
           const nx = wa * n[3 * a] + wb * n[3 * b] + wc * n[3 * c],
             ny = wa * n[3 * a + 1] + wb * n[3 * b + 1] + wc * n[3 * c + 1],
@@ -88,6 +95,7 @@ export function texelsOf(batches: UnwrappedBatch[], width: number, height: numbe
     height,
     indices: Uint32Array.from(indices),
     points: points.slice(0, indices.length * 6),
+    surfaces: Uint32Array.from(surfaces),
     charts,
   };
 }
@@ -252,13 +260,15 @@ function fill({ width, height, values, known, charts }: Level, passes: number): 
 
 /**
  * `traced`, a value per texel of `texels`, each the mean of those within `radius` texels of the same chart, unknown
- * ones (NaN) left out: twice across rows then columns, near a Gaussian. Light bounced once varies slowly, and a
- * texel's rays alone leave it noisy.
+ * ones (NaN) left out: twice across rows then columns, near a Gaussian. Each mean is centred on its texel, as near
+ * as the edge of its chart's known texels lets it reach on both sides, so that light changing steadily keeps its
+ * value: at an edge, such as a wall's under a sill, a mean reaching inward alone would carry the light from inside
+ * to the edge, washing out its contact shadow.
  */
 export function blurred({ width, height, indices, charts }: Texels, traced: Float32Array, radius: number): Float32Array {
   const grid = new Float32Array(width * height).fill(NaN);
   for (let i = 0; i < indices.length; i++) grid[indices[i]] = traced[i];
-  // Along each line of `count` texels `step` apart from `first`, the box mean within each run of known texels of one chart.
+  // Along each line of `count` texels `step` apart from `first`, the centred box mean within each run of known texels of one chart.
   const line = (first: number, count: number, step: number) => {
     const sums = new Float64Array(count + 1);
     for (let start = 0; start < count;) {
@@ -271,7 +281,8 @@ export function blurred({ width, height, indices, charts }: Texels, traced: Floa
       }
       for (let i = start; i < end; i++) sums[i + 1] = sums[i] + grid[first + i * step];
       for (let i = start; i < end; i++) {
-        const [low, high] = [Math.max(start, i - radius), Math.min(end, i + radius + 1)];
+        const reach = Math.min(radius, i - start, end - 1 - i);
+        const [low, high] = [i - reach, i + reach + 1];
         grid[first + i * step] = (sums[high] - sums[low]) / (high - low);
       }
       start = end;

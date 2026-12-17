@@ -70,11 +70,12 @@ const bake = async (
     grey = 0,
     coverage = batches.map((): Float32Array | null => null),
     lights = [] as BakeInput["lights"],
+    portals = [] as BakeInput["portals"],
     emission = [0, 1, 2].map((): [number, number, number] => [0, 0, 0]),
   } = {},
 ) => {
   const albedo = [0, 1, 2].map((): [number, number, number] => [grey, grey, grey]);
-  const baked = await bakeWith({ batches, coverage, albedo, emission, lights }, device, baking);
+  const baked = await bakeWith({ batches, coverage, albedo, emission, lights, portals }, device, baking);
   if (!baked) throw new Error("nothing was baked");
   return baked;
 };
@@ -273,6 +274,24 @@ test("bakes AO as the share of a uniform sky's light reaching a room through its
   expect(leaving[1]).toBeCloseTo(2 / 3, 1);
 });
 
+test("bakes the same AO with rays aimed through sky portals, wherever they are", async () => {
+  /** AO's occlusion and bent direction at three of the floor's points of a room of `grey` materials, with `portals`. */
+  const ao = async (portals: BakeInput["portals"], grey: number) => {
+    const baked = await bake(room(), { ...AO, density: 10 }, { grey, portals });
+    return [
+      [0, 0],
+      [1.5, -1],
+      [2.7, 2.7],
+    ].flatMap(([x, z]) => [0, 1, 2, 3].map((channel) => valueAtPoint(baked, baked.batches[0], x, z, 0, channel)));
+  };
+  const skylight = { center: [0, 3, 0], u: [1, 0, 0], v: [0, 0, 1] };
+  // Over the skylight, a portal too large, and one over a wall, where no light comes in.
+  const portals = [[skylight], [{ ...skylight, u: [2, 0, 0], v: [0, 0, 2] }], [{ center: [0, 1.5, -3], u: [1, 0, 0], v: [0, 1, 0] }]];
+  // In a grey room, whose light comes in directly and off its surfaces.
+  const plain = await ao([], 0.5);
+  for (const aimed of portals) (await ao(aimed, 0.5)).forEach((value, k) => expect(Math.abs(value - plain[k])).toBeLessThan(k % 4 ? 0.05 : 0.008));
+});
+
 /** A 2 W/sr point light 1 m over the origin. */
 const lamp = { name: "lamp", position: [0, 1, 0], color: [2, 2, 2], distance: 0, decay: 2, direction: [0, 0, 0], cone: [-2, -1], size: null };
 
@@ -303,7 +322,11 @@ test("bakes what glows as area lights where asked, lighting what faces it", asyn
   ];
   // Not asked, it glows but bakes nothing.
   expect(
-    await bakeWith({ batches: [floor, panel], coverage: [null, null], albedo: emission.map(() => [0, 0, 0]), emission, lights: [] }, device, LIGHT),
+    await bakeWith(
+      { batches: [floor, panel], coverage: [null, null], albedo: emission.map(() => [0, 0, 0]), emission, lights: [], portals: [] },
+      device,
+      LIGHT,
+    ),
   ).toBeNull();
   const baked = await bake([floor, panel], { ...LIGHT, emissive: true }, { emission });
   const { batches } = baked;
