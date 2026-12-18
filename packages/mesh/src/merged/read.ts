@@ -36,7 +36,6 @@ export function readMerged(file: Uint8Array, decodeFile: DecodeFile): { merged: 
         maps: baked.maps && {
           width: baked.maps.width,
           height: baked.maps.height,
-          bent: baked.maps.bent,
           ...(await decodeMaps(image(baked.maps.image), baked, decodeFile)),
         },
       },

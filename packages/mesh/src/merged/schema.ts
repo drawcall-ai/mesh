@@ -33,8 +33,8 @@ export type DecodeFile = (file: Uint8Array) => Promise<Uint8Array<ArrayBuffer> |
 
 /** The root's DRAWCALL_merged. */
 export interface RootExtension {
-  /** What was baked, its maps' light and occlusion as an image, and its bent directions as a texture. */
-  baked: { light: boolean; ao: boolean; maps: { width: number; height: number; image: number; bent: number | null } | null } | null;
+  /** What was baked, and its maps' light and occlusion as an image. */
+  baked: { light: boolean; ao: boolean; maps: { width: number; height: number; image: number } | null } | null;
   /** The reflection probes, their cubemaps' levels as images, per probe and level. */
   probes: (Omit<Probes, "faces"> & { size: number; skip: number; lods: number; images: number[][] }) | null;
 }
@@ -168,7 +168,7 @@ export const ATTRIBUTES: Record<"position" | "normal" | "tangent" | "uv" | "colo
 
 /**
  * The custom attributes of what was baked: each vertex's place in the baked map, normalized, and its baked values,
- * light's three and AO's four (occlusion and bent direction), of those baked, front and back.
+ * light's three and AO's one, of those baked, front and back.
  */
 export const BAKED = {
   bakedUv: "_BAKED_UV",

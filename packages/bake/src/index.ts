@@ -57,9 +57,7 @@ const BOUNCES = 3;
  *   BOUNCES times, gathered at every occluder, and a series for the bounces beyond.
  * - AO, where asked: the share of a uniform sky's irradiance that reaches a point, directly or bounced off the
  *   surfaces as the lamps' light is, which three's AO multiplies the scene's environment and ambient light by, so that
- *   it follows whatever sky the scene has; and the mean of the directions that light leaves the scene by, its bent
- *   direction, along which the scene's environment lights the point; its rays aimed through the source's sky portals,
- *   if any, as at a lamp.
+ *   it follows whatever sky the scene has; its rays aimed through the source's sky portals, if any, as at a lamp.
  *
  * Each is the sum of direct light, kept sharp, and bounced light, smoothed in space.
  *
@@ -137,8 +135,8 @@ export async function bake({ batches, coverage, albedo, emission, lights, portal
 
 /**
  * The channels stored at each of `points`, on their `surfaces`, from what was `traced` there, unknown inside a solid:
- * the lamps' light, where `lit`, then AO, where `ao`, and its bent direction. Direct light is kept `sharp`, and bounced
- * light, which varies slowly, smoothed in space, `cell` across along each surface and `depth` across it.
+ * the lamps' light, where `lit`, then AO, where `ao`. Direct light is kept `sharp`, and bounced light, which varies
+ * slowly, smoothed in space, `cell` across along each surface and `depth` across it.
  */
 function storedOf(
   { points, surfaces, traced }: { points: Float32Array; surfaces: Uint32Array; traced: Float32Array },
@@ -148,12 +146,8 @@ function storedOf(
 ): Float32Array[] {
   const count = traced.length / TRACED;
   const channel = (k: number) => Float32Array.from({ length: count }, (_, i) => (Number.isNaN(traced[TRACED * i + AT.open]) ? NaN : traced[TRACED * i + k]));
-  // Each stored channel's direct offset and its bounced one: the lamps' colour; the sky's irradiance and the sum of the
-  // directions it comes from.
-  const pairs = [
-    ...(lit ? [0, 1, 2].map((k) => [AT.direct + k, AT.bounced + k]) : []),
-    ...(ao ? [[AT.sky, AT.reflected], ...[0, 1, 2].map((k) => [AT.leaving + k, AT.reflectedLeaving + k])] : []),
-  ];
+  // Each stored channel's direct offset and its bounced one: the lamps' colour; the sky's irradiance.
+  const pairs = [...(lit ? [0, 1, 2].map((k) => [AT.direct + k, AT.bounced + k]) : []), ...(ao ? [[AT.sky, AT.reflected]] : [])];
   const bounced = smoothed(
     points,
     surfaces,
@@ -161,12 +155,7 @@ function storedOf(
     cell,
     depth,
   );
-  const summed = pairs.map(([d], j) => sharp(channel(d)).map((v, i) => v + bounced[j][i]));
-  if (!ao) return summed;
-  const [occlusion, ...leaving] = summed.slice(-4);
-  const pointwise = Array.from({ length: 4 }, () => new Float32Array(count));
-  for (let i = 0; i < count; i++) [occlusion[i], ...bent([leaving[0][i], leaving[1][i], leaving[2][i]], occlusion[i])].forEach((v, k) => (pointwise[k][i] = v));
-  return [...summed.slice(0, -4), ...pointwise];
+  return pairs.map(([d], j) => sharp(channel(d)).map((v, i) => v + bounced[j][i]));
 }
 
 /** The axes a lamp traces the hemispheres around, which together cover every way its light leaves. */
@@ -192,16 +181,6 @@ async function unenclosed(tracer: Tracer, lights: LightData[]): Promise<void> {
     throw new Error(
       `@drawcall/mesh: lamp "${enclosed.name}" is enclosed by opaque surfaces, which shadow all its light in the bake; move it out of the mesh around it, such as just under a bulb or inside an open shade, or make that mesh's material transparent or transmissive, as glass is`,
     );
-}
-
-/**
- * The bent direction: the mean of the directions the sky's light leaves by, from their sum `leaving` over the light
- * they carry, `carried`, whose length is how alike they are, 0 for none.
- */
-function bent(leaving: number[], carried: number): number[] {
-  const mean = leaving.map((v) => (carried > 1e-6 ? v / carried : 0));
-  const length = Math.hypot(...mean);
-  return mean.map((v) => (length > 1 ? v / length : v));
 }
 
 /**

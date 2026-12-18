@@ -2,35 +2,22 @@ import { bindless, type BindlessTextures } from "@drawcall/bindless";
 import {
   Fn,
   attribute,
-  context,
-  dFdx,
   diffuseColor,
   diffuseContribution,
   float,
-  materialEnvIntensity,
   metalness,
-  mat3,
   mix,
-  normalGeometry,
   normalMap,
-  normalViewGeometry,
-  normalWorld,
-  cameraWorldMatrix,
-  positionGeometry,
   positionLocal,
-  positionView,
-  select,
   specularColor,
   specularF90,
   storage,
-  uint,
   uv,
   vec2,
   vec3,
   vec4,
 } from "three/tsl";
 import {
-  EnvironmentNode,
   Node,
   MeshPhysicalNodeMaterial,
   PhysicalLightingModel,
@@ -45,22 +32,6 @@ import type { ProbeLighting } from "./probes.ts";
 
 /** Each vertex's index into the material table: the source material it was drawn with, for nodes of your own. */
 export const materialId: Node<"uint"> = attribute<"uint">("materialId", "uint");
-
-/**
- * The rotation from the merged mesh's space to view space at each fragment, however the mesh is placed: by its world
- * matrix, or per instance, as by an `InstancedMesh` or a level of detail drawing copies of it, which its world matrix
- * does not hold. The surface's normal and its tangent along the screen's x are the same vectors in both spaces, rotated,
- * so their frames give the rotation; a placement that scales does so uniformly. Use it where nothing branches, as it
- * reads derivatives.
- */
-export const meshToView: Node<"mat3"> = Fn(() => {
-  const frame = (normal: Node<"vec3">, along: Node<"vec3">) => {
-    const n = normal.normalize();
-    const t = along.sub(n.mul(n.dot(along))).normalize();
-    return mat3(t, n, t.cross(n));
-  };
-  return frame(normalViewGeometry, dFdx(positionView)).mul(frame(normalGeometry, dFdx(positionGeometry)).transpose());
-})();
 
 /**
  * vec4s per material: colour and opacity; emission and roughness; metalness, occlusion intensity and normal scale;
@@ -126,14 +97,6 @@ export class MaterialTable {
     })();
   }
 
-  /** Table texture `index`, sampled at `at` in each fragment. */
-  sample(index: number, at: Node<"vec2">): Node<"vec4"> {
-    return Fn((builder) => {
-      const { textures, byTexture } = this.register(builder.renderer);
-      return textures.sample(uint(byTexture[index]), at);
-    })();
-  }
-
   /** Free the table's textures and buffers. */
   dispose(): void {
     this.factorBuffer.dispose();
@@ -187,13 +150,12 @@ interface Registered {
 
 /**
  * What a table batch receives of what was baked over its merged mesh, each null where it has none: AO, which dims the
- * scene's environment and ambient light as three's `aoMap` does, and its bent direction, along which the environment
- * lights it; the baked light's irradiance, which adds to indirect diffuse light, its occlusion baked in; and the
- * reflection probes, which reflect in place of the scene's environment in the triangles that took one.
+ * scene's environment and ambient light as three's `aoMap` does; the baked light's irradiance, which adds to indirect
+ * diffuse light, its occlusion baked in; and the reflection probes, which reflect in place of the scene's environment
+ * in the triangles that took one.
  */
 export interface Received {
   ao: Node<"float"> | null;
-  bent: Node<"vec3"> | null;
   light: Node<"vec3"> | null;
   probes: ProbeLighting | null;
 }
@@ -252,12 +214,6 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
     };
   }
 
-  override setupEnvironment(builder: NodeBuilder): EnvironmentNode | null {
-    const environment = super.setupEnvironment(builder);
-    const { bent } = this.received;
-    return environment && bent ? new SkyEnvironment(environment.envNode, bent) : environment;
-  }
-
   override setupLightingModel(): PhysicalLightingModel {
     const { light, probes } = this.received;
     return light || probes ? new BakedLighting(light, probes) : super.setupLightingModel();
@@ -274,64 +230,16 @@ export class MergedMaterial extends MeshPhysicalNodeMaterial {
 const sameClass = <T extends object>(like: T, value: object): value is T => Object.getPrototypeOf(value) === Object.getPrototypeOf(like);
 
 /** Whether `value` is a node of `type` as `builder` builds it. */
-function isNodeOf<T extends "vec2" | "vec3" | "float">(value: unknown, type: T, builder: NodeBuilder): value is Node<T> {
+function isNodeOf<T extends "vec2" | "vec3">(value: unknown, type: T, builder: NodeBuilder): value is Node<T> {
   return value instanceof Node && value.getNodeType(builder) === type;
 }
 
-/** The node of `type` at `path` in the lighting context `builder` builds in, which @types/three leaves untyped. */
-function contextNode<T extends "vec3" | "float">(builder: NodeBuilder, type: T, ...path: string[]): Node<T> {
+/** The vec3 node at `path` in the lighting context `builder` builds in, which @types/three leaves untyped. */
+function contextNode(builder: NodeBuilder, ...path: string[]): Node<"vec3"> {
   let value: unknown = builder.context;
   for (const name of path) value = typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined;
-  if (!isNodeOf(value, type, builder)) throw new Error(`@drawcall/mesh: three's lighting context has no ${type} ${path.join(".")}`);
+  if (!isNodeOf(value, "vec3", builder)) throw new Error(`@drawcall/mesh: three's lighting context has no vec3 ${path.join(".")}`);
   return value;
-}
-
-/**
- * The scene's environment as it lights a surface with baked AO: its reflection as three's, and its light along the
- * bent direction rather than the normal, blurred as widely as the directions the sky's light leaves by spread. Where
- * they spread over the open hemisphere, as on an open surface, that is three's own irradiance; near a window, the sky
- * the window shows, rather than the sky overhead along a floor's normal; and where a source's own ground blocks the
- * environment's below the horizon, the sky alone, as that ground's own light bounces in through the AO.
- */
-class SkyEnvironment extends EnvironmentNode {
-  constructor(
-    envNode: Node | null,
-    private readonly bent: Node<"vec3">,
-  ) {
-    super(envNode);
-  }
-
-  override setup(builder: NodeBuilder): ReturnType<EnvironmentNode["setup"]> {
-    const lighting: unknown = builder.context;
-    const irradiance = contextNode(builder, "vec3", "iblIrradiance");
-    // three's own irradiance, along the normal, set aside.
-    Reflect.set(Object(lighting), "iblIrradiance", vec3(0).toVar());
-    const set = super.setup(builder);
-    Reflect.set(Object(lighting), "iblIrradiance", irradiance);
-    // The PMREM three made of a texture environment, which it keeps private, or the environment node itself.
-    const environment = this.envNode;
-    const texture = environment !== null && ("isTextureNode" in environment || "isMaterialReferenceNode" in environment);
-    const prefiltered: unknown = texture ? Reflect.get(this, "_pmremNode") : environment;
-    if (!isNodeOf(prefiltered, "vec3", builder))
-      throw new Error(
-        texture
-          ? "@drawcall/mesh: three's EnvironmentNode keeps no PMREM as _pmremNode, which baked AO's bent direction samples; use a three version @drawcall/mesh supports"
-          : "@drawcall/mesh: three's environment is no node of radiance",
-      );
-    // The environment blurred by the GGX roughness whose prefiltering lobe, as three's PMREM holds it, spreads as widely
-    // as the directions the sky's light leaves by: the mean of its directions as long as theirs, `alike`, 2/3 for the
-    // open hemisphere, cosine-weighted, as rough as three's irradiance at 1. A fit within 0.012 of that roughness.
-    const alike = this.bent.length();
-    const direction = select(alike.greaterThan(1e-3), meshToView.mul(this.bent).transformDirection(cameraWorldMatrix), normalWorld);
-    const spread = alike.oneMinus().mul(3).clamp();
-    const level = spread.pow(1 / 3).div(float(1.6).sub(spread.pow(1.6).mul(0.6)));
-    irradiance.addAssign(
-      context(prefiltered, { getUV: () => direction, getTextureLevel: () => level })
-        .mul(Math.PI)
-        .mul(materialEnvIntensity),
-    );
-    return set;
-  }
 }
 
 /**
@@ -352,7 +260,7 @@ class BakedLighting extends PhysicalLightingModel {
     const { light, probes } = this;
     const reflected = vec3(0).toVar();
     if (probes) {
-      const [radiance, environment, ambient] = ["radiance", "iblIrradiance", "irradiance"].map((name) => contextNode(builder, "vec3", name));
+      const [radiance, environment, ambient] = ["radiance", "iblIrradiance", "irradiance"].map((name) => contextNode(builder, name));
       reflected.assign(probes.lamps.add(probes.sky.mul(environment.add(ambient))));
       radiance.assign(vec3(0));
     }
@@ -363,11 +271,11 @@ class BakedLighting extends PhysicalLightingModel {
     if (probes) {
       // three's single scattering of a reflection, of the dielectric's and the metal's colour by metalness.
       const scattered = mix(specularColor, diffuseColor.rgb, metalness).mul(dfg.x).add(specularF90.mul(dfg.y));
-      contextNode(builder, "vec3", "reflectedLight", "indirectSpecular").addAssign(reflected.mul(scattered));
+      contextNode(builder, "reflectedLight", "indirectSpecular").addAssign(reflected.mul(scattered));
     }
     if (light) {
       const diffuse = light.mul(diffuseContribution).mul(singleScatteringDielectric.add(multiScatteringDielectric).oneMinus()).div(Math.PI);
-      contextNode(builder, "vec3", "reflectedLight", "indirectDiffuse").addAssign(diffuse);
+      contextNode(builder, "reflectedLight", "indirectDiffuse").addAssign(diffuse);
     }
   }
 }

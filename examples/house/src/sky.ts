@@ -82,8 +82,8 @@ export class Daylight {
     scene.add(sun);
     scene.backgroundNode = radiance(positionWorldDirection, this.zenith, this.horizon, this.ground.rgb);
     scene.fogNode = fog(this.horizon, rangeFogFactor(60, 400));
-    // The environment's ground grey, of the lawn's brightness: the light a room takes from the garden through its
-    // windows, which does not tint its ceilings green.
+    // The environment's ground grey, of the lawn's brightness, which lights what faces down, such as ceilings and eaves,
+    // without tinting them green.
     const dome = new MeshBasicNodeMaterial({ side: BackSide });
     dome.colorNode = radiance(normalWorld.negate(), this.zenith, this.horizon, vec3(luminance(this.ground)));
     this.dome = new Scene().add(new Mesh(new SphereGeometry(10, 32, 16), dome));
