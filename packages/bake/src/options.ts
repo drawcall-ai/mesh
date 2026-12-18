@@ -11,9 +11,9 @@ export interface BakeOptions {
    */
   density?: number;
   /**
-   * Bake ambient occlusion, the share of the sky's light that reaches each surface, directly or off the others, and the
-   * way it comes from, which multiplies the scene's environment and ambient and hemisphere lights: daylight through a
-   * room's windows, and contact shadows outside. Defaults to false.
+   * Bake ambient occlusion, the share of the sky's light that reaches each surface, directly or off the others, which
+   * multiplies the scene's environment and ambient and hemisphere lights: daylight through a room's windows, and contact
+   * shadows outside. Defaults to false.
    */
   ao?: boolean;
   /**

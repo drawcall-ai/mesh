@@ -26,7 +26,7 @@ export async function writeMerged(merged: BuiltData, encodeFile: EncodeFile): Pr
     baked: baked && {
       light: baked.light,
       ao: baked.ao,
-      maps: maps ? { width: maps.width, height: maps.height, image: writer.image(maps.file), bent: maps.bent } : null,
+      maps: maps ? { width: maps.width, height: maps.height, image: writer.image(maps.file) } : null,
     },
     probes: probeFiles && { ...probeFiles.probes, images: probeFiles.levels.map((chain) => chain.map((file) => writer.image(file))) },
   };
@@ -123,20 +123,19 @@ function writeBatch(writer: GltfWriter, unordered: BatchData): void {
 }
 
 /**
- * The accessors of what was baked at each vertex, `values` interleaved per vertex as light's three then AO's four, of
- * those baked: one view, stored as `BAKED_VALUES`, of an accessor per kind, which glTF's types of at most four
- * components need.
+ * The accessors of what was baked at each vertex, `values` interleaved per vertex as light's three then AO's one, of
+ * those baked: one view, stored as `BAKED_VALUES`, of an accessor per kind.
  */
 function bakedAttributes(writer: GltfWriter, values: Float32Array | null, vertices: number, names: { light: string; ao: string }): Record<string, number> {
   if (!values) return {};
   const channels = values.length / vertices;
   const stride = channels * 4;
   const { view } = writer.vertices(values, vertices, stride, BAKED_VALUES);
-  const accessor = (byteOffset: number, type: "VEC3" | "VEC4") =>
+  const accessor = (byteOffset: number, type: "VEC3" | "SCALAR") =>
     writer.accessor({ bufferView: view, byteOffset, componentType: COMPONENT.FLOAT, count: vertices, type });
-  // Light's three come first where it was baked, as `channelsOf` orders them.
-  if (channels === 7) return { [names.light]: accessor(0, "VEC3"), [names.ao]: accessor(12, "VEC4") };
-  return channels === 3 ? { [names.light]: accessor(0, "VEC3") } : { [names.ao]: accessor(0, "VEC4") };
+  // Light's three first and AO's one last, as `channelsOf` orders them: 3, 1 or 4 in all.
+  const [light, ao] = [channels !== 1, channels !== 3];
+  return { ...(light && { [names.light]: accessor(0, "VEC3") }), ...(ao && { [names.ao]: accessor(stride - 4, "SCALAR") }) };
 }
 
 /**

@@ -3,10 +3,15 @@ import {
   Fn,
   If,
   attribute,
+  dFdx,
   float,
+  mat3,
   min,
+  normalGeometry,
   normalView,
+  normalViewGeometry,
   positionGeometry,
+  positionView,
   positionViewDirection,
   renderGroup,
   roughness,
@@ -18,7 +23,22 @@ import {
 } from "three/tsl";
 import { Box3, ExternalTexture, Object3D, Vector3, Vector4, type Node, type TextureNode, type UniformArrayNode } from "three/webgpu";
 import type { Probes } from "./data.ts";
-import { meshToView } from "./material.ts";
+
+/**
+ * The rotation from the merged mesh's space to view space at each fragment, however the mesh is placed: by its world
+ * matrix, or per instance, as by an `InstancedMesh` or a level of detail drawing copies of it, which its world matrix
+ * does not hold. The surface's normal and its tangent along the screen's x are the same vectors in both spaces, rotated,
+ * so their frames give the rotation; a placement that scales does so uniformly. Use it where nothing branches, as it
+ * reads derivatives.
+ */
+const meshToView: Node<"mat3"> = Fn(() => {
+  const frame = (normal: Node<"vec3">, along: Node<"vec3">) => {
+    const n = normal.normalize();
+    const t = along.sub(n.mul(n.dot(along))).normalize();
+    return mat3(t, n, t.cross(n));
+  };
+  return frame(normalViewGeometry, dFdx(positionView)).mul(frame(normalGeometry, dFdx(positionGeometry)).transpose());
+})();
 
 /**
  * A reflection probe in a merge's source: a room's own environment, baked into a cubemap captured from the probe's

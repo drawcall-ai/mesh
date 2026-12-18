@@ -1,4 +1,4 @@
-import { Fn, attribute, frontFacing, select, texture, vec3, vec4 } from "three/tsl";
+import { Fn, attribute, float, frontFacing, select, texture, vec3 } from "three/tsl";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -69,10 +69,10 @@ export class MergedMesh extends Group {
     const occlusionMap = maps?.occlusion ? mapTexture(maps.occlusion, maps.width, maps.height, "occlusion") : null;
     // What was baked at each fragment, of the side drawn: its vertices' values, or where they are -1 the baked maps'
     // at their place in them, a double-sided batch's backs places of their own.
-    const bakedAt = <T extends "vec3" | "vec4">(type: T, name: string, mapped: (at: Node<"vec2">) => Node<T> | null, open: Node<T>) =>
+    const bakedAt = <T extends "float" | "vec3">(type: T, name: string, mapped: (at: Node<"vec2">) => Node<T> | null, open: Node<T>) =>
       Fn((builder) => {
         const { geometry } = builder;
-        const sided = <V extends "vec2" | "vec3" | "vec4">(type: V, front: string, back: string) =>
+        const sided = <V extends "float" | "vec2" | "vec3">(type: V, front: string, back: string) =>
           geometry.hasAttribute(back) ? select(frontFacing, attribute<V>(front, type), attribute<V>(back, type)) : attribute<V>(front, type);
         const at = geometry.hasAttribute("bakedUv") ? sided("vec2", "bakedUv", "bakedBackUv") : null;
         const map = (at && mapped(at)) ?? open;
@@ -81,19 +81,7 @@ export class MergedMesh extends Group {
         return at ? select(values.x.lessThan(0), map, values) : values;
       })();
     const irradiance = baked?.light ? bakedAt("vec3", "bakedLight", (at) => lightMap && texture(lightMap, at).xyz, vec3(1)) : null;
-    const bentMap = maps?.bent ?? null;
-    // Occlusion, and the bent direction, which open surfaces have none of.
-    const sky = baked?.ao
-      ? bakedAt(
-          "vec4",
-          "bakedSky",
-          (at) => (occlusionMap === null || bentMap === null ? null : vec4(texture(occlusionMap, at).x, table.sample(bentMap, at).xyz.mul(2).sub(1))),
-          vec4(1, 0, 0, 0),
-        )
-      : null;
-    const occlusion = sky && sky.x;
-    // The baked bent direction at each fragment, in the merged mesh's space (see `Baked`).
-    const bent = sky && sky.yzw;
+    const occlusion = baked?.ao ? bakedAt("float", "bakedOcclusion", (at) => occlusionMap && texture(occlusionMap, at).x, float(1)) : null;
     const probes = merged.probes?.faces ? new ProbeSet({ ...merged.probes, faces: merged.probes.faces }) : null;
     this.shared = {
       materials: merged.materials.map(({ name, userData }) => ({ name, userData })),
@@ -113,7 +101,6 @@ export class MergedMesh extends Group {
           geometryOf(batch, baked),
           new MergedMaterial(table, material.state, batch.color !== null, {
             ao: receives ? occlusion : null,
-            bent: receives ? bent : null,
             light: receives ? irradiance : null,
             probes: probes && batch.probe ? probes.lighting(batch.origin) : null,
           }),
@@ -224,14 +211,13 @@ function geometryOf(batch: DrawnBatch, baked: MergedData["baked"]): BufferGeomet
     if (bakedBackUv) geometry.setAttribute("bakedBackUv", new InterleavedBufferAttribute(buffer, 2, 2, true));
   }
   // The baked values, floats, as three r187 widens a Uint16Array of half floats to 32 bits whatever its format says:
-  // the light's and AO's as attributes apart, as an attribute holds four at most, those `baked` asks for of those
-  // baked, AO's four last (see `channelsOf`).
+  // the light's and AO's as attributes of one buffer, AO last (see `channelsOf`).
   const values = (array: Float32Array | null, side: string) => {
     if (!array || !baked) return;
     const stride = array.length / vertices;
     const buffer = new InterleavedBuffer(array, stride);
     if (baked.light) geometry.setAttribute(`bakedLight${side}`, new InterleavedBufferAttribute(buffer, 3, 0));
-    if (baked.ao) geometry.setAttribute(`bakedSky${side}`, new InterleavedBufferAttribute(buffer, 4, stride - 4));
+    if (baked.ao) geometry.setAttribute(`bakedOcclusion${side}`, new InterleavedBufferAttribute(buffer, 1, stride - 1));
   };
   values(batch.baked, "");
   values(batch.bakedBack, "Back");

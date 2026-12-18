@@ -1,14 +1,4 @@
-import {
-  ClampToEdgeWrapping,
-  DataUtils,
-  LinearFilter,
-  LinearMipmapLinearFilter,
-  Texture,
-  type Material,
-  type MaterialJSON,
-  type Object3D,
-  type WebGPURenderer,
-} from "three/webgpu";
+import { DataUtils, Texture, type Material, type MaterialJSON, type Object3D, type WebGPURenderer } from "three/webgpu";
 import { channelsOf, NO_PROBE, type BakeInput, type Baked, type BakeOutput, type BuiltData, type TextureImage } from "../data.ts";
 import { draw } from "./draw.ts";
 import { albedoOf, coverageOf, emissionOf } from "./coverage.ts";
@@ -87,37 +77,25 @@ export async function build(object: Object3D, renderer: WebGPURenderer, bake?: B
   return {
     materials: table.materials,
     batches: baked?.batches ?? built,
-    baked: baked && stored(baked, images),
+    baked: baked && stored(baked),
     probes: probes.boxes.length ? { ...probes, faces: null } : null,
     images,
   };
 }
 
-/**
- * What was baked as merged data keeps it: light as RGB9E5 and occlusion as half floats, as dim light and AO need, and
- * the bent direction as a table texture added to `images`, which compresses to a byte a texel.
- */
-function stored({ light, ao, map }: BakeOutput, images: TextureImage[]): Baked {
+/** What was baked as merged data keeps it: light as RGB9E5 and occlusion as half floats, as dim light and AO need. */
+function stored({ light, ao, map }: BakeOutput): Baked {
   if (!map) return { light, ao, maps: null };
   const { width, height, texels } = map;
   const channels = channelsOf({ light, ao });
   const count = width * height;
-  const sky = channels - 4;
-  let bent: number | null = null;
-  if (ao) {
-    const pixels = new Uint8Array(count * 4).fill(255);
-    for (let i = 0; i < count; i++)
-      for (let k = 0; k < 3; k++) pixels[4 * i + k] = Math.round(Math.min(1, Math.max(0, texels[channels * i + sky + 1 + k] * 0.5 + 0.5)) * 255);
-    const sampler = { wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter, anisotropy: 1 };
-    bent = images.push({ name: "baked bent directions", srgb: false, width, height, sampler, levels: fullChain(width, height), opaque: true, pixels }) - 1;
-  }
   const radiance = light ? new Uint32Array(count) : null;
   const occlusion = ao ? new Uint16Array(count) : null;
   for (let i = 0, at = 0; i < count; i++, at += channels) {
     if (radiance) radiance[i] = sharedExponent(texels[at], texels[at + 1], texels[at + 2]);
-    if (occlusion) occlusion[i] = DataUtils.toHalfFloat(Math.min(1, Math.max(0, texels[at + sky])));
+    if (occlusion) occlusion[i] = DataUtils.toHalfFloat(Math.min(1, Math.max(0, texels[at + channels - 1])));
   }
-  return { light, ao, maps: { width, height, light: radiance, occlusion, bent } };
+  return { light, ao, maps: { width, height, light: radiance, occlusion } };
 }
 
 /** Red, green and blue as RGB9E5, rounded: nine bits of mantissa each, by one exponent, as WebGPU's rgb9e5ufloat reads them. */

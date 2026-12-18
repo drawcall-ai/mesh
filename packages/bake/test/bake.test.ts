@@ -80,28 +80,28 @@ const bake = async (
   return baked;
 };
 
-/** Channel `channel` of `baked`'s map at the normalized place (u, v), the texel there. */
-const texelAt = ({ map }: BakeOutput, u: number, v: number, channel: number) => {
+/** The first channel of `baked`'s map at the normalized place (u, v), the texel there. */
+const texelAt = ({ map }: BakeOutput, u: number, v: number) => {
   if (!map) throw new Error("nothing was baked into a map");
   const channels = map.texels.length / (map.width * map.height);
-  return map.texels[channels * (Math.floor(v * map.height) * map.width + Math.floor(u * map.width)) + channel];
+  return map.texels[channels * (Math.floor(v * map.height) * map.width + Math.floor(u * map.width))];
 };
 
-/** The value of channel `channel` of side `side` (0 the front, 1 the back) at vertex `v` of `batch`, of its vertex or its texel. */
-const valueAt = (baked: BakeOutput, batch: BatchData, v: number, side = 0, channel = 0) => {
+/** The first channel's value of side `side` (0 the front, 1 the back) at vertex `v` of `batch`, of its vertex or its texel. */
+const valueAt = (baked: BakeOutput, batch: BatchData, v: number, side = 0) => {
   const values = side ? batch.bakedBack : batch.baked;
-  const value = values?.[(values.length / (batch.position.length / 3)) * v + channel] ?? -1;
+  const value = values?.[(values.length / (batch.position.length / 3)) * v] ?? -1;
   if (value >= 0) return value;
   const uv = (side ? batch.bakedBackUv : null) ?? batch.bakedUv;
   if (!uv) throw new Error("the batch was not baked");
-  return texelAt(baked, uv[2 * v] / 65535, uv[2 * v + 1] / 65535, channel);
+  return texelAt(baked, uv[2 * v] / 65535, uv[2 * v + 1] / 65535);
 };
 /** The vertices a batch's triangles draw, with their positions. */
 const vertices = (batch: BatchData) =>
   [...new Set(batch.index)].map((v) => ({ x: batch.position[3 * v], y: batch.position[3 * v + 1], z: batch.position[3 * v + 2], v }));
 
-/** Channel `channel` of side `side` of the map at the point (x, z) of a horizontal `batch`. */
-const valueAtPoint = (baked: BakeOutput, batch: BatchData, x: number, z: number, side = 0, channel = 0) => {
+/** The first channel of side `side` of the map at the point (x, z) of a horizontal `batch`. */
+const valueAtPoint = (baked: BakeOutput, batch: BatchData, x: number, z: number, side = 0) => {
   const { position: p, index } = batch;
   const bakedUv = (side ? batch.bakedBackUv : null) ?? batch.bakedUv;
   if (!bakedUv) throw new Error("the batch is not in the map");
@@ -112,7 +112,7 @@ const valueAtPoint = (baked: BakeOutput, batch: BatchData, x: number, z: number,
     const wc = ((p[3 * b] - p[3 * a]) * (z - p[3 * a + 2]) - (x - p[3 * a]) * (p[3 * b + 2] - p[3 * a + 2])) / area;
     if (wb < 0 || wc < 0 || wb + wc > 1) continue;
     const [u, v] = [0, 1].map((k) => ((1 - wb - wc) * bakedUv[2 * a + k] + wb * bakedUv[2 * b + k] + wc * bakedUv[2 * c + k]) / 65535);
-    return texelAt(baked, u, v, channel);
+    return texelAt(baked, u, v);
   }
   throw new Error(`no triangle of the batch covers ${x}, ${z}`);
 };
@@ -238,24 +238,22 @@ const room = (...inside: BatchData[]) => [
 /** Light alone, at the default density. */
 const LIGHT: Baking = { unit: 1, density: 25, ao: false, ground: null, emissive: false, resolution: 128 };
 
-test("bakes AO as the share of a uniform sky's light reaching a room through its openings, directly and off its surfaces, and the way it leaves", async () => {
-  /** AO's occlusion and bent direction at the floor's points (x, z) of `batches` of `grey` materials, 10 cm a texel. */
+test("bakes AO as the share of a uniform sky's light reaching a room through its openings, directly and off its surfaces", async () => {
+  /** AO at the floor's points (x, z) of `batches` of `grey` materials, 10 cm a texel. */
   const ao = async (batches: BatchData[], points: number[][], grey = 0) => {
     const baked = await bake(batches, { ...AO, density: 10 }, { grey });
-    return points.map(([x, z]) => [0, 1, 2, 3].map((channel) => valueAtPoint(baked, baked.batches[0], x, z, 0, channel)));
+    return points.map(([x, z]) => valueAtPoint(baked, baked.batches[0], x, z));
   };
-  // Under the skylight of a black room, the cosine-weighted share of the sky a 2 m square shows 3 m up, about 0.12,
-  // leaving straight up; far less in a corner, leaving up through the skylight, toward the room's middle.
-  const [[centre, ...up], [corner, x, , z]] = await ao(room(), [
+  // Under the skylight of a black room, the cosine-weighted share of the sky a 2 m square shows 3 m up, about 0.12;
+  // far less in a corner.
+  const [centre, corner] = await ao(room(), [
     [0, 0],
     [2.7, 2.7],
   ]);
   expect(Math.abs(centre - 0.12)).toBeLessThan(0.015);
   expect(corner).toBeLessThan(centre / 2);
-  expect(up[1]).toBeGreaterThan(0.9);
-  expect(Math.max(x, z)).toBeLessThan(-0.2);
   // A grey room bounces more in, and most where the sky reaches only off the surfaces.
-  const [[grey], [greyCorner]] = await ao(
+  const [grey, greyCorner] = await ao(
     room(),
     [
       [0, 0],
@@ -266,12 +264,11 @@ test("bakes AO as the share of a uniform sky's light reaching a room through its
   expect(grey).toBeGreaterThan(centre + 0.015);
   expect(greyCorner).toBeGreaterThan(corner * 1.5);
   // Glass over the skylight lets the light in.
-  const [[glazed]] = await ao(room(batchOf(new PlaneGeometry(2, 2).rotateX(Math.PI / 2).translate(0, 2.9, 0), 2, true)), [[0, 0]]);
+  const [glazed] = await ao(room(batchOf(new PlaneGeometry(2, 2).rotateX(Math.PI / 2).translate(0, 2.9, 0), 2, true)), [[0, 0]]);
   expect(Math.abs(glazed - centre)).toBeLessThan(0.015);
-  // An open floor is open, its light leaving over the hemisphere, whose directions are 2/3 alike.
-  const [[open, ...leaving]] = await ao([batchOf(new PlaneGeometry(4, 4).rotateX(-Math.PI / 2), 0)], [[0, 0]]);
+  // An open floor is open.
+  const [open] = await ao([batchOf(new PlaneGeometry(4, 4).rotateX(-Math.PI / 2), 0)], [[0, 0]]);
   expect(open).toBeCloseTo(1, 5);
-  expect(leaving[1]).toBeCloseTo(2 / 3, 1);
 });
 
 test("bakes AO over an endless ground, which blocks the sky below the horizon and reflects the sky's light", async () => {
@@ -279,31 +276,29 @@ test("bakes AO over an endless ground, which blocks the sky below the horizon an
   const wall = batchOf(new PlaneGeometry(2, 2).translate(0, 1, 0), 0);
   const canopy = batchOf(new PlaneGeometry(2, 2).rotateX(Math.PI / 2).translate(4, 3, 0), 1);
   const baked = await bake([wall, canopy], { ...AO, ground: 0.5 });
-  const [standing, under] = baked.batches.map((batch) => [0, 1, 2, 3].map((channel) => valueAt(baked, batch, batch.index[0], 0, channel)));
+  const [standing, under] = baked.batches.map((batch) => valueAt(baked, batch, batch.index[0]));
   // The wall sees the sky above the horizon, half its light, and the ground below, which reflects half of the whole
-  // sky's: 0.75 in all, leaving upward. The canopy sees the ground alone, its light leaving straight up.
-  expect(standing[0]).toBeCloseTo(0.75, 1);
-  expect(standing[2]).toBeGreaterThan(0.3);
-  expect(under[0]).toBeCloseTo(0.5, 1);
-  expect(under[2]).toBeCloseTo(2 / 3, 1);
+  // sky's: 0.75 in all. The canopy sees the ground alone.
+  expect(standing).toBeCloseTo(0.75, 1);
+  expect(under).toBeCloseTo(0.5, 1);
 });
 
 test("bakes the same AO with rays aimed through sky portals, wherever they are", async () => {
-  /** AO's occlusion and bent direction at three of the floor's points of a room of `grey` materials, with `portals`. */
+  /** AO at three of the floor's points of a room of `grey` materials, with `portals`. */
   const ao = async (portals: BakeInput["portals"], grey: number) => {
     const baked = await bake(room(), { ...AO, density: 10 }, { grey, portals });
     return [
       [0, 0],
       [1.5, -1],
       [2.7, 2.7],
-    ].flatMap(([x, z]) => [0, 1, 2, 3].map((channel) => valueAtPoint(baked, baked.batches[0], x, z, 0, channel)));
+    ].map(([x, z]) => valueAtPoint(baked, baked.batches[0], x, z));
   };
   const skylight = { center: [0, 3, 0], u: [1, 0, 0], v: [0, 0, 1] };
   // Over the skylight, a portal too large, and one over a wall, where no light comes in.
   const portals = [[skylight], [{ ...skylight, u: [2, 0, 0], v: [0, 0, 2] }], [{ center: [0, 1.5, -3], u: [1, 0, 0], v: [0, 1, 0] }]];
   // In a grey room, whose light comes in directly and off its surfaces.
   const plain = await ao([], 0.5);
-  for (const aimed of portals) (await ao(aimed, 0.5)).forEach((value, k) => expect(Math.abs(value - plain[k])).toBeLessThan(k % 4 ? 0.05 : 0.008));
+  for (const aimed of portals) (await ao(aimed, 0.5)).forEach((value, k) => expect(Math.abs(value - plain[k])).toBeLessThan(0.008));
 });
 
 /** A 2 W/sr point light 1 m over the origin. */
@@ -317,7 +312,7 @@ test("bakes lamps into the light, direct light falling off and shadowed, and bou
   const { batches } = baked;
   expect(baked).toMatchObject({ light: true, ao: false });
   // The lamplight's red.
-  const lit = (x: number, z: number) => valueAtPoint(baked, batches[0], x, z, 0, 0);
+  const lit = (x: number, z: number) => valueAtPoint(baked, batches[0], x, z);
   // Straight under the light 2 W/sr at 1 m; 1.5 m to its left, at √3.25 m and slanting, about 0.34.
   expect(lit(0, 0)).toBeCloseTo(2, 0);
   expect(Math.abs(lit(-1.5, 0) - 0.34)).toBeLessThan(0.02);
@@ -345,7 +340,7 @@ test("bakes what glows as area lights where asked, lighting what faces it", asyn
   const baked = await bake([floor, panel], { ...LIGHT, emissive: true }, { emission });
   const { batches } = baked;
   expect(baked).toMatchObject({ light: true, ao: false });
-  const lit = (x: number, z: number) => valueAtPoint(baked, batches[0], x, z, 0, 0);
+  const lit = (x: number, z: number) => valueAtPoint(baked, batches[0], x, z);
   // Under its middle π times the radiance times the share of the hemisphere's cosine-weighted view it fills, 0.83.
   expect(Math.abs(lit(0, 0) - Math.PI * 0.83)).toBeLessThan(0.15);
   // Far less at the floor's corner, which sees it low and slanting.

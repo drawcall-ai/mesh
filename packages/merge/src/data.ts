@@ -32,9 +32,8 @@ export interface MergedData {
  * What was baked over a merged mesh, which batches take from its maps at their `bakedUv` or at their vertices as
  * `baked`: `light`, the irradiance of the source's lights, red, green and blue, in three's units of a light's colour
  * times its intensity; then `ao`, the share of a uniform sky's irradiance that reaches a point, directly or off the
- * surfaces, from 0 to 1 (open), and its bent direction, the mean of the directions that light leaves the scene by, in
- * the merged mesh's space, whose length, up to 1, is how alike they are; each where it was baked. The maps are null
- * where every batch takes its values at its vertices.
+ * surfaces, from 0 to 1 (open); each where it was baked. The maps are null where every batch takes its values at its
+ * vertices.
  */
 export interface Baked {
   light: boolean;
@@ -45,15 +44,13 @@ export interface Baked {
 /**
  * The maps of what was baked, `width`×`height` in rows from v = 0: the light as RGB9E5 shared-exponent floats, which
  * keep nine bits of the brightest channel in four bytes, and AO's occlusion as half floats, which keep the few percent
- * a room gets through its windows as finely as daylight; each where it was baked. AO's bent direction is a table
- * texture, by its index into `textures`, of its x, y and z, each from -1 at 0 to 1 at 1.
+ * a room gets through its windows as finely as daylight; each where it was baked.
  */
 export interface BakedMaps {
   width: number;
   height: number;
   light: Uint32Array<ArrayBuffer> | null;
   occlusion: Uint16Array<ArrayBuffer> | null;
-  bent: number | null;
 }
 
 /**
@@ -109,7 +106,7 @@ export interface LightData {
 /**
  * What a bake makes: the batches, baked over; light and AO, as `Baked` describes; and the map of the batches with
  * `bakedUv`, `width`×`height`, its sides multiples of 4, as block compression needs, or null for none: per texel the
- * light's three channels and AO's four, occlusion and the bent direction, of those baked.
+ * light's three channels and AO's one, of those baked.
  */
 export interface BakeOutput {
   batches: BatchData[];
@@ -123,11 +120,8 @@ export interface BakeOutput {
   } | null;
 }
 
-/**
- * The values per vertex and texel of what is baked: light's red, green and blue, then AO's occlusion and bent
- * direction, of those baked.
- */
-export const channelsOf = ({ light, ao }: { light: boolean; ao: boolean }): number => (light ? 3 : 0) + (ao ? 4 : 0);
+/** The values per vertex and texel of what is baked: light's red, green and blue, then AO, of those baked. */
+export const channelsOf = ({ light, ao }: { light: boolean; ao: boolean }): number => (light ? 3 : 0) + (ao ? 1 : 0);
 
 /** The probe of a triangle that takes none, where the merge groups triangles by probe and in a stored batch's primitives. */
 export const NO_PROBE = 0xffff;
